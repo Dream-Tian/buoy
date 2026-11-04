@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private bool _hasBeenShown;
     private DateTimeOffset _lastPressUtc;
     private Point _lastPressPoint;
+    private bool _suppressCornerCheck;
     private const int DoubleClickMilliseconds = 420;
     private const double DoubleClickSlop = 6;
     private const double FullWidth = 560;
@@ -62,6 +63,17 @@ public partial class MainWindow : Window
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
         NativeMenu.SetMenu(this, App.BuildWindowMenu());
         OverviewSparkCanvas.SizeChanged += (_, _) => DrawOverviewSpark();
+        PositionChanged += (_, _) =>
+        {
+            // 只有真实位置和当前顶角不再重合时才取消固定。程序自己摆窗口时
+            // 位置会立刻落在角上，所以不会误清；用户拖动则会在第一个移动事件里清掉。
+            if (!_suppressCornerCheck &&
+                App.Settings.HasWindowCorner &&
+                !IsAtConfiguredCorner())
+            {
+                ClearWindowCorner();
+            }
+        };
         PointerPressed += (_, eventArgs) =>
         {
             if (!eventArgs.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
@@ -154,27 +166,35 @@ public partial class MainWindow : Window
         var topLeft = _hasBeenShown ? Position : (PixelPoint?)null;
         WindowStartupLocation = WindowStartupLocation.Manual;
 
-        switch (mode)
+        _suppressCornerCheck = true;
+        try
         {
-            case ShellMode.Mini:
-                Width = MiniWidth;
-                Height = MiniHeight;
-                RenderMini();
-                break;
+            switch (mode)
+            {
+                case ShellMode.Mini:
+                    Width = MiniWidth;
+                    Height = MiniHeight;
+                    RenderMini();
+                    break;
 
-            default:
-                Width = FullWidth;
-                Height = FullHeight;
-                break;
-        }
+                default:
+                    Width = FullWidth;
+                    Height = FullHeight;
+                    break;
+            }
 
-        if (App.Settings.HasWindowCorner)
-        {
-            SnapToCorner();
+            if (App.Settings.HasWindowCorner)
+            {
+                SnapToCorner();
+            }
+            else
+            {
+                PlaceWindowAt(topLeft);
+            }
         }
-        else
+        finally
         {
-            PlaceWindowAt(topLeft);
+            _suppressCornerCheck = false;
         }
     }
 
@@ -248,6 +268,22 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// 手动拖动窗口即视为放弃顶角固定：清掉设置并同步设置页，避免之后又跳回角落。
+    /// </summary>
+    private void ClearWindowCorner()
+    {
+        if (!App.Settings.HasWindowCorner)
+        {
+            return;
+        }
+
+        App.Settings = App.Settings with { WindowCorner = "none" };
+        App.SettingsStore.Save(App.Settings);
+        App.SyncSettingsWindow();
+        SetStatus("已取消顶角固定，窗口可以自由移动。");
+    }
+
+    /// <summary>
     /// 把窗口贴到当前屏幕工作区的指定角。宽高按屏幕缩放换算成物理像素，
     /// 窗口比工作区还大时至少保留左上角可见。
     /// </summary>
@@ -268,9 +304,31 @@ public partial class MainWindow : Window
         var area = screen.WorkingArea;
         var width = (int)Math.Ceiling(Width * screen.Scaling);
         var height = (int)Math.Ceiling(Height * screen.Scaling);
+        var (x, y) = CornerPosition(corner, area, width, height);
+        Position = new PixelPoint(x, y);
+    }
+
+    /// <summary>窗口当前位置是否还在设置的顶角上（1px 容差用于 DPI 取整）。</summary>
+    private bool IsAtConfiguredCorner()
+    {
+        var screen = Screens.ScreenFromPoint(Position) ?? Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        if (screen is null)
+        {
+            return true;
+        }
+
+        var area = screen.WorkingArea;
+        var width = (int)Math.Ceiling(Width * screen.Scaling);
+        var height = (int)Math.Ceiling(Height * screen.Scaling);
+        var (x, y) = CornerPosition(App.Settings.WindowCorner, area, width, height);
+        return Math.Abs(Position.X - x) <= 1 && Math.Abs(Position.Y - y) <= 1;
+    }
+
+    private static (int X, int Y) CornerPosition(string corner, PixelRect area, int width, int height)
+    {
         var x = corner is "top-right" or "bottom-right" ? area.Right - width : area.X;
         var y = corner is "bottom-left" or "bottom-right" ? area.Bottom - height : area.Y;
-        Position = new PixelPoint(
+        return (
             Math.Clamp(x, area.X, Math.Max(area.X, area.Right - width)),
             Math.Clamp(y, area.Y, Math.Max(area.Y, area.Bottom - height)));
     }
@@ -288,6 +346,7 @@ public partial class MainWindow : Window
         App.Settings = App.Settings with { MiniMode = enabled };
         App.SettingsStore.Save(App.Settings);
         RefreshWindowMode();
+        App.SyncSettingsWindow();
         if (!enabled)
         {
             SetStatus("已切回标准窗口，双击可再缩成迷你卡片。");

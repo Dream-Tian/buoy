@@ -80,6 +80,21 @@ public partial class SettingsWindow : Window
 
     private void CloseButton_Click(object? sender, RoutedEventArgs e) => Close();
 
+    /// <summary>主窗口用双击或拖动改了模式/顶角后，同步设置页里对应的选项。</summary>
+    public void SyncFromSettings()
+    {
+        _loading = true;
+        try
+        {
+            MiniModeBox.IsChecked = App.Settings.MiniMode;
+            SelectWindowCorner(App.Settings.WindowCorner);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
     private void TabButton_Click(object? sender, RoutedEventArgs e)
     {
         var tag = sender is Button { Tag: string value } ? value : "Source";

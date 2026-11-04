@@ -118,7 +118,7 @@
                 <TextBlock Classes="section-title" Text="窗口" />
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Text="统计刷新间隔" VerticalAlignment="Center" Foreground="{DynamicResource AppTextBrush}" />
-                  <ComboBox x:Name="IntervalBox" Grid.Column="1" Width="132" MinHeight="28" HorizontalAlignment="Right"
+                  <ComboBox x:Name="IntervalBox" Grid.Column="1" Width="112" MinHeight="26" FontSize="11" HorizontalAlignment="Right"
                             SelectionChanged="IntervalBox_SelectionChanged">
                     <ComboBoxItem Content="10 秒" Tag="10" />
                     <ComboBoxItem Content="30 秒" Tag="30" />
@@ -132,7 +132,7 @@
                     <TextBlock Text="系统小组件范围" Foreground="{DynamicResource AppTextBrush}" />
                     <TextBlock Classes="muted" Text="系统自带小组件显示的时间段" />
                   </StackPanel>
-                  <ComboBox x:Name="WidgetRangeBox" Grid.Column="1" Width="132" MinHeight="28" HorizontalAlignment="Right"
+                  <ComboBox x:Name="WidgetRangeBox" Grid.Column="1" Width="112" MinHeight="26" FontSize="11" HorizontalAlignment="Right"
                             SelectionChanged="WidgetRangeBox_SelectionChanged">
                     <ComboBoxItem Content="本日" Tag="today" />
                     <ComboBoxItem Content="本周" Tag="week" />
@@ -159,9 +159,9 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="置于顶角" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="窗口贴到当前屏幕的角落；切换模式或重新显示时回到这里" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="窗口贴到当前屏幕的角落；手动拖动后自动取消" />
                   </StackPanel>
-                  <ComboBox x:Name="CornerBox" Grid.Column="1" Width="132" MinHeight="28" HorizontalAlignment="Right"
+                  <ComboBox x:Name="CornerBox" Grid.Column="1" Width="112" MinHeight="26" FontSize="11" HorizontalAlignment="Right"
                             SelectionChanged="CornerBox_SelectionChanged">
                     <ComboBoxItem Content="不启用" Tag="none" />
                     <ComboBoxItem Content="左上角" Tag="top-left" />
@@ -213,7 +213,7 @@
                     <TextBlock Text="字体" Foreground="{DynamicResource AppTextBrush}" />
                     <TextBlock Classes="muted" Text="主窗口和设置窗口" />
                   </StackPanel>
-                  <ComboBox x:Name="FontBox" Grid.Column="1" Width="132" MinHeight="28" HorizontalAlignment="Right"
+                  <ComboBox x:Name="FontBox" Grid.Column="1" Width="112" MinHeight="26" FontSize="11" HorizontalAlignment="Right"
                             SelectionChanged="FontBox_SelectionChanged">
                     <ComboBoxItem Content="系统默认" Tag="system" />
                     <ComboBoxItem Content="圆体" Tag="rounded" />

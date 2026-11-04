@@ -289,6 +289,9 @@ public partial class App : Application
 
     private static SettingsWindow? _settingsWindow;
 
+    /// <summary>主窗口从双击/拖动改了状态后，让已经打开的设置页跟着更新选项。</summary>
+    public static void SyncSettingsWindow() => _settingsWindow?.SyncFromSettings();
+
     /// <summary>
     /// 设置窗口按独立窗口显示，不阻塞主窗口；点主窗口可以把它抬到设置上面。
     /// </summary>
