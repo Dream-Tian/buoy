@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform;
 
 namespace Buoy;
 
@@ -12,31 +13,72 @@ public partial class TrayMenuWindow : Window
     {
         InitializeComponent();
         Deactivated += (_, _) => Close();
+        KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape)
+            {
+                Close();
+            }
+        };
     }
 
     public void OpenAtCursor()
     {
-        var cursor = TopLevel.GetTopLevel(this) is null
-            ? default
-            : default(PixelPoint);
-        if (OperatingSystem.IsWindows() && TryGetCursor(out var point))
+        var primary = Screens.Primary;
+        var cursor = OperatingSystem.IsWindows() && TryGetCursor(out var point)
+            ? new PixelPoint(point.X, point.Y)
+            : new PixelPoint(
+                (primary?.WorkingArea.Right ?? 1920) - 120,
+                (primary?.WorkingArea.Bottom ?? 1080) - 40);
+        var screen = Screens.ScreenFromPoint(cursor) ?? primary;
+
+        // 按布局估算先摆一次，Show 之后再拿实际尺寸校正。估算值 = 三个 24 高按钮 +
+        // 4,4 内边距 + 1px 边框；只用于避免第一帧落在屏幕外。
+        var scaling = screen?.Scaling ?? 1;
+        Position = Place(cursor, Scale(new Size(Width, 82), scaling), screen);
+        Show();
+        UpdateLayout();
+        Position = Place(cursor, Scale(ClientSize, scaling), screen);
+        Activate();
+    }
+
+    private static PixelSize Scale(Size size, double scaling) =>
+        new((int)Math.Ceiling(size.Width * scaling), (int)Math.Ceiling(size.Height * scaling));
+
+    /// <summary>
+    /// 菜单贴着托盘图标弹，默认放在光标上方；上方放不下（顶部任务栏）时改放下方，
+    /// 左右也夹在工作区内，避免多屏或高 DPI 下露出屏幕。
+    /// </summary>
+    private static PixelPoint Place(PixelPoint cursor, PixelSize size, Screen? screen)
+    {
+        if (screen is null)
         {
-            cursor = new PixelPoint(point.X, point.Y);
-        }
-        else if (Screens.Primary is { } screen)
-        {
-            cursor = new PixelPoint(screen.WorkingArea.Right - 160, screen.WorkingArea.Bottom - 80);
+            return new PixelPoint(cursor.X - size.Width + 8, cursor.Y - size.Height - 8);
         }
 
-        Position = new PixelPoint(cursor.X - 4, cursor.Y - 52);
-        Show();
-        Activate();
+        var area = screen.WorkingArea;
+        var x = cursor.X - size.Width / 2;
+        var y = cursor.Y - size.Height - 8;
+        if (y < area.Y + 4)
+        {
+            y = cursor.Y + 8;
+        }
+
+        x = Math.Clamp(x, area.X + 4, Math.Max(area.X + 4, area.Right - size.Width - 4));
+        y = Math.Clamp(y, area.Y + 4, Math.Max(area.Y + 4, area.Bottom - size.Height - 4));
+        return new PixelPoint(x, y);
     }
 
     private void ShowButton_Click(object? sender, RoutedEventArgs e)
     {
         Close();
         App.ShowMain();
+    }
+
+    private void SettingsButton_Click(object? sender, RoutedEventArgs e)
+    {
+        Close();
+        App.ShowSettings();
     }
 
     private void ExitButton_Click(object? sender, RoutedEventArgs e)

@@ -2,6 +2,7 @@ bin/
 obj/
 artifacts/
 .vs/
+.dotnet-home/
 *.user
 *.suo
 .DS_Store

@@ -18,6 +18,7 @@
           Padding="4,4">
     <StackPanel Spacing="0">
       <Button x:Name="ShowButton" Classes="tray" Content="显示" Click="ShowButton_Click" />
+      <Button x:Name="SettingsButton" Classes="tray" Content="设置" Click="SettingsButton_Click" />
       <Button x:Name="ExitButton" Classes="tray" Content="退出" Click="ExitButton_Click" />
     </StackPanel>
   </Border>

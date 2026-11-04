@@ -4,7 +4,6 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -95,7 +94,7 @@ public partial class App : Application
             {
                 var tray = new TrayIcon
                 {
-                    Icon = CreateTrayIcon(),
+                    Icon = TrayIconArtwork.CreateWindowIcon(),
                     ToolTipText = "今日 0 · 0次 · 消耗 $0.00",
                     IsVisible = true
                 };
@@ -364,25 +363,6 @@ public partial class App : Application
         {
             // 反射失败时保留白底黑边图标，深浅菜单栏都能看见。
         }
-    }
-
-    private static WindowIcon CreateTrayIcon()
-    {
-        const int size = 32;
-        var bitmap = new RenderTargetBitmap(new PixelSize(size, size), new Vector(96, 96));
-        using (var context = bitmap.CreateDrawingContext())
-        {
-            var ink = new SolidColorBrush(Colors.White);
-            var outline = new Pen(new SolidColorBrush(Colors.Black), 1.1);
-            context.DrawEllipse(ink, outline, new Point(16, 5.6), 3, 3);
-            context.DrawRectangle(ink, outline, new Rect(14.6, 8, 2.8, 5.6), 1.4, 1.4);
-
-            var body = StreamGeometry.Parse("M11.5,12.5 C11.5,10.6 20.5,10.6 20.5,12.5 L24.2,24 C25.2,27.6 21,29.6 16,29.6 C11,29.6 6.8,27.6 7.8,24 Z");
-            var band = new RectangleGeometry(new Rect(6, 18, 20, 3));
-            context.DrawGeometry(ink, outline, new CombinedGeometry(GeometryCombineMode.Exclude, body, band));
-        }
-
-        return new WindowIcon(bitmap);
     }
 
     private static void SetBrush(string key, string hex)
