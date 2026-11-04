@@ -273,6 +273,10 @@ public partial class App : Application
         MacWindowLevel.SetFollowsActiveSpace(window);
         window.Show();
         window.WindowState = WindowState.Normal;
+        if (window is MainWindow mainWindow)
+        {
+            mainWindow.RefreshWindowPlacement();
+        }
         // Show 之后 Avalonia 可能重设过 collectionBehavior，再设一次，保证激活时
         // 窗口是"移动到当前 Space"而不是"切到它所在的 Space"。
         MacWindowLevel.SetFollowsActiveSpace(window);

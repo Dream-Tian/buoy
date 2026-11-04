@@ -158,6 +158,21 @@
                 <Border Classes="rule" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
+                    <TextBlock Text="置于顶角" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="窗口贴到当前屏幕的角落；切换模式或重新显示时回到这里" />
+                  </StackPanel>
+                  <ComboBox x:Name="CornerBox" Grid.Column="1" Width="132" MinHeight="28" HorizontalAlignment="Right"
+                            SelectionChanged="CornerBox_SelectionChanged">
+                    <ComboBoxItem Content="不启用" Tag="none" />
+                    <ComboBoxItem Content="左上角" Tag="top-left" />
+                    <ComboBoxItem Content="右上角" Tag="top-right" />
+                    <ComboBoxItem Content="左下角" Tag="bottom-left" />
+                    <ComboBoxItem Content="右下角" Tag="bottom-right" />
+                  </ComboBox>
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="1">
                     <TextBlock Text="迷你模式" Foreground="{DynamicResource AppTextBrush}" />
                     <TextBlock Classes="muted" TextWrapping="Wrap" Text="只显示今日 Token 和已知消耗，双击窗口可来回切换" />
                   </StackPanel>

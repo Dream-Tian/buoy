@@ -70,6 +70,7 @@ public partial class SettingsWindow : Window
         SelectInterval(settings.NormalizedRefreshSeconds);
         SelectFont(settings.FontStyle);
         SelectWidgetRange(CrossSettingsStore.NormalizeRange(settings.WidgetRange));
+        SelectWindowCorner(settings.WindowCorner);
         UpdateFilterSummary();
         UpdateThemeButtons(settings.UseDarkTheme);
         Topmost = settings.KeepWindowOnTop;
@@ -244,6 +245,29 @@ public partial class SettingsWindow : Window
         _mainWindow?.RefreshWindowMode();
         StatusText.Text = enabled ? "窗口已置于顶层" : "已取消置于顶层";
     }
+
+    private void CornerBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CornerBox.SelectedItem is not ComboBoxItem { Tag: string key })
+        {
+            return;
+        }
+
+        Save(App.Settings with { WindowCorner = key });
+        _mainWindow?.RefreshWindowPlacement();
+        StatusText.Text = key == "none"
+            ? "已取消顶角固定，窗口可以自由移动"
+            : $"窗口已固定到{CornerLabel(key)}";
+    }
+
+    private static string CornerLabel(string key) => key switch
+    {
+        "top-left" => "左上角",
+        "top-right" => "右上角",
+        "bottom-left" => "左下角",
+        "bottom-right" => "右下角",
+        _ => "角落"
+    };
 
     private void FontBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
@@ -585,6 +609,20 @@ public partial class SettingsWindow : Window
         }
 
         WidgetRangeBox.SelectedIndex = 0;
+    }
+
+    private void SelectWindowCorner(string key)
+    {
+        foreach (var item in CornerBox.Items.OfType<ComboBoxItem>())
+        {
+            if (item.Tag is string tag && tag == key)
+            {
+                CornerBox.SelectedItem = item;
+                return;
+            }
+        }
+
+        CornerBox.SelectedIndex = 0;
     }
 
     private void SelectFont(string key)

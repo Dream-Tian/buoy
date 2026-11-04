@@ -159,15 +159,22 @@ public partial class MainWindow : Window
             case ShellMode.Mini:
                 Width = MiniWidth;
                 Height = MiniHeight;
-                PlaceWindowAt(topLeft);
                 RenderMini();
                 break;
 
             default:
                 Width = FullWidth;
                 Height = FullHeight;
-                PlaceWindowAt(topLeft);
                 break;
+        }
+
+        if (App.Settings.HasWindowCorner)
+        {
+            SnapToCorner();
+        }
+        else
+        {
+            PlaceWindowAt(topLeft);
         }
     }
 
@@ -229,6 +236,43 @@ public partial class MainWindow : Window
         }
 
         CenterOnWorkingArea();
+    }
+
+    /// <summary>设置页切换顶角后立即把主窗口摆过去；选「不启用」时保持当前位置。</summary>
+    public void RefreshWindowPlacement()
+    {
+        if (App.Settings.HasWindowCorner)
+        {
+            SnapToCorner();
+        }
+    }
+
+    /// <summary>
+    /// 把窗口贴到当前屏幕工作区的指定角。宽高按屏幕缩放换算成物理像素，
+    /// 窗口比工作区还大时至少保留左上角可见。
+    /// </summary>
+    private void SnapToCorner()
+    {
+        var corner = App.Settings.WindowCorner;
+        if (!App.Settings.HasWindowCorner)
+        {
+            return;
+        }
+
+        var screen = Screens.ScreenFromPoint(Position) ?? Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        if (screen is null)
+        {
+            return;
+        }
+
+        var area = screen.WorkingArea;
+        var width = (int)Math.Ceiling(Width * screen.Scaling);
+        var height = (int)Math.Ceiling(Height * screen.Scaling);
+        var x = corner is "top-right" or "bottom-right" ? area.Right - width : area.X;
+        var y = corner is "bottom-left" or "bottom-right" ? area.Bottom - height : area.Y;
+        Position = new PixelPoint(
+            Math.Clamp(x, area.X, Math.Max(area.X, area.Right - width)),
+            Math.Clamp(y, area.Y, Math.Max(area.Y, area.Bottom - height)));
     }
 
     /// <summary>双击窗口在标准窗口和迷你卡片之间来回切。</summary>

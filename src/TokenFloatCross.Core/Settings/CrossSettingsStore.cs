@@ -26,7 +26,8 @@ public sealed record CrossAppSettings(
     IReadOnlyList<string>? ModelFilter = null,
     bool VibrancyEnabled = true,
     bool WorkBuddyUsageEnabled = true,
-    bool WorkBuddyCnUsageEnabled = true)
+    bool WorkBuddyCnUsageEnabled = true,
+    string WindowCorner = "none")
 {
     /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
     public bool IsNewApiConfigured =>
@@ -35,6 +36,9 @@ public sealed record CrossAppSettings(
 
     /// <summary>NewAPI 已配置且勾选启用，刷新时才会去请求。</summary>
     public bool IsNewApiActive => NewApiUsageEnabled && IsNewApiConfigured;
+
+    /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
+    public bool HasWindowCorner => WindowCorner is not "none";
 
     /// <summary>至少有一个要统计的来源，用来区分「空数据」和「没开来源」。</summary>
     public bool HasEnabledSource =>
@@ -145,7 +149,8 @@ public sealed class CrossSettingsStore
             ModelFilter = NormalizeModels(settings.ModelFilter)?.ToArray(),
             VibrancyEnabled = settings.VibrancyEnabled,
             WorkBuddyUsageEnabled = settings.WorkBuddyUsageEnabled,
-            WorkBuddyCnUsageEnabled = settings.WorkBuddyCnUsageEnabled
+            WorkBuddyCnUsageEnabled = settings.WorkBuddyCnUsageEnabled,
+            WindowCorner = NormalizeWindowCorner(settings.WindowCorner)
         };
         File.WriteAllText(_path, JsonSerializer.Serialize(stored, new JsonSerializerOptions { WriteIndented = true }));
     }
@@ -303,7 +308,8 @@ public sealed class CrossSettingsStore
         NormalizeModels(stored.ModelFilter),
         stored.VibrancyEnabled,
         stored.WorkBuddyUsageEnabled,
-        stored.WorkBuddyCnUsageEnabled);
+        stored.WorkBuddyCnUsageEnabled,
+        NormalizeWindowCorner(stored.WindowCorner));
 
     private sealed class StoredSettings
     {
@@ -348,6 +354,8 @@ public sealed class CrossSettingsStore
         public bool WorkBuddyUsageEnabled { get; set; } = true;
 
         public bool WorkBuddyCnUsageEnabled { get; set; } = true;
+
+        public string? WindowCorner { get; set; }
     }
 
     /// <summary>
@@ -370,6 +378,9 @@ public sealed class CrossSettingsStore
 
     public static string NormalizeRange(string? key) =>
         key is "week" or "month" or "24h" or "7d" or "30d" ? key : "today";
+
+    public static string NormalizeWindowCorner(string? key) =>
+        key is "top-left" or "top-right" or "bottom-left" or "bottom-right" ? key : "none";
 
     /// <summary>去空白、去重；空集合按「不筛选」处理，存成 null。</summary>
     public static IReadOnlyList<string>? NormalizeModels(IReadOnlyList<string>? models)
