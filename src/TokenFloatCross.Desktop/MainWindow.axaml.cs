@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
     private ShellMode? _appliedMode;
+    private bool _hasBeenShown;
     private DateTimeOffset _lastPressUtc;
     private Point _lastPressPoint;
     private const int DoubleClickMilliseconds = 420;
@@ -121,6 +122,7 @@ public partial class MainWindow : Window
         ApplyWindowMode();
         Opened += async (_, _) =>
         {
+            _hasBeenShown = true;
             RefreshVibrancy();
             // 隐藏期间跳过的重绘，在重新显示时补一次。
             _heavyRenderPending = true;
@@ -147,25 +149,24 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 切换模式时保持左上角不动：迷你卡片拖到哪，展开后的标准窗口就从同一个左上角开始。
+        // 只在窗口还没显示过时居中，避免第一次显示前 Position 还是默认值。
+        var topLeft = _hasBeenShown ? Position : (PixelPoint?)null;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+
         switch (mode)
         {
             case ShellMode.Mini:
-                WindowStartupLocation = WindowStartupLocation.Manual;
                 Width = MiniWidth;
                 Height = MiniHeight;
-                // 首次启动就是迷你模式时窗口还没显示过，直接摆到工作区中间。
-                if (!IsVisible)
-                {
-                    CenterOnWorkingArea();
-                }
-
+                PlaceWindowAt(topLeft);
                 RenderMini();
                 break;
 
             default:
                 Width = FullWidth;
                 Height = FullHeight;
-                CenterOnWorkingArea();
+                PlaceWindowAt(topLeft);
                 break;
         }
     }
@@ -208,9 +209,26 @@ public partial class MainWindow : Window
         }
 
         var area = screen.WorkingArea;
+        var width = (int)Math.Ceiling(Width * screen.Scaling);
+        var height = (int)Math.Ceiling(Height * screen.Scaling);
         Position = new PixelPoint(
-            area.X + Math.Max(0, (area.Width - (int)Width) / 2),
-            area.Y + Math.Max(0, (area.Height - (int)Height) / 2));
+            area.X + Math.Max(0, (area.Width - width) / 2),
+            area.Y + Math.Max(0, (area.Height - height) / 2));
+    }
+
+    /// <summary>
+    /// 恢复切换前的左上角；首次显示时居中。只改宽高、不改 Position，
+    /// 迷你卡片和标准窗口的左上角因此始终重合。
+    /// </summary>
+    private void PlaceWindowAt(PixelPoint? topLeft)
+    {
+        if (topLeft is { } position)
+        {
+            Position = position;
+            return;
+        }
+
+        CenterOnWorkingArea();
     }
 
     /// <summary>双击窗口在标准窗口和迷你卡片之间来回切。</summary>
