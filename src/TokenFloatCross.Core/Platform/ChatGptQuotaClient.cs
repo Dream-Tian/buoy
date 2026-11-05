@@ -29,6 +29,12 @@ public sealed class ChatGptQuotaClient
     private const string OAuthClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
 
+    /// <summary>
+    /// 本机是否存在 Codex 的 ChatGPT 官方登录。没有登录就不显示 ChatGPT 额度，
+    /// 也不需要用户去设置里开关；纯 API Key 登录不算官方 ChatGPT 登录。
+    /// </summary>
+    public static bool HasOfficialLogin => ReadAuthTokens() is not null;
+
     public async Task<ChatGptQuotaSnapshot> ReadAsync(CancellationToken cancellationToken = default)
     {
         if (ReadAuthTokens() is not { } credentials)

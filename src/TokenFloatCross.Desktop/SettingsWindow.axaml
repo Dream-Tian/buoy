@@ -84,29 +84,14 @@
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="section-title" Text="本地 Antigravity" VerticalAlignment="Center" />
+                  <TextBlock Classes="section-title" Text="本地 Antigravity（仅配额）" VerticalAlignment="Center" />
                   <CheckBox x:Name="AntigravityBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" />
                 </Grid>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="需要 IDE 运行并登录。配额单独显示；订阅费用不作估算。" />
+                           Text="不计入 Token 统计。需要 IDE 运行并登录，读取套餐名、Prompt 额度和各模型剩余比例；订阅费用不作估算。" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                   <Button x:Name="TestAntigravityButton" Classes="action" Content="测试配额" Click="TestAntigravityButton_Click" />
                   <Button Classes="action" Content="保存并刷新" Click="SaveAntigravityButton_Click" />
-                </StackPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="group" Padding="12,10">
-              <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="section-title" Text="ChatGPT(Codex 官方登录)" VerticalAlignment="Center" />
-                  <CheckBox x:Name="ChatGptBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" />
-                </Grid>
-                <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="需要 Codex 用 ChatGPT 账号登录（codex login）。读取 5 小时和每周用量窗口；自定义 NewAPI 不在此列。" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                  <Button x:Name="TestChatGptButton" Classes="action" Content="测试额度" Click="TestChatGptButton_Click" />
-                  <Button Classes="action" Content="保存并刷新" Click="SaveChatGptButton_Click" />
                 </StackPanel>
               </StackPanel>
             </Border>

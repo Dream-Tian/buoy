@@ -628,7 +628,7 @@ public partial class MainWindow : Window
         {
             QuotaList.Children.Add(new TextBlock
             {
-                Text = "在设置里启用本地 Antigravity 或 ChatGPT(Codex 官方登录),即可读取当前配额。",
+                Text = "在设置里启用本地 Antigravity 即可读取配额；检测到 Codex 的 ChatGPT 官方登录时会自动显示 ChatGPT 额度。",
                 FontSize = 11,
                 Foreground = Brush("AppMutedBrush"),
                 Margin = new Thickness(0, 12, 0, 5),
@@ -717,10 +717,13 @@ public partial class MainWindow : Window
         return quota;
     }
 
-    /// <summary>返回 null 表示没有启用 ChatGPT 配额读取。</summary>
+    /// <summary>
+    /// 返回 null 表示本机没有 ChatGPT 官方登录。这里不设开关：检测到 Codex 里的
+    /// ChatGPT 登录就展示额度，没有登录就完全跳过，不提示用户去登录。
+    /// </summary>
     private async Task<ChatGptQuotaSnapshot?> ReadChatGptQuotaAsync()
     {
-        if (!App.Settings.ChatGptUsageEnabled)
+        if (!ChatGptQuotaClient.HasOfficialLogin)
         {
             _widgetChatGpt = null;
             return null;
