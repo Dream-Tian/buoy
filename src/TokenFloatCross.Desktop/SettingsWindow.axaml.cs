@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -33,7 +34,7 @@ public partial class SettingsWindow : Window
         _mainWindow = mainWindow;
         InitializeComponent();
         NativeMenu.SetMenu(this, App.BuildWindowMenu());
-        Opened += (_, _) => App.ApplyWindowVibrancy(this, 18);
+        Opened += (_, _) => ApplyShellStyle();
 
         PointerPressed += (_, eventArgs) =>
         {
@@ -42,6 +43,7 @@ public partial class SettingsWindow : Window
                 source.FindAncestorOfType<TextBox>() is null &&
                 source.FindAncestorOfType<CheckBox>() is null &&
                 source.FindAncestorOfType<ComboBox>() is null &&
+                source.FindAncestorOfType<Slider>() is null &&
                 eventArgs.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
                 BeginMoveDrag(eventArgs);
@@ -51,6 +53,7 @@ public partial class SettingsWindow : Window
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = version is null ? "Buoy" : $"当前版本 {version.ToString(3)}";
         var settings = App.Settings;
+        ShellBorder.CornerRadius = new CornerRadius(settings.NormalizedCornerRadius);
         BaseUrlBox.Text = settings.NewApiBaseUrl;
         TokenBox.Text = settings.NewApiAccessToken;
         UserIdBox.Text = settings.NewApiUserId > 0 ? settings.NewApiUserId.ToString() : string.Empty;
@@ -69,6 +72,12 @@ public partial class SettingsWindow : Window
         SelectFont(settings.FontStyle);
         SelectWidgetRange(CrossSettingsStore.NormalizeRange(settings.WidgetRange));
         SelectWindowCorner(settings.WindowCorner);
+        RadiusSlider.Value = settings.NormalizedCornerRadius;
+        OpacitySlider.Value = Math.Round(settings.NormalizedOpacity * 100);
+        BackgroundColorBox.Text = settings.BackgroundColor;
+        TextColorBox.Text = settings.TextColor;
+        UpdateStyleLabels();
+        UpdateColorSwatches();
         UpdateFilterSummary();
         UpdateThemeButtons(settings.UseDarkTheme);
         Topmost = settings.KeepWindowOnTop;
@@ -98,11 +107,13 @@ public partial class SettingsWindow : Window
         var tag = sender is Button { Tag: string value } ? value : "Source";
         SourcePage.IsVisible = tag == "Source";
         WindowPage.IsVisible = tag == "Window";
+        StylePage.IsVisible = tag == "Style";
         FilterPage.IsVisible = tag == "Filter";
         DataPage.IsVisible = tag == "Data";
         UpdatePage.IsVisible = tag == "Update";
         SetActive(SourceTab, tag == "Source");
         SetActive(WindowTab, tag == "Window");
+        SetActive(StyleTab, tag == "Style");
         SetActive(FilterTab, tag == "Filter");
         SetActive(DataTab, tag == "Data");
         SetActive(UpdateTab, tag == "Update");
@@ -128,7 +139,138 @@ public partial class SettingsWindow : Window
         Save(App.Settings with { UseDarkTheme = tag == "Dark" });
         App.ApplyTheme(tag == "Dark");
         UpdateThemeButtons(tag == "Dark");
+        UpdateColorSwatches();
         StatusText.Text = tag == "Dark" ? "已切换为深色" : "已切换为浅色";
+    }
+
+    private void RadiusSlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        var radius = (int)Math.Round(e.NewValue);
+        RadiusValueText.Text = radius.ToString();
+        Save(App.Settings with { WindowCornerRadius = radius });
+        _mainWindow?.RefreshStyle();
+        ApplyShellStyle();
+        StatusText.Text = $"窗口圆角：{radius}";
+    }
+
+    private void OpacitySlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        var percent = (int)Math.Round(e.NewValue);
+        OpacityValueText.Text = $"{percent}%";
+        Save(App.Settings with { WindowOpacity = percent / 100d });
+        _mainWindow?.RefreshStyle();
+        StatusText.Text = $"主窗口不透明度：{percent}%";
+    }
+
+    private void ColorBox_TextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        var background = BackgroundColorBox.Text?.Trim() ?? string.Empty;
+        var text = TextColorBox.Text?.Trim() ?? string.Empty;
+        if (string.Equals(background, App.Settings.BackgroundColor, StringComparison.Ordinal) &&
+            string.Equals(text, App.Settings.TextColor, StringComparison.Ordinal))
+        {
+            // 初始化时把配置写回输入框也会触发 TextChanged，这里不重复保存。
+            UpdateColorSwatches();
+            return;
+        }
+
+        if (!IsColorOrEmpty(background) || !IsColorOrEmpty(text))
+        {
+            StatusText.Text = "颜色格式不对，请用 #RRGGBB；留空表示跟随主题";
+            return;
+        }
+
+        if (text.Length > 0 && TooLowContrast(background, text))
+        {
+            StatusText.Text = "文字色和背景色太接近，换一个更清楚的颜色";
+            return;
+        }
+
+        Save(App.Settings with { BackgroundColor = background, TextColor = text });
+        App.ApplyTheme(App.Settings.UseDarkTheme);
+        UpdateColorSwatches();
+        StatusText.Text = "颜色已应用";
+    }
+
+    private void ResetBackgroundColor_Click(object? sender, RoutedEventArgs e) =>
+        BackgroundColorBox.Text = string.Empty;
+
+    private void ResetTextColor_Click(object? sender, RoutedEventArgs e) =>
+        TextColorBox.Text = string.Empty;
+
+    /// <summary>设置窗口自己的外壳圆角和毛玻璃一起更新，改滑块时能立即看到效果。</summary>
+    private void ApplyShellStyle()
+    {
+        var radius = App.Settings.NormalizedCornerRadius;
+        ShellBorder.CornerRadius = new CornerRadius(radius);
+        App.ApplyWindowVibrancy(this, radius);
+    }
+
+    private void UpdateStyleLabels()
+    {
+        RadiusValueText.Text = ((int)Math.Round(RadiusSlider.Value)).ToString();
+        OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value)}%";
+    }
+
+    private void UpdateColorSwatches()
+    {
+        BackgroundColorSwatch.Background = SwatchBrush(App.Settings.BackgroundColor, "AppBackgroundBrush");
+        TextColorSwatch.Background = SwatchBrush(App.Settings.TextColor, "AppTextBrush");
+    }
+
+    private IBrush SwatchBrush(string value, string fallbackKey)
+    {
+        if (!string.IsNullOrWhiteSpace(value) && Color.TryParse(value.Trim(), out var color))
+        {
+            return new SolidColorBrush(color);
+        }
+
+        return (IBrush)this.FindResource(fallbackKey)!;
+    }
+
+    private static bool IsColorOrEmpty(string value) =>
+        value.Length == 0 || Color.TryParse(value, out _);
+
+    /// <summary>自定义文字色如果和底色太接近，设置页会变得看不清，直接拒绝。</summary>
+    private static bool TooLowContrast(string background, string text)
+    {
+        var backdrop = background.Length > 0
+            ? Color.Parse(background)
+            : Color.Parse(App.Settings.UseDarkTheme ? "#1C1C1E" : "#FFFFFF");
+        return Color.TryParse(text, out var foreground) && ContrastRatio(backdrop, foreground) < 1.8;
+    }
+
+    private static double ContrastRatio(Color first, Color second)
+    {
+        var a = RelativeLuminance(first);
+        var b = RelativeLuminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Channel(byte value)
+        {
+            var channel = value / 255d;
+            return channel <= 0.03928 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
     }
 
     private async void TestButton_Click(object? sender, RoutedEventArgs e)
@@ -327,8 +469,9 @@ public partial class SettingsWindow : Window
         Save(App.Settings with { VibrancyEnabled = enabled });
         // 画笔和原生材质都要重来一遍：材质关掉时窗口退回纯色。
         App.ApplyTheme(App.Settings.UseDarkTheme);
-        _mainWindow?.RefreshVibrancy();
-        App.ApplyWindowVibrancy(this, 18);
+        _mainWindow?.RefreshStyle();
+        ApplyShellStyle();
+        UpdateColorSwatches();
         StatusText.Text = enabled ? "已启用系统毛玻璃材质" : "已切回纯色窗口";
     }
 

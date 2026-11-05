@@ -26,7 +26,11 @@ public sealed record CrossAppSettings(
     bool VibrancyEnabled = true,
     bool WorkBuddyUsageEnabled = true,
     bool WorkBuddyCnUsageEnabled = true,
-    string WindowCorner = "none")
+    string WindowCorner = "none",
+    int WindowCornerRadius = 18,
+    double WindowOpacity = 1.0,
+    string BackgroundColor = "",
+    string TextColor = "")
 {
     /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
     public bool IsNewApiConfigured =>
@@ -45,6 +49,12 @@ public sealed record CrossAppSettings(
 
     public int NormalizedRefreshSeconds =>
         RefreshIntervalSeconds is 10 or 30 or 60 or 300 ? RefreshIntervalSeconds : 30;
+
+    /// <summary>窗口圆角，0 到 32 之间；默认 18，迷你卡片会再收一点。</summary>
+    public int NormalizedCornerRadius => Math.Clamp(WindowCornerRadius, 0, 32);
+
+    /// <summary>主窗口整体不透明度，范围 30% 到 100%。</summary>
+    public double NormalizedOpacity => Math.Clamp(WindowOpacity, 0.3, 1.0);
 
     /// <summary>
     /// 只统计这些模型；空列表表示统计全部模型。
@@ -148,7 +158,11 @@ public sealed class CrossSettingsStore
             VibrancyEnabled = settings.VibrancyEnabled,
             WorkBuddyUsageEnabled = settings.WorkBuddyUsageEnabled,
             WorkBuddyCnUsageEnabled = settings.WorkBuddyCnUsageEnabled,
-            WindowCorner = NormalizeWindowCorner(settings.WindowCorner)
+            WindowCorner = NormalizeWindowCorner(settings.WindowCorner),
+            WindowCornerRadius = settings.NormalizedCornerRadius,
+            WindowOpacity = settings.NormalizedOpacity,
+            BackgroundColor = settings.BackgroundColor?.Trim() ?? string.Empty,
+            TextColor = settings.TextColor?.Trim() ?? string.Empty
         };
         File.WriteAllText(_path, JsonSerializer.Serialize(stored, new JsonSerializerOptions { WriteIndented = true }));
     }
@@ -306,7 +320,11 @@ public sealed class CrossSettingsStore
         stored.VibrancyEnabled,
         stored.WorkBuddyUsageEnabled,
         stored.WorkBuddyCnUsageEnabled,
-        NormalizeWindowCorner(stored.WindowCorner));
+        NormalizeWindowCorner(stored.WindowCorner),
+        Math.Clamp(stored.WindowCornerRadius, 0, 32),
+        Math.Clamp(stored.WindowOpacity, 0.3, 1.0),
+        stored.BackgroundColor ?? string.Empty,
+        stored.TextColor ?? string.Empty);
 
     private sealed class StoredSettings
     {
@@ -351,6 +369,14 @@ public sealed class CrossSettingsStore
         public bool WorkBuddyCnUsageEnabled { get; set; } = true;
 
         public string? WindowCorner { get; set; }
+
+        public int WindowCornerRadius { get; set; } = 18;
+
+        public double WindowOpacity { get; set; } = 1.0;
+
+        public string? BackgroundColor { get; set; }
+
+        public string? TextColor { get; set; }
     }
 
     /// <summary>

@@ -3,7 +3,13 @@
              x:Class="Buoy.App"
              RequestedThemeVariant="Light">
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <!-- 让复选框、滑块等系统控件跟应用自己的绿色强调色一致。 -->
+        <ColorPaletteResources x:Key="Light" Accent="#2E9E5B" />
+        <ColorPaletteResources x:Key="Dark" Accent="#5FD08A" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <StyleInclude Source="avares://Buoy/Styles/ShellStyles.axaml" />
   </Application.Styles>
 </Application>

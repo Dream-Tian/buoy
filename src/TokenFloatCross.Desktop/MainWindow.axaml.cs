@@ -219,13 +219,21 @@ public partial class MainWindow : Window
 
     public void RefreshWindowMode() => ApplyWindowMode();
 
+    /// <summary>设置页改完圆角/不透明度后立即应用，不用等窗口重新打开。</summary>
+    public void RefreshStyle()
+    {
+        ApplyWindowSettings();
+        RefreshVibrancy();
+    }
+
     /// <summary>
     /// 窗口外壳的圆角两种模式各不相同，毛玻璃要跟着改，否则方角会露出来。
     /// </summary>
     public void RefreshVibrancy() => App.ApplyWindowVibrancy(this, CurrentMode() switch
     {
-        ShellMode.Mini => 12,
-        _ => 18
+        // 迷你卡片高度只有 54，圆角最多收到 27，免得超过半高。
+        ShellMode.Mini => Math.Min(App.Settings.NormalizedCornerRadius, 27),
+        _ => App.Settings.NormalizedCornerRadius
     });
 
     private void CenterOnWorkingArea()
@@ -356,6 +364,10 @@ public partial class MainWindow : Window
     public void ApplyWindowSettings()
     {
         Topmost = App.Settings.KeepWindowOnTop;
+        var radius = App.Settings.NormalizedCornerRadius;
+        FullShell.CornerRadius = new CornerRadius(radius);
+        MiniShell.CornerRadius = new CornerRadius(Math.Min(radius, 27));
+        Opacity = App.Settings.NormalizedOpacity;
         _refreshTimer.Interval = TimeSpan.FromSeconds(App.Settings.NormalizedRefreshSeconds);
         if (!_refreshTimer.IsEnabled)
         {

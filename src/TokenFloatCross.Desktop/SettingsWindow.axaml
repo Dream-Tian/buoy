@@ -9,7 +9,7 @@
         Height="440"
         CanResize="False"
         WindowStartupLocation="CenterScreen">
-  <Border Classes="shell" Padding="14,12">
+  <Border x:Name="ShellBorder" Classes="shell" Padding="14,12">
     <Grid RowDefinitions="Auto,*,Auto">
       <!-- 上方内容区垫一层圆角框；标题、页签和列表用 margin 留出内边距。 -->
       <Border Grid.Row="0" Grid.RowSpan="2" Classes="frame" />
@@ -22,6 +22,7 @@
           <StackPanel Orientation="Horizontal">
             <Button x:Name="SourceTab" Classes="segment active" Content="来源" Click="TabButton_Click" Tag="Source" />
             <Button x:Name="WindowTab" Classes="segment" Content="窗口" Click="TabButton_Click" Tag="Window" />
+            <Button x:Name="StyleTab" Classes="segment" Content="样式" Click="TabButton_Click" Tag="Style" />
             <Button x:Name="FilterTab" Classes="segment" Content="筛选" Click="TabButton_Click" Tag="Filter" />
             <Button x:Name="DataTab" Classes="segment" Content="数据" Click="TabButton_Click" Tag="Data" />
             <Button x:Name="UpdateTab" Classes="segment" Content="更新" Click="TabButton_Click" Tag="Update" />
@@ -211,6 +212,57 @@
                     <ComboBoxItem Content="等宽" Tag="mono" />
                   </ComboBox>
                 </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="StylePage" IsVisible="False" Spacing="8">
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="9">
+                <TextBlock Classes="section-title" Text="窗口外观" />
+                <Grid ColumnDefinitions="*,132,40">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="圆角大小" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" Text="主窗口、迷你卡片和设置窗口" />
+                  </StackPanel>
+                  <Slider x:Name="RadiusSlider" Grid.Column="1" Minimum="0" Maximum="32"
+                          TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                          ValueChanged="RadiusSlider_ValueChanged" />
+                  <TextBlock x:Name="RadiusValueText" Grid.Column="2" TextAlignment="Right"
+                             VerticalAlignment="Center" Foreground="{DynamicResource AppAccentBrush}" />
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,132,40">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="不透明度" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" Text="只影响主窗口" />
+                  </StackPanel>
+                  <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="30" Maximum="100"
+                          TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                          ValueChanged="OpacitySlider_ValueChanged" />
+                  <TextBlock x:Name="OpacityValueText" Grid.Column="2" TextAlignment="Right"
+                             VerticalAlignment="Center" Foreground="{DynamicResource AppAccentBrush}" />
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="56,26,*,Auto">
+                  <TextBlock Text="背景色" VerticalAlignment="Center" Foreground="{DynamicResource AppTextBrush}" />
+                  <Border x:Name="BackgroundColorSwatch" Grid.Column="1" Width="16" Height="16" CornerRadius="5"
+                          BorderBrush="{DynamicResource AppFieldBorderBrush}" BorderThickness="1" VerticalAlignment="Center" />
+                  <TextBox x:Name="BackgroundColorBox" Grid.Column="2" Classes="field" MinHeight="28"
+                           Margin="8,0,0,0" Watermark="#RRGGBB，留空跟随主题" TextChanged="ColorBox_TextChanged" />
+                  <Button Grid.Column="3" Classes="action" Content="默认" Click="ResetBackgroundColor_Click" Margin="8,0,0,0" />
+                </Grid>
+                <Grid ColumnDefinitions="56,26,*,Auto">
+                  <TextBlock Text="文字色" VerticalAlignment="Center" Foreground="{DynamicResource AppTextBrush}" />
+                  <Border x:Name="TextColorSwatch" Grid.Column="1" Width="16" Height="16" CornerRadius="5"
+                          BorderBrush="{DynamicResource AppFieldBorderBrush}" BorderThickness="1" VerticalAlignment="Center" />
+                  <TextBox x:Name="TextColorBox" Grid.Column="2" Classes="field" MinHeight="28"
+                           Margin="8,0,0,0" Watermark="#RRGGBB，留空跟随主题" TextChanged="ColorBox_TextChanged" />
+                  <Button Grid.Column="3" Classes="action" Content="默认" Click="ResetTextColor_Click" Margin="8,0,0,0" />
+                </Grid>
+                <Border Classes="rule" />
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="颜色支持 #RRGGBB，留空表示跟随浅色/深色主题；面板、边框和控件明暗会按底色自动调整。" />
               </StackPanel>
             </Border>
           </StackPanel>

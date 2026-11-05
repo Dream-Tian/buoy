@@ -372,10 +372,11 @@ public partial class App : Application
         }
     }
 
-    private static void SetBrush(string key, string hex)
-    {
+    private static void SetBrush(string key, string hex) =>
         Current!.Resources[key] = new SolidColorBrush(Color.Parse(hex));
-    }
+
+    private static void SetBrush(string key, Color color) =>
+        Current!.Resources[key] = new SolidColorBrush(color);
 
     public static void ApplyFont(string key)
     {
@@ -428,9 +429,24 @@ public partial class App : Application
             return;
         }
 
-        Current.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         // 毛玻璃只在 macOS 上生效；关掉或插不进去时，所有画笔退回不透明色。
         var vibrancy = Settings.VibrancyEnabled && OperatingSystem.IsMacOS() && !VibrancyUnavailable;
+        var customBackground = TryParseColor(Settings.BackgroundColor);
+        var customText = TryParseColor(Settings.TextColor);
+        // 自定义底色决定控件用深色还是浅色模板，避免深色底上出现浅色输入框。
+        var effectiveDark = customBackground is { } background ? Luminance(background) < 0.5 : dark;
+        Current.RequestedThemeVariant = effectiveDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        if (customBackground is null && customText is null)
+        {
+            ApplyDefaultTheme(effectiveDark, vibrancy);
+            return;
+        }
+
+        ApplyCustomTheme(effectiveDark, vibrancy, customBackground, customText);
+    }
+
+    private static void ApplyDefaultTheme(bool dark, bool vibrancy)
+    {
         SetBrush("AppBackgroundBrush", dark ? "#1C1C1E" : "#FFFFFF");
         SetBrush("AppVibrancyBrush", !vibrancy
             ? (dark ? "#1C1C1E" : "#FFFFFF")
@@ -461,6 +477,87 @@ public partial class App : Application
         SetBrush("AppFieldBrush", dark ? "#2C2C2E" : "#FFFFFF");
         SetBrush("AppFieldBorderBrush", dark ? "#48484A" : "#D8D8DE");
     }
+
+    /// <summary>
+    /// 自定义颜色只覆盖底色和文字，面板、分组、边框、输入框按底色明暗自动派生，
+    /// 这样用户不用逐个调色，也不会出现深底配深字。
+    /// </summary>
+    private static void ApplyCustomTheme(bool dark, bool vibrancy, Color? customBackground, Color? customText)
+    {
+        var themeBackground = dark ? Color.Parse("#1C1C1E") : Colors.White;
+        var themeText = dark ? Color.Parse("#F5F5F7") : Color.Parse("#1D1D1F");
+        var background = customBackground ?? themeBackground;
+        var text = customText ?? (customBackground is null ? themeText : ContrastText(background));
+        var darkBackground = Luminance(background) < 0.5;
+
+        var panel = customBackground is null
+            ? (dark ? Color.Parse("#1C1C1E") : Colors.White)
+            : Surface(background, 0.06);
+        var group = customBackground is null
+            ? (dark ? Color.Parse("#2C2C2E") : Color.Parse("#F5F5F7"))
+            : Surface(background, 0.10);
+        var border = customBackground is null
+            ? (dark ? Color.Parse("#38383A") : Color.Parse("#E8E8ED"))
+            : Blend(background, darkBackground ? Colors.White : Colors.Black, darkBackground ? 0.18 : 0.10);
+        var field = customBackground is null
+            ? (dark ? Color.Parse("#2C2C2E") : Colors.White)
+            : Surface(background, 0.12);
+        var fieldBorder = customBackground is null
+            ? (dark ? Color.Parse("#48484A") : Color.Parse("#D8D8DE"))
+            : Blend(background, darkBackground ? Colors.White : Colors.Black, darkBackground ? 0.24 : 0.15);
+        var accent = dark ? Color.Parse("#5FD08A") : Color.Parse("#2E9E5B");
+        var accentSoft = customBackground is null
+            ? (dark ? Color.Parse("#17301F") : Color.Parse("#EAF7EF"))
+            : Blend(panel, accent, 0.18);
+        var segment = customBackground is null
+            ? (vibrancy
+                ? (dark ? Color.Parse("#2EFFFFFF") : Color.Parse("#1F787880"))
+                : (dark ? Color.Parse("#2C2C2E") : Color.Parse("#F2F2F4")))
+            : Surface(panel, 0.06);
+
+        SetBrush("AppBackgroundBrush", background);
+        SetBrush("AppVibrancyBrush", !vibrancy ? background : WithAlpha(background, 0x59));
+        SetBrush("AppPanelBrush", vibrancy ? WithAlpha(panel, 0xD9) : panel);
+        SetBrush("AppTextBrush", text);
+        SetBrush("AppMutedBrush", WithAlpha(text, 0x9E));
+        SetBrush("AppBorderBrush", border);
+        SetBrush("AppAccentBrush", accent);
+        SetBrush("AppAccentSoftBrush", accentSoft);
+        SetBrush("AppOrangeBrush", dark ? "#F0B45A" : "#C26A00");
+        SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
+        SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
+        SetBrush("AppSubtleBrush", WithAlpha(text, 0x78));
+        SetBrush("AppSegmentBrush", segment);
+        SetBrush("AppSegmentTextBrush", WithAlpha(text, 0xB8));
+        SetBrush("AppFrameBrush", border);
+        SetBrush("AppGroupBrush", vibrancy ? WithAlpha(group, 0x99) : group);
+        SetBrush("AppFieldBrush", field);
+        SetBrush("AppFieldBorderBrush", fieldBorder);
+    }
+
+    private static Color? TryParseColor(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && Color.TryParse(value.Trim(), out var color) ? color : null;
+
+    private static double Luminance(Color color) =>
+        (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B) / 255d;
+
+    /// <summary>按底色明暗往对比方向推一点，得到面板/分组/输入框的颜色。</summary>
+    private static Color Surface(Color background, double amount) =>
+        Blend(background, Luminance(background) < 0.5 ? Colors.White : Colors.Black, amount);
+
+    private static Color Blend(Color from, Color to, double amount)
+    {
+        byte Mix(byte start, byte end) => (byte)Math.Round(start + (end - start) * amount);
+        return Color.FromArgb(from.A, Mix(from.R, to.R), Mix(from.G, to.G), Mix(from.B, to.B));
+    }
+
+    private static Color WithAlpha(Color color, byte alpha) =>
+        Color.FromArgb(alpha, color.R, color.G, color.B);
+
+    private static Color ContrastText(Color background) =>
+        Luminance(background) < 0.5
+            ? Color.FromRgb(0xF5, 0xF5, 0xF7)
+            : Color.FromRgb(0x1D, 0x1D, 0x1F);
 
     /// <summary>
     /// 按当前设置给窗口垫系统材质；关掉材质时把原生视图摘掉。
