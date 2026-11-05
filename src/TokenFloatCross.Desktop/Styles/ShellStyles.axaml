@@ -186,6 +186,14 @@
     <Setter Property="Padding" Value="14,12" />
   </Style>
 
+  <!-- 设置页的两个分区：上方内容区和底部状态区各套一层圆角边框。 -->
+  <Style Selector="Border.frame">
+    <Setter Property="Background" Value="{DynamicResource AppPanelBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AppFieldBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+  </Style>
+
   <Style Selector="Border.section">
     <Setter Property="Background" Value="{DynamicResource AppGroupBrush}" />
     <Setter Property="BorderThickness" Value="0" />

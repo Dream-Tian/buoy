@@ -11,7 +11,9 @@
         WindowStartupLocation="CenterScreen">
   <Border Classes="shell" Padding="14,12">
     <Grid RowDefinitions="Auto,*,Auto">
-      <Grid ColumnDefinitions="Auto,*,Auto">
+      <!-- 上方内容区垫一层圆角框；标题、页签和列表用 margin 留出内边距。 -->
+      <Border Grid.Row="0" Grid.RowSpan="2" Classes="frame" />
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,10,8,0">
         <StackPanel Spacing="1" VerticalAlignment="Center">
           <TextBlock Classes="title" FontSize="17" Text="设置" />
           <TextBlock x:Name="VersionText" Classes="muted" FontSize="10" />
@@ -31,7 +33,7 @@
         </Button>
       </Grid>
 
-      <ScrollViewer Grid.Row="1" Margin="0,12,0,0" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
+      <ScrollViewer Grid.Row="1" Margin="8,10,8,4" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
         <Grid>
           <StackPanel x:Name="SourcePage" Spacing="8">
             <Border Classes="group" Padding="12,10">
@@ -284,8 +286,10 @@
         </Grid>
       </ScrollViewer>
 
-      <TextBlock x:Name="StatusText" Grid.Row="2" Classes="muted" Margin="0,6,0,0" MinHeight="16"
-                 Text="设置只保存在本机" TextWrapping="Wrap" />
+      <Border Grid.Row="2" Classes="frame" Margin="0,8,0,0" Padding="10,6">
+        <TextBlock x:Name="StatusText" Classes="muted" MinHeight="16"
+                   Text="设置只保存在本机" TextWrapping="Wrap" />
+      </Border>
     </Grid>
   </Border>
 </Window>
