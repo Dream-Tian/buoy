@@ -6,7 +6,7 @@
         Title="Buoy 设置"
         ShowInTaskbar="False"
         Width="460"
-        Height="440"
+        Height="480"
         CanResize="False"
         WindowStartupLocation="CenterScreen">
   <Border x:Name="ShellBorder" Classes="shell" Padding="14,12">
@@ -21,11 +21,10 @@
         <Border Grid.Column="1" Classes="track" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,6,0">
           <StackPanel Orientation="Horizontal">
             <Button x:Name="SourceTab" Classes="segment active" Content="来源" Click="TabButton_Click" Tag="Source" />
-            <Button x:Name="WindowTab" Classes="segment" Content="窗口" Click="TabButton_Click" Tag="Window" />
-            <Button x:Name="StyleTab" Classes="segment" Content="样式" Click="TabButton_Click" Tag="Style" />
+            <Button x:Name="GeneralTab" Classes="segment" Content="通用" Click="TabButton_Click" Tag="General" />
+            <Button x:Name="AppearanceTab" Classes="segment" Content="外观" Click="TabButton_Click" Tag="Appearance" />
             <Button x:Name="FilterTab" Classes="segment" Content="筛选" Click="TabButton_Click" Tag="Filter" />
-            <Button x:Name="DataTab" Classes="segment" Content="数据" Click="TabButton_Click" Tag="Data" />
-            <Button x:Name="UpdateTab" Classes="segment" Content="更新" Click="TabButton_Click" Tag="Update" />
+            <Button x:Name="AboutTab" Classes="segment" Content="关于" Click="TabButton_Click" Tag="About" />
           </StackPanel>
         </Border>
         <Button Grid.Column="2" Classes="icon" Click="CloseButton_Click" VerticalAlignment="Center" ToolTip.Tip="关闭">
@@ -34,7 +33,7 @@
         </Button>
       </Grid>
 
-      <ScrollViewer Grid.Row="1" Margin="8,10,8,4" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
+      <ScrollViewer x:Name="PageScroll" Grid.Row="1" Margin="8,10,8,4" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
         <Grid>
           <StackPanel x:Name="SourcePage" Spacing="8">
             <Border Classes="group" Padding="12,10">
@@ -100,10 +99,10 @@
             </Border>
           </StackPanel>
 
-          <StackPanel x:Name="WindowPage" IsVisible="False">
+          <StackPanel x:Name="GeneralPage" IsVisible="False">
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="9">
-                <TextBlock Classes="section-title" Text="窗口" />
+                <TextBlock Classes="section-title" Text="窗口与启动" />
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Text="统计刷新间隔" VerticalAlignment="Center" Foreground="{DynamicResource AppTextBrush}" />
                   <ComboBox x:Name="IntervalBox" Grid.Column="1" Width="112" MinHeight="26" FontSize="11" HorizontalAlignment="Right"
@@ -174,7 +173,14 @@
                   </StackPanel>
                   <CheckBox x:Name="LaunchAtLoginBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Click="LaunchAtLoginBox_Click" />
                 </Grid>
-                <Border Classes="rule" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="AppearancePage" IsVisible="False" Spacing="8">
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="9">
+                <TextBlock Classes="section-title" Text="主题" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="外观" Foreground="{DynamicResource AppTextBrush}" />
@@ -214,12 +220,10 @@
                 </Grid>
               </StackPanel>
             </Border>
-          </StackPanel>
 
-          <StackPanel x:Name="StylePage" IsVisible="False" Spacing="8">
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="9">
-                <TextBlock Classes="section-title" Text="窗口外观" />
+                <TextBlock Classes="section-title" Text="窗口样式" />
                 <Grid ColumnDefinitions="*,132,40">
                   <StackPanel Spacing="1">
                     <TextBlock Text="圆角大小" Foreground="{DynamicResource AppTextBrush}" />
@@ -289,30 +293,7 @@
             </Border>
           </StackPanel>
 
-          <StackPanel x:Name="DataPage" IsVisible="False">
-            <Border Classes="group" Padding="12,10">
-              <StackPanel Spacing="9">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="section-title" Text="本地数据" VerticalAlignment="Center" />
-                  <Button Grid.Column="1" Classes="action" Content="打开目录" Click="OpenFolderButton_Click" />
-                </Grid>
-                <Border Classes="rule" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="设置文件" Foreground="{DynamicResource AppMutedBrush}" />
-                  <TextBlock x:Name="SettingsSizeText" Grid.Column="1" Foreground="{DynamicResource AppAccentBrush}" />
-                </Grid>
-                <Border Classes="rule" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="本次刷新耗时" Foreground="{DynamicResource AppMutedBrush}" />
-                  <TextBlock x:Name="RefreshDurationText" Grid.Column="1" Foreground="{DynamicResource AppAccentBrush}" Text="尚未刷新" />
-                </Grid>
-                <Border Classes="rule" />
-                <TextBlock x:Name="DataFolderText" Classes="muted" TextWrapping="Wrap" />
-              </StackPanel>
-            </Border>
-          </StackPanel>
-
-          <StackPanel x:Name="UpdatePage" IsVisible="False">
+          <StackPanel x:Name="AboutPage" IsVisible="False" Spacing="8">
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="9">
                 <TextBlock Classes="section-title" Text="更新" />
@@ -332,6 +313,27 @@
                   <Button Classes="action" Content="保存" Click="SaveUpdateButton_Click" />
                   <Button x:Name="CheckUpdateButton" Classes="action" Content="检查更新" Click="CheckUpdateButton_Click" />
                 </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="9">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="section-title" Text="本地数据" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Classes="action" Content="打开目录" Click="OpenFolderButton_Click" />
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="设置文件" Foreground="{DynamicResource AppMutedBrush}" />
+                  <TextBlock x:Name="SettingsSizeText" Grid.Column="1" Foreground="{DynamicResource AppAccentBrush}" />
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="本次刷新耗时" Foreground="{DynamicResource AppMutedBrush}" />
+                  <TextBlock x:Name="RefreshDurationText" Grid.Column="1" Foreground="{DynamicResource AppAccentBrush}" Text="尚未刷新" />
+                </Grid>
+                <Border Classes="rule" />
+                <TextBlock x:Name="DataFolderText" Classes="muted" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
           </StackPanel>

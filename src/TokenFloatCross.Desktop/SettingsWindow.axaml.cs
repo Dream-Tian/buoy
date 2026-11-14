@@ -81,7 +81,7 @@ public partial class SettingsWindow : Window
         UpdateFilterSummary();
         UpdateThemeButtons(settings.UseDarkTheme);
         Topmost = settings.KeepWindowOnTop;
-        RefreshDataPage();
+        RefreshAboutPage();
         _loading = false;
     }
 
@@ -106,26 +106,26 @@ public partial class SettingsWindow : Window
     {
         var tag = sender is Button { Tag: string value } ? value : "Source";
         SourcePage.IsVisible = tag == "Source";
-        WindowPage.IsVisible = tag == "Window";
-        StylePage.IsVisible = tag == "Style";
+        GeneralPage.IsVisible = tag == "General";
+        AppearancePage.IsVisible = tag == "Appearance";
         FilterPage.IsVisible = tag == "Filter";
-        DataPage.IsVisible = tag == "Data";
-        UpdatePage.IsVisible = tag == "Update";
+        AboutPage.IsVisible = tag == "About";
         SetActive(SourceTab, tag == "Source");
-        SetActive(WindowTab, tag == "Window");
-        SetActive(StyleTab, tag == "Style");
+        SetActive(GeneralTab, tag == "General");
+        SetActive(AppearanceTab, tag == "Appearance");
         SetActive(FilterTab, tag == "Filter");
-        SetActive(DataTab, tag == "Data");
-        SetActive(UpdateTab, tag == "Update");
+        SetActive(AboutTab, tag == "About");
+        // 各页高度差别大，切页时回到顶部，免得短页沿用上一页的滚动位置。
+        PageScroll.Offset = default;
         if (tag == "Filter")
         {
             // 每次进页面都按主窗口当前时段重建，避免时间段切了列表还是旧的。
             BuildFilterList();
         }
 
-        if (tag == "Data")
+        if (tag == "About")
         {
-            RefreshDataPage();
+            RefreshAboutPage();
         }
     }
 
@@ -689,7 +689,7 @@ public partial class SettingsWindow : Window
         _ => value.ToString("N0")
     };
 
-    private void RefreshDataPage()
+    private void RefreshAboutPage()
     {
         var folder = App.SettingsStore.DataFolder;
         var settingsFile = Path.Combine(folder, "app-settings.json");
