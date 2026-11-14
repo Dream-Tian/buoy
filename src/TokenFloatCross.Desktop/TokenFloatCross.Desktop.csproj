@@ -10,6 +10,9 @@
     <RootNamespace>Buoy</RootNamespace>
     <AssemblyName>Buoy</AssemblyName>
     <RuntimeIdentifiers>win-x64;osx-arm64;osx-x64</RuntimeIdentifiers>
+    <!-- 不设这一项，exe 里就没有 RT_GROUP_ICON，资源管理器、任务栏和新建的快捷方式
+         都会退回系统通用的空白图标。 -->
+    <ApplicationIcon>..\..\assets\Buoy.ico</ApplicationIcon>
     <Version>1.1.3</Version>
   </PropertyGroup>
 
