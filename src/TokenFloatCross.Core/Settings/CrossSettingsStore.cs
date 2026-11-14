@@ -164,7 +164,16 @@ public sealed class CrossSettingsStore
             BackgroundColor = settings.BackgroundColor?.Trim() ?? string.Empty,
             TextColor = settings.TextColor?.Trim() ?? string.Empty
         };
-        File.WriteAllText(_path, JsonSerializer.Serialize(stored, new JsonSerializerOptions { WriteIndented = true }));
+        // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
+        // 内存里的设置照样生效，只是这次没落盘。
+        try
+        {
+            File.WriteAllText(_path, JsonSerializer.Serialize(stored, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Trace.WriteLine($"Buoy settings save failed: {exception.GetType().Name}: {exception.Message}");
+        }
     }
 
     /// <summary>

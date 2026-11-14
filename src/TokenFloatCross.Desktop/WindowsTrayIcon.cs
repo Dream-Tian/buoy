@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 
 namespace Buoy;
 
@@ -23,11 +24,20 @@ internal static class WindowsTrayIcon
     private const int Callback = WmUser + 20;
     private const int IdiApplication = 32512;
     private const uint BiRgb = 0;
+    private const int MaxAddAttempts = 5;
 
     private static readonly WndProcDelegate Proc = WindowProc;
+
+    /// <summary>
+    /// 资源管理器重启后（崩溃恢复、更新、注销再登录）托盘里所有图标都会消失，
+    /// 它会给每个窗口广播 TaskbarCreated，收到就得把自己重新加回去。
+    /// </summary>
+    private static readonly uint TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+
     private static IntPtr _window;
     private static IntPtr _icon;
     private static bool _ownsIcon;
+    private static NotifyIconData _data;
 
     public static void Install()
     {
@@ -44,6 +54,12 @@ internal static class WindowsTrayIcon
         };
         RegisterClass(ref windowClass);
         _window = CreateWindowEx(0, className, string.Empty, 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (_window == IntPtr.Zero)
+        {
+            Log($"create tray window failed err={Marshal.GetLastWin32Error()}");
+            return;
+        }
+
         _icon = CreateIcon();
         _ownsIcon = _icon != IntPtr.Zero;
         if (!_ownsIcon)
@@ -52,7 +68,7 @@ internal static class WindowsTrayIcon
             _icon = LoadIcon(IntPtr.Zero, (IntPtr)IdiApplication);
         }
 
-        var data = new NotifyIconData
+        _data = new NotifyIconData
         {
             cbSize = Marshal.SizeOf<NotifyIconData>(),
             hWnd = _window,
@@ -62,7 +78,30 @@ internal static class WindowsTrayIcon
             hIcon = _icon,
             szTip = "Buoy"
         };
-        Shell_NotifyIcon(NimAdd, ref data);
+        Add(0);
+    }
+
+    /// <summary>
+    /// 开机自启时资源管理器的托盘可能还没准备好，Shell_NotifyIcon 会直接失败；
+    /// 这里隔一会儿重试几次，失败也不影响主窗口。
+    /// </summary>
+    private static void Add(int attempt)
+    {
+        // UpdateTip 会把 uFlags 改成只有 NifTip，重新注册前得还原成完整的图标标志。
+        _data.uFlags = NifMessage | NifIcon | NifTip;
+        if (Shell_NotifyIcon(NimAdd, ref _data))
+        {
+            return;
+        }
+
+        var error = Marshal.GetLastWin32Error();
+        if (attempt + 1 >= MaxAddAttempts)
+        {
+            Log($"add tray icon gave up after {attempt + 1} attempts err={error}");
+            return;
+        }
+
+        DispatcherTimer.RunOnce(() => Add(attempt + 1), TimeSpan.FromMilliseconds(500 * (attempt + 1)));
     }
 
     public static void UpdateTip(string text)
@@ -72,15 +111,17 @@ internal static class WindowsTrayIcon
             return;
         }
 
-        var data = new NotifyIconData
+        var tip = text.Length > 127 ? text[..127] : text;
+        var data = _data;
+        data.uFlags = NifTip;
+        data.szTip = tip;
+        if (!Shell_NotifyIcon(NimModify, ref data))
         {
-            cbSize = Marshal.SizeOf<NotifyIconData>(),
-            hWnd = _window,
-            uID = 1,
-            uFlags = NifTip,
-            szTip = text.Length > 127 ? text[..127] : text
-        };
-        Shell_NotifyIcon(NimModify, ref data);
+            Log($"update tray tip failed err={Marshal.GetLastWin32Error()}");
+        }
+
+        // 记住最新文案，资源管理器重启后重新注册时带回去。
+        _data.szTip = tip;
     }
 
     public static void Remove()
@@ -90,13 +131,7 @@ internal static class WindowsTrayIcon
             return;
         }
 
-        var data = new NotifyIconData
-        {
-            cbSize = Marshal.SizeOf<NotifyIconData>(),
-            hWnd = _window,
-            uID = 1
-        };
-        Shell_NotifyIcon(NimDelete, ref data);
+        Shell_NotifyIcon(NimDelete, ref _data);
         if (_ownsIcon && _icon != IntPtr.Zero)
         {
             DestroyIcon(_icon);
@@ -110,6 +145,13 @@ internal static class WindowsTrayIcon
 
     private static IntPtr WindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        if (TaskbarCreated != 0 && msg == TaskbarCreated)
+        {
+            // 新的资源管理器不认旧的注册记录，重新 NIM_ADD 一次即可。
+            Add(0);
+            return DefWindowProc(hWnd, msg, wParam, lParam);
+        }
+
         if (msg == Callback)
         {
             var mouse = lParam.ToInt32() & 0xFFFF;
@@ -126,6 +168,34 @@ internal static class WindowsTrayIcon
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }
 
+    /// <summary>
+    /// 托盘图标起不来（多半是资源管理器状态异常）时留一份记录，
+    /// 正常启动不写文件，免得每次开机都往磁盘上添日志。
+    /// </summary>
+    private static void Log(string text)
+    {
+        Trace.WriteLine($"Buoy tray: {text}");
+        try
+        {
+            var folder = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Buoy");
+            System.IO.Directory.CreateDirectory(folder);
+            var file = System.IO.Path.Combine(folder, "tray.log");
+            var info = new System.IO.FileInfo(file);
+            if (info.Exists && info.Length > 32 * 1024)
+            {
+                System.IO.File.Delete(file);
+            }
+
+            System.IO.File.AppendAllText(file, $"{DateTimeOffset.Now:O} {text}{Environment.NewLine}");
+        }
+        catch (Exception)
+        {
+            // 记日志失败不值得影响托盘本身。
+        }
+    }
+
     private static IntPtr CreateIcon()
     {
         try
@@ -135,7 +205,7 @@ internal static class WindowsTrayIcon
         catch (Exception error)
         {
             // 图标画不出来不值得让整个托盘安装失败；退回系统默认图标。
-            Trace.WriteLine($"Buoy tray icon rendering failed: {error}");
+            Log($"render icon failed: {error.GetType().Name}: {error.Message}");
             return IntPtr.Zero;
         }
     }
@@ -221,6 +291,16 @@ internal static class WindowsTrayIcon
         public IntPtr hIcon;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
         public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -253,6 +333,9 @@ internal static class WindowsTrayIcon
     private static extern ushort RegisterClass(ref WndClass lpWndClass);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string message);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
 
     [DllImport("user32.dll")]
@@ -261,7 +344,7 @@ internal static class WindowsTrayIcon
     [DllImport("user32.dll")]
     private static extern bool DestroyWindow(IntPtr hWnd);
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool Shell_NotifyIcon(int message, ref NotifyIconData data);
 
     [DllImport("user32.dll")]
