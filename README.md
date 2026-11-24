@@ -1,10 +1,31 @@
 # Buoy
 
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
+[![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
+[![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
+[![Version](https://img.shields.io/badge/version-1.1.3-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
+[![Stars](https://img.shields.io/github/stars/Dream-Tian/buoy?style=flat)](https://github.com/Dream-Tian/buoy/stargazers)
+
 用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和 NewAPI 请求放在不依赖系统的核心库里。
 
 关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。NewAPI 用量和本机 Antigravity 配额都会读取。macOS 上的 Token 优先写入登录钥匙串。
 
 原来的 Windows 版 TokenFloat 配置会在第一次启动时导入。Antigravity 会话里的逐条 Token 明细仍以那一版为准。
+
+## 目录
+
+- [功能](#功能)
+- [系统要求](#系统要求)
+- [安装](#安装)
+- [使用](#使用)
+- [macOS 系统小组件](#macos-系统小组件)
+- [数据与隐私](#数据与隐私)
+- [从源码运行](#从源码运行)
+- [打包](#打包)
+- [发版](#发版)
+- [许可证](#许可证)
+- [反馈](#反馈)
 
 ## 功能
 
@@ -106,3 +127,11 @@ scripts/package-mac.sh
 4. 在 GitHub 的 Releases 里基于该标签新建发布，附上 `artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json` 两个 asset。只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内「检查更新」依赖这一点。
 
 签名和公证没有搞定之前，发布说明里最好注明「开发证书签名，首次打开需手动放行」，避免安装的人以为是包坏了。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源，Copyright (c) 2026 Dream-Tian。可以自由使用、修改、分发和商用，只需保留版权与许可声明。
+
+## 反馈
+
+问题、建议或新需求请到 [Issues](https://github.com/Dream-Tian/buoy/issues) 提出。反馈时附上系统版本（macOS / Windows）、Buoy 版本号和是否使用了系统小组件，排查会快很多。
