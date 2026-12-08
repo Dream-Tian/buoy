@@ -775,14 +775,13 @@ extension UsageSnapshot {
 }
 
 private struct ChatGptWindowSlot: Identifiable {
+    let id: Int
     let window: ChatGptWindowSnapshot
     let label: String
     let reset: String
-
-    var id: String { label }
 }
 
-/// 官方 ChatGPT 登录的额度：wham/usage 的 5 小时窗口和每周窗口，按剩余比例显示。
+/// 官方 ChatGPT 登录的额度：按返回的周期时长和剩余比例显示。
 struct ChatGptWidgetView: View {
     let entry: ChatGptEntry
     @Environment(\.widgetFamily) private var family
@@ -791,9 +790,10 @@ struct ChatGptWidgetView: View {
 
     private var windows: [ChatGptWindowSlot] {
         guard let quota else { return [] }
-        return [quota.primaryWindow, quota.secondaryWindow].compactMap { window in
+        return [quota.primaryWindow, quota.secondaryWindow].enumerated().compactMap { index, window in
             guard let window else { return nil }
             return ChatGptWindowSlot(
+                id: index,
                 window: window,
                 label: windowLabel(window.windowSeconds),
                 reset: QuotaText.resetAdaptive(window.resetAtUnixSeconds, windowSeconds: window.windowSeconds))
@@ -801,10 +801,21 @@ struct ChatGptWidgetView: View {
     }
 
     private func windowLabel(_ seconds: Int64?) -> String {
-        if let seconds, seconds >= 2_160_000 { return "30 天" }
-        if let seconds, seconds >= 172_800 { return "每周" }
-        if let seconds, seconds >= 3_600 { return "5 小时" }
-        return "当前"
+        guard var remaining = seconds, remaining > 0 else { return "当前" }
+        if remaining == 604_800 { return "每周" }
+
+        let units: [(Int64, String)] = [(86_400, "天"), (3_600, "小时"), (60, "分钟"), (1, "秒")]
+        var parts: [String] = []
+        for (unitSeconds, unit) in units {
+            // 保留常见的「24 小时」表示；多天周期拆分为天和剩余时长。
+            if unitSeconds == 86_400 && remaining < 172_800 { continue }
+            if remaining >= unitSeconds {
+                parts.append("\(remaining / unitSeconds) \(unit)")
+                remaining %= unitSeconds
+            }
+        }
+
+        return parts.joined(separator: " ")
     }
 
     /// wham/usage 给的是已用百分比，小组件跟 Antigravity 一样展示剩余比例。
@@ -958,7 +969,7 @@ struct BuoyChatGptWidget: Widget {
                 .widgetURL(URL(string: "buoy://quota"))
         }
         .configurationDisplayName("Buoy ChatGPT 配额")
-        .description("查看 ChatGPT 官方登录的 5 小时和每周剩余额度。")
+        .description("查看 ChatGPT 官方登录的剩余额度与额度周期。")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }

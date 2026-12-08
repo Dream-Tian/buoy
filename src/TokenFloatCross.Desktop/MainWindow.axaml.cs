@@ -790,13 +790,36 @@ public partial class MainWindow : Window
     private static double RemainingPercent(double? usedPercent) =>
         usedPercent is { } used ? Math.Clamp(100 - used, 0, 100) : 0;
 
-    private static string WindowLabel(long? windowSeconds) => windowSeconds switch
+    private static string WindowLabel(long? windowSeconds)
     {
-        >= 2_160_000 => "30 天窗口",
-        >= 172_800 => "每周窗口",
-        >= 3_600 => "5 小时窗口",
-        _ => "当前窗口"
-    };
+        if (windowSeconds is not { } remaining || remaining <= 0)
+        {
+            return "当前窗口";
+        }
+
+        if (remaining == 604_800)
+        {
+            return "每周窗口";
+        }
+
+        var parts = new List<string>(4);
+        foreach (var (unitSeconds, unit) in new[] { (86_400L, "天"), (3_600L, "小时"), (60L, "分钟"), (1L, "秒") })
+        {
+            // 保留常见的「24 小时」表示；多天周期拆分为天和剩余时长。
+            if (unitSeconds == 86_400 && remaining < 172_800)
+            {
+                continue;
+            }
+
+            if (remaining >= unitSeconds)
+            {
+                parts.Add($"{remaining / unitSeconds} {unit}");
+                remaining %= unitSeconds;
+            }
+        }
+
+        return $"{string.Join(" ", parts)}窗口";
+    }
 
     private static string FormatChatGptReset(ChatGptQuotaWindow window)
     {
