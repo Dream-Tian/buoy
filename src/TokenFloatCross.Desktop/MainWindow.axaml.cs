@@ -736,7 +736,18 @@ public partial class MainWindow : Window
             return;
 
         CodexUsageList.Children.Clear();
-        AddCodexUsageText("Codex 本地用量", heading: true);
+        AddCodexUsageText("Plus 五小时额度用尽时的 API 等价", heading: true);
+        var samples = CodexLocalUsage.FiveHourSamples(scan, now);
+        if (samples.FirstOrDefault() is { } latest)
+        {
+            AddCodexUsageText($"最近一次约 USD {latest.ApiEquivalentUsd:0.00##} · {latest.LocalTokens:N0} Token（{samples.Count} 个样本）", heading: true);
+            AddCodexUsageText($"触顶时间：{latest.ExhaustedAt.ToLocalTime():yyyy-MM-dd HH:mm}。只折算本机日志中与该窗口匹配的用量，不是 Plus 固定额度。其他设备或云端用量可能未记入。");
+        }
+        else
+        {
+            AddCodexUsageText("暂无可用实测：需同一官方窗口内记录到 0% 和 100%，且匹配的本机用量可全部计价。没用完就重置不算。");
+        }
+        AddCodexUsageText("Codex 本地已用量（参考）", heading: true);
         AddCodexUsageText("仅本机日志，可能混有多个账号。API 等价成本按标准短上下文价估算，不含缓存写入附加价，不代表实际账单或官方剩余额度。");
         if (scan.UnreadableFiles > 0)
             AddCodexUsageText("部分日志无法读取，下方统计可能不完整。");

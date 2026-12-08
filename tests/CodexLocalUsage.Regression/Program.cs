@@ -13,11 +13,11 @@ static object Counts(long input, long cached, long output, long reasoning) => ne
 };
 
 static string Context(string model) => JsonSerializer.Serialize(new { type = "turn_context", payload = new { model } });
-static string Usage(DateTimeOffset timestamp, object? last, object? total) => JsonSerializer.Serialize(new
+static string Usage(DateTimeOffset timestamp, object? last, object? total, object? rates = null) => JsonSerializer.Serialize(new
 {
     timestamp,
     type = "event_msg",
-    payload = new { type = "token_count", info = new { last_token_usage = last, total_token_usage = total } },
+    payload = new { type = "token_count", info = new { last_token_usage = last, total_token_usage = total }, rate_limits = rates },
 });
 
 var now = new DateTimeOffset(2026, 12, 8, 14, 0, 0, TimeSpan.Zero);
@@ -75,7 +75,50 @@ try
     Expect(!CodexLocalUsage.Periods(now, stale, TimeZoneInfo.Utc)[0].OfficialBoundary, "Expired snapshots must not claim a valid boundary.");
     Expect(CodexLocalUsage.Periods(now, null, TimeZoneInfo.Utc).Count == 3, "Offline use exposes all three labeled ranges.");
     Expect(!CodexLocalUsage.Read(Path.Combine(home, "empty"), now.AddDays(-1)).FoundLogs, "Missing directory is not an error.");
-    Console.WriteLine("Codex local usage regression checks passed.");
+    var capacityHome = Path.Combine(home, "capacity");
+    var capacityFolder = Directory.CreateDirectory(Path.Combine(capacityHome, "sessions"));
+    var file = Path.Combine(capacityFolder.FullName, "rollout-capacity.jsonl");
+    var baselineTime = now.AddHours(-3);
+    var firstTime = now.AddHours(-2);
+    var maxTime = now.AddHours(-1);
+    var reset = now.AddHours(1);
+    object Rates(double pct, string bucket = "codex", int minutes = 300, string plan = "plus") => new
+    {
+        limit_id = bucket,
+        plan_type = plan,
+        primary = new { used_percent = pct, window_minutes = minutes, resets_at = reset.ToUnixTimeSeconds() },
+    };
+    var empty = Counts(0, 0, 0, 0);
+    var priced = Counts(100, 20, 10, 3);
+    var after = Counts(150, 20, 15, 4);
+    IReadOnlyList<CodexFiveHourSample> Measure(IEnumerable<string> lines)
+    {
+        File.WriteAllLines(file, lines);
+        var read = CodexLocalUsage.Read(capacityHome, now.AddDays(-1));
+        return CodexLocalUsage.FiveHourSamples(read, now);
+    }
+
+    var baselineLine = Usage(baselineTime, empty, empty, Rates(0));
+    var middle = Usage(firstTime, priced, priced, Rates(63));
+    var official100 = Usage(maxTime, null, null, Rates(100));
+    var context = Context("gpt-5.4");
+    var matches = Measure([context, baselineLine, middle, official100, Usage(now, priced, after, Rates(100))]);
+    var measured = matches.Single();
+    Expect(measured.ApiEquivalentUsd == 0.000355m && measured.LocalTokens == 110 && measured.ExhaustedAt == maxTime,
+        "A quota-only 100% observation ends the sample. Do not include later calls.");
+    Expect(Measure([context, baselineLine, middle]).Count == 0, "A partial window is not a sample.");
+    Expect(Measure([context, middle, official100]).Count == 0, "No observed 0% baseline means no estimate.");
+    Expect(Measure([context, baselineLine, middle, Usage(maxTime, null, null, Rates(100, minutes: 10080))]).Count == 0,
+        "Weekly exhaustion is not a five-hour sample.");
+    Expect(Measure([context, baselineLine, middle, Usage(maxTime, null, null, Rates(100, "codex_other"))]).Count == 0,
+        "Model-specific exhaustion is not a primary bucket sample.");
+    Expect(Measure([context, baselineLine, middle, Usage(maxTime, null, null, Rates(99.99))]).Count == 0,
+        "Do not round a near-limit snapshot into a 100% sample.");
+    Expect(Measure([Context("not-priced"), baselineLine, middle, official100]).Count == 0,
+        "Reject samples with unknown API pricing.");
+    Expect(Measure([context, baselineLine, Usage(firstTime, priced, priced), official100]).Count == 0,
+        "Reject samples with local entries not tied to the observed window.");
+    Console.WriteLine("Codex local usage and exhaustion sample regression checks passed.");
 }
 finally
 {

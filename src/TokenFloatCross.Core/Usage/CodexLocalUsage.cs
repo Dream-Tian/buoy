@@ -18,9 +18,15 @@ public readonly record struct CodexTokens(long Input, long CachedInput, long Out
             : null;
 }
 
-public sealed record CodexUsageEntry(DateTimeOffset Time, string? Model, CodexTokens Tokens);
+public sealed record CodexUsageEntry(DateTimeOffset Time, string? Model, CodexTokens Tokens,
+    DateTimeOffset? PlusFiveHourReset = null);
 
-public sealed record CodexUsageScan(bool FoundLogs, int UnreadableFiles, IReadOnlyList<CodexUsageEntry> Entries);
+public sealed record CodexFiveHourObservation(DateTimeOffset Time, DateTimeOffset Reset, double UsedPercent);
+
+public sealed record CodexFiveHourSample(DateTimeOffset ExhaustedAt, decimal ApiEquivalentUsd, long LocalTokens);
+
+public sealed record CodexUsageScan(bool FoundLogs, int UnreadableFiles, IReadOnlyList<CodexUsageEntry> Entries,
+    IReadOnlyList<CodexFiveHourObservation> FiveHourObservations);
 
 public sealed record CodexUsagePeriod(string Label, DateTimeOffset Start, bool OfficialBoundary);
 
@@ -56,6 +62,7 @@ public static class CodexLocalUsage
         var found = false;
         var unreadable = 0;
         var entries = new List<CodexUsageEntry>();
+        var observations = new HashSet<CodexFiveHourObservation>();
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Forked/archived sessions can repeat an existing event. Only usage metadata is used as the key.
         var seen = new Dictionary<(DateTimeOffset, CodexTokens, CodexTokens?), string>();
@@ -84,7 +91,7 @@ public static class CodexLocalUsage
                             continue;
                         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                         using var reader = new StreamReader(stream);
-                        foreach (var (entry, total) in ReadEntries(reader, since, cancellationToken))
+                        foreach (var (entry, total) in ReadEntries(reader, since, observations, cancellationToken))
                         {
                             var key = (entry.Time, entry.Tokens, total);
                             if (seen.TryAdd(key, file) || seen[key] == file)
@@ -103,11 +110,12 @@ public static class CodexLocalUsage
                 unreadable++;
             }
         }
-        return new(found, unreadable, entries);
+        return new(found, unreadable, entries, observations.ToArray());
     }
 
     private static IEnumerable<(CodexUsageEntry Entry, CodexTokens? Total)> ReadEntries(
-        TextReader reader, DateTimeOffset since, CancellationToken cancellationToken)
+        TextReader reader, DateTimeOffset since, HashSet<CodexFiveHourObservation> observations,
+        CancellationToken cancellationToken)
     {
         string? model = null;
         CodexTokens? previous = null;
@@ -127,6 +135,8 @@ public static class CodexLocalUsage
                 model = row.Model;
                 continue;
             }
+            if (row.Time >= since && row.FiveHour is { } observation)
+                observations.Add(observation); // Even when the percentage updates without new tokens.
             if (row.Total is { } total && previous == total)
                 continue; // Quota-only updates and duplicate cumulative snapshots.
             var delta = row.Last;
@@ -137,11 +147,12 @@ public static class CodexLocalUsage
                 previous = cumulative;
             }
             if (row.Time >= since && delta is { Total: > 0 } used)
-                yield return (new(row.Time, row.Model ?? model, used), row.Total);
+                yield return (new(row.Time, row.Model ?? model, used, row.FiveHour?.Reset), row.Total);
         }
     }
 
-    private sealed record Row(bool IsContext, string? Model, DateTimeOffset Time, CodexTokens? Last, CodexTokens? Total);
+    private sealed record Row(bool IsContext, string? Model, DateTimeOffset Time, CodexTokens? Last, CodexTokens? Total,
+        CodexFiveHourObservation? FiveHour = null);
 
     private static Row? TryParse(string line)
     {
@@ -160,12 +171,66 @@ public static class CodexLocalUsage
             var info = Field(payload, "info");
             var last = Tokens(Field(info, "last_token_usage"));
             var total = Tokens(Field(info, "total_token_usage"));
-            return last is null && total is null ? null : new(false, Value(payload, "model"), timestamp, last, total);
+            var observation = FiveHourObservation(Field(payload, "rate_limits"), timestamp);
+            return last is null && total is null && observation is null
+                ? null : new(false, Value(payload, "model"), timestamp, last, total, observation);
         }
         catch (JsonException)
         {
             return null; // A line may still be in the process of being written.
         }
+    }
+
+    private static CodexFiveHourObservation? FiveHourObservation(JsonElement rates, DateTimeOffset time)
+    {
+        // Only the main Codex bucket and explicit Plus observations qualify.
+        // A model-specific 100% or the weekly 100% is not a Plus five-hour exhaustion.
+        if (!string.Equals(Value(rates, "plan_type"), "plus", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Value(rates, "limit_id"), "codex", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        foreach (var key in new[] { "primary", "secondary" })
+        {
+            var window = Field(rates, key);
+            if (Count(window, "window_minutes") != 300 ||
+                Count(window, "resets_at") is not (> 0 and <= 253_402_300_799) ||
+                Field(window, "used_percent") is not { ValueKind: JsonValueKind.Number } percent ||
+                !percent.TryGetDouble(out var used) || used is < 0 or > 100)
+                continue;
+
+            var reset = DateTimeOffset.FromUnixTimeSeconds(Count(window, "resets_at")!.Value);
+            if (time >= reset.AddHours(-5) && time < reset)
+                return new(time, reset, used);
+        }
+        return null;
+    }
+
+    public static IReadOnlyList<CodexFiveHourSample> FiveHourSamples(CodexUsageScan scan, DateTimeOffset now)
+    {
+        if (scan.UnreadableFiles > 0)
+            return [];
+
+        var result = new List<CodexFiveHourSample>();
+        var entries = scan.Entries.Where(e => e.PlusFiveHourReset is not null).ToLookup(e => e.PlusFiveHourReset);
+        foreach (var window in scan.FiveHourObservations.Where(o => o.Time <= now).GroupBy(o => o.Reset))
+        {
+            var exhausted = window.Where(o => o.UsedPercent == 100).MinBy(o => o.Time);
+            if (exhausted is null)
+                continue;
+
+            var baseline = window.Where(o => o.UsedPercent == 0 && o.Time < exhausted.Time).MaxBy(o => o.Time);
+            if (baseline is null || scan.Entries.Any(e => e.Time > baseline.Time &&
+                    e.Time <= exhausted.Time && e.PlusFiveHourReset != window.Key))
+                continue;
+
+            // Use only records linked to this exact window, and stop at the first official 100%.
+            // A report at the 0% timestamp may be the preceding call; leave it out.
+            var afterBaseline = entries[window.Key].Where(e => e.Time > baseline.Time);
+            var totals = Total(afterBaseline, baseline.Time, exhausted.Time);
+            if (totals.Tokens.Total > 0 && totals.UnpricedTokens == 0)
+                result.Add(new(exhausted.Time, totals.EstimatedUsd, totals.Tokens.Total));
+        }
+        return result.OrderByDescending(s => s.ExhaustedAt).ToArray();
     }
 
     private static JsonElement Field(JsonElement item, string key) =>
