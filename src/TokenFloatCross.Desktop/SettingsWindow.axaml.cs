@@ -59,6 +59,7 @@ public partial class SettingsWindow : Window
         UserIdBox.Text = settings.NewApiUserId > 0 ? settings.NewApiUserId.ToString() : string.Empty;
         NewApiBox.IsChecked = settings.NewApiUsageEnabled;
         AntigravityBox.IsChecked = settings.AntigravityUsageEnabled;
+        CodexLocalUsageBox.IsChecked = settings.CodexLocalUsageEnabled;
         WorkBuddyBox.IsChecked = settings.WorkBuddyUsageEnabled;
         WorkBuddyCnBox.IsChecked = settings.WorkBuddyCnUsageEnabled;
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
@@ -338,6 +339,14 @@ public partial class SettingsWindow : Window
         StatusText.Text = WorkBuddyCnBox.IsChecked == true
             ? "WorkBuddy（国内版）用量已开启，关闭设置后会刷新"
             : "WorkBuddy（国内版）用量已关闭，关闭设置后会刷新";
+    }
+
+    private void CodexLocalUsageBox_Click(object? sender, RoutedEventArgs e)
+    {
+        var enabled = CodexLocalUsageBox.IsChecked == true;
+        Save(App.Settings with { CodexLocalUsageEnabled = enabled });
+        _mainWindow?.ResetCodexLocalUsage();
+        StatusText.Text = enabled ? "已开启，打开「配额」页查看 Codex 本地用量" : "Codex 本地用量已关闭";
     }
 
     private void SaveAntigravityButton_Click(object? sender, RoutedEventArgs e)

@@ -35,7 +35,8 @@
 - **模型用量**：模型排行，含 Token、请求、消耗以及输入/输出占比。模型名带来源前缀（`NewAPI · xxx`、`WorkBuddy AI · xxx`、`WorkBuddy · xxx`），同名模型不会混在一起。
 - **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自主窗口当前时段用过的模型，不勾选表示统计全部；总览、趋势、模型页、菜单栏提示和系统小组件一起生效。
 - **Antigravity 配额**：仅展示本机 IDE 登录态里的套餐名、Prompt 额度和各模型剩余比例，不计入 Token 统计；IDE 没在运行或没登录时读不到。
-- **ChatGPT 配额**：检测到 Codex 的 ChatGPT 官方登录（`~/.codex/auth.json`）时自动读取 5 小时和每周用量窗口，不需要开关；没有官方登录（例如只用 API Key）时整块不显示。
+- **ChatGPT 配额**：检测到 Codex 的 ChatGPT 官方登录（`~/.codex/auth.json`）时自动展示服务返回的额度窗口和重置时间，没有官方登录则不显示该块。
+- **Codex 本地用量**：设置 → 来源 → Codex 本地用量（默认关闭）。开启后在「配额」页读取 `CODEX_HOME`（默认 `~/.codex`）下的 `sessions` 与 `archived_sessions`，只汇总 Token、模型和时间；不保存或上传日志正文。Free 显示月度，Plus 显示 5 小时与周度；有适用的官方重置时间就对齐，否则明确显示本地本月、最近 5 小时或最近 7 天，不推定官方重置规则。本地日志可能混有多个账号，也不包括其他设备或云端未同步的用量。API 等价成本按已知模型的 [标准短上下文价](https://developers.openai.com/api/docs/pricing) 计缓存输入、未缓存输入与输出，不含缓存写入附加价，不代表订阅剩余、Fast 价格或实际账单；未知模型的 Token 单列。
 - **系统小组件**：随 macOS `.app` 打包的 WidgetKit 小组件（macOS 14+），显示所选时间段的 Token、请求数、模型和消耗。
 - **迷你模式**：双击窗口缩成一张只显示「今日 Token」和「已知消耗」的卡片，再双击回到标准窗口，状态会记住。
 - **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 Buoy 图标、菜单栏出现「Buoy」「窗口」两个菜单，⌘, / ⌘Q / ⌘W 可用；窗口全部收起后 Dock 图标消失，回到纯菜单栏常驻。「显示」把窗口调到当前 Space 的最前面并回到总览页。
@@ -92,6 +93,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 - macOS 上 NewAPI 访问令牌写进登录钥匙串（service `Buoy`，账号是当前用户名），配置文件里只留 `keychain:v1` 占位；Windows 用 DPAPI 按当前用户加密；两者都不可用时退回本地明文编码。
 - 除你配置的 NewAPI 地址外，只访问本机回环接口 `127.0.0.1:47821`（只给系统小组件供数）。
 - 更新检查只拉清单里的版本号并和当前版本比对，不上传数据，也不会自动安装。
+- Codex 本地用量统计默认关闭。开启后只在内存中汇总会话用量，不写入快照，也不把日志或统计结果发送到网络。
 
 ## 从源码运行
 
@@ -100,6 +102,8 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 ```sh
 dotnet run --project src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj
 ```
+
+回归测试（只使用合成 Codex 日志）：`dotnet run --project tests/CodexLocalUsage.Regression`。
 
 `dotnet run` 起的是普通窗口：菜单栏常驻（不占 Dock）、迷你卡片都可用，但不会有 WidgetKit 扩展和对应的代码签名 —— 系统小组件只随 macOS `.app` 出现。
 

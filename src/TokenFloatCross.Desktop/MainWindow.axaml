@@ -152,7 +152,10 @@
             <TextBlock x:Name="QuotaStatus" Grid.Row="1" Text="剩余比例" Margin="0,2,0,4"
                        FontSize="10" Foreground="{DynamicResource AppMutedBrush}" TextWrapping="Wrap" />
             <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0">
-              <StackPanel x:Name="QuotaList" Spacing="0" />
+              <StackPanel Spacing="0">
+                <StackPanel x:Name="QuotaList" Spacing="0" />
+                <StackPanel x:Name="CodexUsageList" Spacing="5" Margin="0,12,0,4" IsVisible="False" />
+              </StackPanel>
             </ScrollViewer>
           </Grid>
         </Border>

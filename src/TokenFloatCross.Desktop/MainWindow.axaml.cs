@@ -23,6 +23,10 @@ public partial class MainWindow : Window
 
     private WidgetQuotaSnapshot? _widgetQuota;
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
+    private ChatGptQuotaSnapshot? _latestChatGptQuota;
+    private CodexUsageScan? _codexUsage;
+    private DateTimeOffset _codexScannedAt;
+    private CancellationTokenSource? _codexScanCancellation;
     private readonly DispatcherTimer _refreshTimer = new();
     private ShellMode? _appliedMode;
     private bool _hasBeenShown;
@@ -413,6 +417,10 @@ public partial class MainWindow : Window
         {
             DrawTrend();
         }
+        else if (tag == "Quota")
+        {
+            _ = RefreshCodexLocalUsageAsync();
+        }
     }
 
     private async void RefreshButton_Click(object? sender, RoutedEventArgs e) => await RefreshAsync();
@@ -559,6 +567,7 @@ public partial class MainWindow : Window
     {
         var antigravity = await ReadAntigravityQuotaAsync();
         var chatGpt = await ReadChatGptQuotaAsync();
+        _latestChatGptQuota = chatGpt;
 
         QuotaList.Children.Clear();
         if (antigravity is { } quota)
@@ -656,6 +665,110 @@ public partial class MainWindow : Window
         }
 
         PublishWidgetSnapshot();
+        await RefreshCodexLocalUsageAsync();
+    }
+
+    internal void ResetCodexLocalUsage()
+    {
+        _codexScanCancellation?.Cancel();
+        _codexScanCancellation = null;
+        _codexUsage = null;
+        _codexScannedAt = default;
+        CodexUsageList.Children.Clear();
+        CodexUsageList.IsVisible = false;
+    }
+
+    private async Task RefreshCodexLocalUsageAsync()
+    {
+        if (!App.Settings.CodexLocalUsageEnabled)
+        {
+            ResetCodexLocalUsage();
+            return;
+        }
+
+        if (!IsVisible || !QuotaPage.IsVisible || _codexScanCancellation is not null)
+            return;
+
+        CodexUsageList.IsVisible = true;
+        var now = DateTimeOffset.UtcNow;
+        if (_codexUsage is not null && now - _codexScannedAt < TimeSpan.FromMinutes(1))
+        {
+            RenderCodexLocalUsage(now);
+            return;
+        }
+
+        if (_codexUsage is null)
+        {
+            CodexUsageList.Children.Clear();
+            AddCodexUsageText("正在读取本地 Codex 用量…");
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        _codexScanCancellation = cancellation;
+        try
+        {
+            var result = await Task.Run(() => CodexLocalUsage.Read(CodexLocalUsage.DefaultHome, now.AddDays(-45), cancellation.Token));
+            if (!cancellation.IsCancellationRequested && App.Settings.CodexLocalUsageEnabled)
+            {
+                _codexUsage = result;
+                _codexScannedAt = now;
+                RenderCodexLocalUsage(DateTimeOffset.UtcNow);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            CodexUsageList.Children.Clear();
+            AddCodexUsageText("无法读取本地 Codex 用量。请检查日志目录是否可读。");
+        }
+        finally
+        {
+            if (_codexScanCancellation == cancellation)
+                _codexScanCancellation = null;
+        }
+    }
+
+    private void RenderCodexLocalUsage(DateTimeOffset now)
+    {
+        if (_codexUsage is not { } scan)
+            return;
+
+        CodexUsageList.Children.Clear();
+        AddCodexUsageText("Codex 本地用量", heading: true);
+        AddCodexUsageText("仅本机日志，可能混有多个账号。API 等价成本按标准短上下文价估算，不含缓存写入附加价，不代表实际账单或官方剩余额度。");
+        if (scan.UnreadableFiles > 0)
+            AddCodexUsageText("部分日志无法读取，下方统计可能不完整。");
+        if (!scan.FoundLogs || scan.Entries.Count == 0)
+        {
+            AddCodexUsageText(scan.FoundLogs ? "近 45 天没有读到可用的 Token 记录。" : "未找到 Codex 会话日志。");
+            return;
+        }
+
+        foreach (var period in CodexLocalUsage.Periods(now, _latestChatGptQuota))
+        {
+            var total = CodexLocalUsage.Total(scan.Entries, period.Start, now);
+            var tokens = total.Tokens;
+            var cost = tokens.Total > 0 && total.UnpricedTokens == tokens.Total
+                ? "暂无可匹配的 API 价格"
+                : $"约 USD {total.EstimatedUsd:0.0000}";
+            var unknown = total.UnpricedTokens > 0 ? $" · {total.UnpricedTokens:N0} Token 未计价" : "";
+            var scope = period.OfficialBoundary ? " · 按官方窗口起点" : " · 本地统计区间";
+            AddCodexUsageText($"{period.Label}{scope}", heading: true);
+            AddCodexUsageText($"{tokens.Total:N0} Token · {cost}{unknown}\n输入 {tokens.Input:N0}（缓存 {tokens.CachedInput:N0}） · 输出 {tokens.Output:N0}");
+        }
+    }
+
+    private void AddCodexUsageText(string text, bool heading = false)
+    {
+        CodexUsageList.Children.Add(new TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = heading ? 11 : 10,
+            Foreground = Brush(heading ? "AppTextBrush" : "AppMutedBrush")
+        });
     }
 
     private static string JoinSummary(AntigravityQuotaSnapshot? antigravity, ChatGptQuotaSnapshot? chatGpt)

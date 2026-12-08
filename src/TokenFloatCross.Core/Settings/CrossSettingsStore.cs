@@ -30,7 +30,8 @@ public sealed record CrossAppSettings(
     int WindowCornerRadius = 18,
     double WindowOpacity = 1.0,
     string BackgroundColor = "",
-    string TextColor = "")
+    string TextColor = "",
+    bool CodexLocalUsageEnabled = false)
 {
     /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
     public bool IsNewApiConfigured =>
@@ -162,7 +163,8 @@ public sealed class CrossSettingsStore
             WindowCornerRadius = settings.NormalizedCornerRadius,
             WindowOpacity = settings.NormalizedOpacity,
             BackgroundColor = settings.BackgroundColor?.Trim() ?? string.Empty,
-            TextColor = settings.TextColor?.Trim() ?? string.Empty
+            TextColor = settings.TextColor?.Trim() ?? string.Empty,
+            CodexLocalUsageEnabled = settings.CodexLocalUsageEnabled
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -333,7 +335,8 @@ public sealed class CrossSettingsStore
         Math.Clamp(stored.WindowCornerRadius, 0, 32),
         Math.Clamp(stored.WindowOpacity, 0.3, 1.0),
         stored.BackgroundColor ?? string.Empty,
-        stored.TextColor ?? string.Empty);
+        stored.TextColor ?? string.Empty,
+        stored.CodexLocalUsageEnabled);
 
     private sealed class StoredSettings
     {
@@ -354,6 +357,8 @@ public sealed class CrossSettingsStore
         public bool KeepWindowOnTop { get; set; }
 
         public bool AntigravityUsageEnabled { get; set; }
+
+        public bool CodexLocalUsageEnabled { get; set; }
 
         public bool AutoUpdateCheck { get; set; } = true;
 
