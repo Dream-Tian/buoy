@@ -53,8 +53,8 @@ cat > "$app/Contents/Info.plist" <<'EOF'
   <key>CFBundleExecutable</key><string>Buoy</string>
   <key>CFBundleIdentifier</key><string>app.buoy.desktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1.3</string>
-  <key>CFBundleVersion</key><string>27</string>
+  <key>CFBundleShortVersionString</key><string>1.1.4</string>
+  <key>CFBundleVersion</key><string>28</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
@@ -144,8 +144,8 @@ if [ -f "$dmg" ]; then
   # 发版时和上面的版本号、标签一起改。
   cat > "$manifest" <<EOF
 {
-  "version": "1.1.3",
-  "installerUrl": "https://github.com/Dream-Tian/buoy/releases/download/v1.1.3/Buoy.dmg",
+  "version": "1.1.4",
+  "installerUrl": "https://github.com/Dream-Tian/buoy/releases/download/v1.1.4/Buoy.dmg",
   "sha256": "$dmg_hash"
 }
 EOF
