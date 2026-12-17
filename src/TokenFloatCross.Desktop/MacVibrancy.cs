@@ -27,8 +27,9 @@ internal static class MacVibrancy
     // NSViewWidthSizable | NSViewHeightSizable
     private const long ResizeWithWindow = 2 | 16;
 
-    // NSGlassEffectViewStyleRegular = 0（NSGlassEffectView.h，macOS 26+）。
-    private const long GlassStyleRegular = 0;
+    // NSGlassEffectViewStyleClear = 1（NSGlassEffectView.h，macOS 26+）。
+    // Dock 的观感更接近 clear：regular 默认偏磨砂、发白；窗口内的大块卡片仍有半透明底。
+    private const long GlassStyleClear = 1;
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern IntPtr SendPointer(IntPtr receiver, IntPtr selector);
@@ -138,7 +139,7 @@ internal static class MacVibrancy
             return false;
         }
 
-        SendInteger(glass, sel_registerName("setStyle:"), GlassStyleRegular);
+        SendInteger(glass, sel_registerName("setStyle:"), GlassStyleClear);
         SendDouble(glass, sel_registerName("setCornerRadius:"), cornerRadius);
         SendBool(glass, sel_registerName("setClipsToBounds:"), true);
         if (RespondsTo(glass, sel_registerName("setEffectIsInteractive:")))
