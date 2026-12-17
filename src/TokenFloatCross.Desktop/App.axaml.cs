@@ -108,9 +108,14 @@ public partial class App : Application
                 var tray = new TrayIcon
                 {
                     Icon = TrayIconArtwork.CreateWindowIcon(),
-                    ToolTipText = "今日 0 · 0次 · 消耗 $0.00",
                     IsVisible = true
                 };
+                // Windows 的托盘悬停提示走 WindowsTrayIcon.UpdateTip；macOS 菜单栏图标
+                // 悬停不显示这串文字，别再留一个永远停在 0 的 ToolTip。
+                if (!OperatingSystem.IsMacOS())
+                {
+                    tray.ToolTipText = "今日 0 · 0次 · 消耗 $0.00";
+                }
                 var menu = new NativeMenu();
                 var show = new NativeMenuItem("显示");
                 show.Click += (_, _) => ShowMain();
