@@ -10,8 +10,9 @@ public sealed class PricingTests
     {
         var table = PriceTable.Bundled;
         Assert.Equal(2, table.Schema);
-        Assert.Equal(15, table.Version);
-        Assert.Equal("2026-12-11", table.Updated);
+        Assert.Equal(16, table.Version);
+        Assert.Equal("2026-12-17", table.Updated);
+        Assert.Equal(215, table.Models.Count);
         Assert.True(table.Models.Count > 200);
         Assert.True(table.Tests.Count > 100);
     }
@@ -32,6 +33,45 @@ public sealed class PricingTests
         }
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
+    [Fact]
+    public void Csv_supplement_models_and_deepseek_1214_alias_are_priced()
+    {
+        var book = ModelPriceBook.Default;
+
+        // 2026-12-17 CSV：Alibaba 国际 USD 档、Z.AI 国际 USD 档、MiniMax 与 Doubao。
+        Assert.Equal("qwen4-max", book.ResolveModelId("qwen4-max", "alibaba"));
+        Assert.Equal("qwen3.8-plus", book.ResolveModelId("qwen3.8-plus", "alibaba"));
+        Assert.Equal("qwen4-35b-a3b", book.ResolveModelId("qwen4-35b-a3b", "alibaba"));
+        Assert.Equal("glm-5.4", book.ResolveModelId("glm-5.4", "zhipu"));
+        Assert.Equal("minimax-m4", book.ResolveModelId("minimax-m4", "minimax"));
+        Assert.Equal("doubao-seed-2-1-pro", book.ResolveModelId("doubao-seed-2-1-pro", "bytedance"));
+        Assert.Equal("doubao-seed-2-1-turbo", book.ResolveModelId("doubao-seed-2.1-turbo", "bytedance"));
+        Assert.Equal("doubao-seed-2-1-lite", book.ResolveModelId("doubao-seed-2-1-lite", "bytedance"));
+
+        // 1M uncached input + 1M cached input + 1M output（全部价格为 CSV 的 USD/百万 token 档）。
+        Assert.Equal(6_075_000, book.CostMicroUsd("qwen4-max", "alibaba",
+            new PriceTokenCounts(2_000_000, CachedInput: 1_000_000, Output: 1_000_000)));
+        Assert.Equal(6_060_000, book.CostMicroUsd("glm-5.4", "zhipu",
+            new PriceTokenCounts(2_000_000, CachedInput: 1_000_000, Output: 1_000_000)));
+        Assert.Equal(1_910_000, book.CostMicroUsd("qwen3.8-plus", "alibaba",
+            new PriceTokenCounts(1_000_000, Output: 1_000_000)));
+        Assert.Equal(420_000, book.CostMicroUsd("qwen4-35b-a3b", "alibaba",
+            new PriceTokenCounts(1_000_000, Output: 1_000_000)));
+        Assert.Equal(5_360_000, book.CostMicroUsd("doubao-seed-2-1-pro", "bytedance",
+            new PriceTokenCounts(1_000_000, Output: 1_000_000)));
+        Assert.Equal(3_900_000, book.CostMicroUsd("minimax-m4", "minimax",
+            new PriceTokenCounts(1_000_000, Output: 1_000_000)));
+
+        // DeepSeek 2026-12-14 更新（1214）沿用 deepseek-flash 的同一档价格。
+        Assert.Equal("deepseek-flash", book.ResolveModelId("deepseek-v4.1-flash-1214"));
+        Assert.Equal("deepseek-flash", book.ResolveModelId("deepseek/deepseek-v4.1-flash-1214"));
+        var peakMs = new DateTimeOffset(2026, 12, 17, 8, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        Assert.Equal(300_000, book.CostMicroUsd("deepseek-v4.1-flash-1214", "deepseek",
+            new PriceTokenCounts(1_000_000), peakMs));
+        Assert.Equal(150_000, book.CostMicroUsd("deepseek-v4.1-flash-1214", "deepseek",
+            new PriceTokenCounts(1_000_000), new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds()));
     }
 
     [Fact]

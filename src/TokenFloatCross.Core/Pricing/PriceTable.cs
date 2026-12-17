@@ -5,8 +5,9 @@ using Buoy.Live;
 namespace Buoy.Pricing;
 
 /// <summary>
-/// Buoy 的 API 等价价格表：内嵌 Agent Speed（MIT）的 prices-schema-2.json，
-/// schema 2、version 15、updated 2026-12-11；口径见其 METRICS 9。
+/// Buoy 的 API 等价价格表：基于 Agent Speed（MIT）的 prices-schema-2.json（v15），
+/// 并经 2026-12-17 的本地补充与别名修正；schema 2、version 16、updated 2026-12-17。
+/// 口径见其 METRICS 9。
 /// 价格用整数 micro-USD / 百万 token 保存，避免浮点误差。
 /// </summary>
 public sealed class PriceTable
@@ -37,7 +38,7 @@ public sealed class PriceTable
         Resolver = new ModelResolver(normalize, models, unknown);
     }
 
-    /// <summary>随程序内置的价格表（Agent Speed 2026-12-11 的 schema 2、version 15）。</summary>
+    /// <summary>随程序内置的价格表（schema 2、version 16、updated 2026-12-17）。</summary>
     public static PriceTable Bundled => BundledLazy.Value;
 
     public int Schema { get; }

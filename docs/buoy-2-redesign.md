@@ -384,9 +384,11 @@ fixtures 或测试样例（而不只是阅读思路），在对应文件加
 - 用量历史：`Core/Live/HistoryLogReader` 重读 Codex / DSH 全量会话；独立
   `HistoryWindow` 做来源筛选、7 个区间预设、五张摘要卡（含迷你趋势与上一段
   对比）、按来源堆叠的每日输出（可切费用）与平均速度折线、CSV 导出。
-- 金额：新增 `Core/Pricing`（Agent Speed schema 2 v15 价格表、完整解析器、
-  tiers / periods / offPeak / fast / ultrafast、free / unknown；143 条自带用例
-  全部通过）。未知模型计 `unpricedRequests`，不按 0 计。
+- 金额：新增 `Core/Pricing`（基于 Agent Speed schema 2 v15 价格表、完整解析器、
+  tiers / periods / offPeak / fast / ultrafast、free / unknown；143 条自带用例）。
+  未知模型计 `unpricedRequests`，不按 0 计。随后用 2026-12-17 的用户 CSV 增补到
+  v16：新增 8 个模型和 `deepseek-v4.1-flash-1214` 别名（215 个模型、152 条用例），
+  详见 [价格表更新记录](pricing-2026-12-17-update.md)。
 - 额度上限：`Core/QuotaEstimate` 是 QUOTAS 10 的单账号 Codex 子集——8 天观测
   按 reset 分组实例，累计 / 增量区间，加权区间投票，几何均值 cap 与置信度，
   `p=0` 沿用同 (plan, window) 历史 cap；没有账号 key / 远程 / Claude / 计划推断。
@@ -395,4 +397,4 @@ fixtures 或测试样例（而不只是阅读思路），在对应文件加
   QuotaBar（填充已用，细刻度为窗口已过时间）、`US$已用 / ≈上限`、重置时间，
   tooltip 展示区间 / 置信度 / 窗口数 / 未定价数。
 - 尚未做：每日汇总持久化；自定义日期与图表悬停；配额观测落盘、多设备 / 账号隔离、
-  Antigravity 美元估算；DSH 的 `deepseek-v4.1-flash-1214` 未定价（表 v15 无 alias）。
+  Antigravity 美元估算。（`deepseek-v4.1-flash-1214` 已在 v16 中补上别名。）

@@ -1,8 +1,8 @@
 {
-  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py --write-legacy, then python3 spec/tools/prices.py. Apps sync this file from main daily; builds before schema 2 sync prices.json, generated from it (spec/NETWORK.md 3).",
+  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py --write-legacy, then python3 spec/tools/prices.py. Apps sync this file from main daily; builds before schema 2 sync prices.json, generated from it (spec/NETWORK.md 3). Buoy local supplement (version 16, 2026-12-17): models and alias corrections from model-api-prices-2026-12-17.csv; see docs/pricing-2026-12-17-update.md.",
   "schema": 2,
-  "version": 15,
-  "updated": "2026-12-11",
+  "version": 16,
+  "updated": "2026-12-17",
   "currency": "USD",
   "unit": "perMillionTokens",
   "providers": {
@@ -57,6 +57,10 @@
     "xiaomi": {
       "name": "Xiaomi MiMo",
       "url": "https://mimo.mi.com/docs/price/pay-as-you-go"
+    },
+    "bytedance": {
+      "name": "ByteDance Volcano Engine (Doubao)",
+      "url": "https://www.volcengine.com/product/doubao"
     }
   },
   "normalize": {
@@ -3364,7 +3368,7 @@
     {
       "id": "deepseek-flash",
       "provider": "deepseek",
-      "name": "DeepSeek-V4.1-Flash-1017",
+      "name": "DeepSeek-V4.1-Flash-1214",
       "status": "current",
       "prices": {
         "input": 0.3,
@@ -3455,11 +3459,12 @@
         "deepseek-v4-flash",
         "deepseek-v4-flash-vision-exp",
         "deepseek-v4.1-flash",
-        "deepseek-v4.1-flash-1017"
+        "deepseek-v4.1-flash-1017",
+        "deepseek-v4.1-flash-1214"
       ],
       "source": "https://api-docs.deepseek.com/quick_start/pricing",
-      "checked": "2026-10-24",
-      "note": "Peak = 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday except Chinese public holidays; off-peak is half price. offPeakDates: the weekday holidays of the 2026 State Council schedule (Mid-Autumn, National Day; https://www.news.cn/politics/20251104/88bcffd88ae249e58c699b8772548e3d/c.html); weekend make-up workdays are treated as off-peak. Earlier periods: V4 Flash prices before the 2026-09-10 switch; the 2026-08 period assumes the later Monday-Friday rule."
+      "checked": "2026-12-17",
+      "note": "Peak = 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday except Chinese public holidays; off-peak is half price. offPeakDates: the weekday holidays of the 2026 State Council schedule (Mid-Autumn, National Day; https://www.news.cn/politics/20251104/88bcffd88ae249e58c699b8772548e3d/c.html); weekend make-up workdays are treated as off-peak. Earlier periods: V4 Flash prices before the 2026-09-10 switch; the 2026-08 period assumes the later Monday-Friday rule. Since 2026-12-14 the V4.1 Flash 1214 update is served under the deepseek-flash id at the same price; date-stamped 1214 id/aliases added 2026-12-17 from model-api-prices-2026-12-17.csv."
     },
     {
       "id": "deepseek-v4-pro",
@@ -4336,6 +4341,47 @@
       "note": "International (Singapore) prices; tiers count all input tokens of the request; implicit cache hits cost 20 % of input."
     },
     {
+      "id": "qwen4-max",
+      "provider": "alibaba",
+      "name": "Qwen4-Max",
+      "status": "current",
+      "prices": {
+        "input": 1.5,
+        "cachedInput": 0.075,
+        "output": 4.5
+      },
+      "source": "https://www.alibabacloud.com/help/en/model-studio/qwen4-max",
+      "checked": "2026-12-04",
+      "note": "International (Singapore) USD list from model-api-prices-2026-12-17.csv (same note: CNY 10 / 0.5 / 30 converted at USD/CNY 6.7077 gives 1.49 / 0.07 / 4.47 for the Beijing/global list)."
+    },
+    {
+      "id": "qwen3.8-plus",
+      "provider": "alibaba",
+      "name": "Qwen3.8-Plus",
+      "status": "current",
+      "prices": {
+        "input": 0.48,
+        "output": 1.43
+      },
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+      "checked": "2026-12-15",
+      "note": "From model-api-prices-2026-12-17.csv: CNY 3.2 / 9.6 at USD/CNY 6.7077; no cached-input price was listed."
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "provider": "alibaba",
+      "name": "Qwen4-35B-A3B",
+      "status": "current",
+      "prices": {
+        "input": 0.06,
+        "cachedInput": 0.003,
+        "output": 0.36
+      },
+      "source": "https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b",
+      "checked": "2026-12-04",
+      "note": "Open-weight model API price from model-api-prices-2026-12-17.csv; CNY list 0.4 / 0.02 / 2.4 equals the quoted USD list."
+    },
+    {
       "id": "glm-5.3",
       "provider": "zhipu",
       "name": "GLM-5.3",
@@ -4542,6 +4588,20 @@
       "checked": "2026-10-22"
     },
     {
+      "id": "glm-5.4",
+      "provider": "zhipu",
+      "name": "GLM-5.4",
+      "status": "current",
+      "prices": {
+        "input": 1.4,
+        "cachedInput": 0.26,
+        "output": 4.4
+      },
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "checked": "2026-12-07",
+      "note": "Z.AI USD list from model-api-prices-2026-12-17.csv (CNY 8 / 2 / 28 converted at USD/CNY 6.7077 gives 1.19 / 0.30 / 4.17)."
+    },
+    {
       "id": "minimax-m3.1-flash",
       "provider": "minimax",
       "name": "MiniMax-M3.1-Flash",
@@ -4674,6 +4734,20 @@
       "checked": "2026-10-22"
     },
     {
+      "id": "minimax-m4",
+      "provider": "minimax",
+      "name": "MiniMax-M4",
+      "status": "current",
+      "prices": {
+        "input": 0.8,
+        "cachedInput": 0.05,
+        "output": 3.1
+      },
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "checked": "2026-12-14",
+      "note": "International USD list from model-api-prices-2026-12-17.csv; CNY list 5 / 0.3 / 20."
+    },
+    {
       "id": "hy4-preview",
       "provider": "tencent",
       "name": "Hy4 preview",
@@ -4754,6 +4828,57 @@
       "free": true,
       "source": "https://opencode.ai/docs/zen",
       "checked": "2026-10-22"
+    },
+    {
+      "id": "doubao-seed-2-1-pro",
+      "provider": "bytedance",
+      "name": "Doubao Seed 2.1 Pro",
+      "status": "current",
+      "prices": {
+        "input": 0.89,
+        "cachedInput": 0.18,
+        "output": 4.47
+      },
+      "aliases": [
+        "doubao-seed-2.1-pro"
+      ],
+      "source": "https://www.volcengine.com/product/doubao",
+      "checked": "2026-12-15",
+      "note": "From model-api-prices-2026-12-17.csv: CNY 6 / 1.2 / 30 converted at USD/CNY 6.7077."
+    },
+    {
+      "id": "doubao-seed-2-1-turbo",
+      "provider": "bytedance",
+      "name": "Doubao Seed 2.1 Turbo",
+      "status": "current",
+      "prices": {
+        "input": 0.45,
+        "cachedInput": 0.09,
+        "output": 2.24
+      },
+      "aliases": [
+        "doubao-seed-2.1-turbo"
+      ],
+      "source": "https://www.volcengine.com/product/doubao",
+      "checked": "2026-12-15",
+      "note": "From model-api-prices-2026-12-17.csv: CNY 3 / 0.6 / 15 converted at USD/CNY 6.7077."
+    },
+    {
+      "id": "doubao-seed-2-1-lite",
+      "provider": "bytedance",
+      "name": "Doubao Seed 2.1 Lite",
+      "status": "current",
+      "prices": {
+        "input": 0.12,
+        "cachedInput": 0.02,
+        "output": 0.4
+      },
+      "aliases": [
+        "doubao-seed-2.1-lite"
+      ],
+      "source": "https://www.volcengine.com/product/doubao",
+      "checked": "2026-12-15",
+      "note": "From model-api-prices-2026-12-17.csv: CNY 0.8 / 0.16 / 2.7 converted at USD/CNY 6.7077; text input price."
     }
   ],
   "unknown": [
@@ -5452,6 +5577,42 @@
       "model": "moonshotai/k3.1-pro-highspeed",
       "provider": "openai",
       "expect": "kimi-k3.1-pro-highspeed"
+    },
+    {
+      "model": "deepseek-v4.1-flash-1214",
+      "expect": "deepseek-flash"
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash-1214",
+      "expect": "deepseek-flash"
+    },
+    {
+      "model": "qwen4-max",
+      "expect": "qwen4-max"
+    },
+    {
+      "model": "qwen3.8-plus",
+      "expect": "qwen3.8-plus"
+    },
+    {
+      "model": "qwen4-35b-a3b",
+      "expect": "qwen4-35b-a3b"
+    },
+    {
+      "model": "glm-5.4",
+      "expect": "glm-5.4"
+    },
+    {
+      "model": "doubao-seed-2-1-pro",
+      "expect": "doubao-seed-2-1-pro"
+    },
+    {
+      "model": "doubao-seed-2.1-turbo",
+      "expect": "doubao-seed-2-1-turbo"
+    },
+    {
+      "model": "minimax-m4",
+      "expect": "minimax-m4"
     }
   ]
 }

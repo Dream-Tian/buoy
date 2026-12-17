@@ -3,7 +3,10 @@
 The files in `Pricing/` and `QuotaEstimate/` adapt portions of
 [Agent Speed](https://github.com/zoefix/agent-speed) (MIT):
 
-- `Pricing/prices.json` — the Agent Speed `spec/assets/prices-schema-2.json` price table, copied verbatim (schema 2, version 15, updated 2026-12-11).
+- `Pricing/prices.json` — the Agent Speed `spec/assets/prices-schema-2.json` price table (schema 2, version 15, updated
+  2026-12-11), with a local Buoy supplement on 2026-12-17 (schema 2, version 16, updated 2026-12-17): eight new models
+  and the DeepSeek V4.1 Flash 1214 alias. The source CSV and change notes are in `docs/pricing/` and
+  `docs/pricing-2026-12-17-update.md`.
 - `Pricing/ModelResolver.cs`, `Pricing/UtcDay.cs`, and the price model/record definitions in
   `Pricing/PriceModels.cs` — ported from its pricing module (namespace changed; diagnostics/reporting dependencies removed).
 - `QuotaEstimate/CapVote.cs`, `QuotaEstimate/EstimateMath.cs`, `QuotaEstimate/EstimateLimits.cs` — ported/trimmed

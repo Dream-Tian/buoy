@@ -1,6 +1,6 @@
 # 用量历史与 5h / 7d 配额上限估算
 
-> 2026-12-17 · Buoy 1.3.0 · 参考 Agent Speed 1.11.0
+> 2026-12-17 · Buoy 1.3.1 · 参考 Agent Speed 1.11.0
 
 这篇记录两部分实现：独立的「用量历史」窗口，以及 ChatGPT 5h / 7d 额度行里的
 API 等价金额和上限估算。参考仓库的完整算法在
@@ -54,12 +54,15 @@ API 等价金额和上限估算。参考仓库的完整算法在
 - 参考把它存成 SQLite 日汇总（删掉源日志仍保留）；Buoy 目前在打开窗口时从会话
   日志聚合，**尚未持久化每日汇总**。源日志被清理后，这段历史就看不到了。
 - 没有做「单日按来源 / 按模型」的切换、图表悬停详情、网络流量、自定义日期。
-- 价格表来自 Agent Speed 的 MIT 数据（schema 2 / version 15，207 个模型，143 条
-  自带解析用例全部通过），支持 tiers / periods / offPeak / fast / ultrafast /
-  free / unknown。`LiveResponse` 没有 provider、`fast` 与 1h cache-write 字段，
-  所以 `CostMicroUsd(LiveResponse)` 使用 provider=null、fast=false、1h=0。
-- 实际日志里 DSH 的 `deepseek-v4.1-flash-1214` 不在 v15 价格表，仍按「未定价」处理；
-  没有擅自把它 alias 到旧型号。Codex 的 `gpt-6.2-sol` 等都能定价。
+- 价格表来自 Agent Speed 的 MIT 数据（schema 2、基于 v15），并在 2026-12-17 用
+  [model-api-prices-2026-12-17.csv](pricing/model-api-prices-2026-12-17.csv) 本地补充到
+  **v16（215 个模型，152 条自带解析用例全部通过）**。支持 tiers / periods / offPeak /
+  fast / ultrafast / free / unknown。`LiveResponse` 没有 provider、`fast` 与
+  1h cache-write 字段，所以 `CostMicroUsd(LiveResponse)` 使用 provider=null、
+  fast=false、1h=0。增补细节见 [价格表更新记录](pricing-2026-12-17-update.md)。
+- 2026-12-14 的 DSH 模型 `deepseek-v4.1-flash-1214` 在 v16 中已加入 `deepseek-flash`
+  的别名（同一档价格），不再按「未定价」处理；此前它不是别名，这也是当时费用卡片
+  里大量请求显示未定价的原因。
 
 ## 2. 5h / 7d 额度的 API 等价上限估算
 
@@ -117,7 +120,7 @@ API 等价金额和上限估算。参考仓库的完整算法在
 - 没做自定义日期、图表悬停卡、按来源 / 模型单日下钻、网络流量。
 - 配额估算只覆盖 ChatGPT 5h/7d；没有持久化观测文件（每次从 Codex 日志重新读）、
   没有账号隔离 / 多设备池化、没有 Claude 与 Antigravity 的美元估算。
-- 价格表是 2026-12-11 版本；后续新模型要继续同步。
+- 价格表基础是 2026-12-11 的 v15，2026-12-17 本地增补为 v16；后续新模型要继续同步。
 
 ## 4. 截图
 

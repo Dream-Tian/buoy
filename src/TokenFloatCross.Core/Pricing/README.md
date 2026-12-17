@@ -1,9 +1,27 @@
 # Buoy.Pricing — API 等价费用
 
 价格表来自 Agent Speed 的 `spec/assets/prices-schema-2.json`，本地副本为 `Pricing/prices.json`
-（schema 2、version 15、updated 2026-12-11，MIT），
+（schema 2、version 15、updated 2026-12-11，MIT；2026-12-17 本地补充到
+version 16、updated 2026-12-17），
 解析口径参考其 `METRICS.md` §9 / `ModelResolver.cs`。本目录随 Core 编译成嵌入资源
 `Buoy.Pricing.prices.json`，不联网、不写用户目录。
+
+## 2026-12-17 本地补充（v16）
+
+按 [model-api-prices-2026-12-17.csv](../../../docs/pricing/model-api-prices-2026-12-17.csv)
+（用户提供，快照见 [更新记录](../../../docs/pricing-2026-12-17-update.md)）补充了
+8 个模型并修正 DeepSeek 1214 别名：
+
+- 新增 `qwen4-max`、`qwen3.8-plus`、`qwen4-35b-a3b`、`glm-5.4`、
+  `doubao-seed-2-1-pro/turbo/lite`（新 provider `bytedance`）、`minimax-m4`。
+- `deepseek-flash` 的名称更新为 `DeepSeek-V4.1-Flash-1214`，新增
+  `deepseek-v4.1-flash-1214` 别名；1200 多条本机 DSH 1214 响应从「未定价」变为可计价。
+- 有国际 USD 列表价的（Qwen4-Max、GLM-5.4）按表一贯的 USD 口径使用国际列表价，
+  CNY 折算值记在 note；CSV 与官方现价有出入的 GLM-5.3 Flash、Mistral Large 4
+  保留表内现有官方价（详见更新记录）。
+
+当前表：207 → **215 个模型**，自带解析用例 143 → **152 条**；`PriceTable.Tests`
+会逐条验证。新增模型的费用另由 `PricingTests` 手算断言覆盖。
 
 ## 公共 API：`ModelPriceBook.Default`
 
@@ -73,7 +91,7 @@ rewrite → `-fast` / `-ultrafast` → 日期后缀 → modifier 后缀 → dot-
 
 ## 测试
 
-`tests/Buoy.Core.Tests/PricingTests.cs`：内置表加载、143 条 resolver 用例、`ModelPriceBook` 手算
+`tests/Buoy.Core.Tests/PricingTests.cs`：内置表加载、152 条 resolver 用例、`ModelPriceBook` 手算
 gpt-6.2-sol（200k 基础档 $0.22 / 300k 跨 272k tier $0.885）、272k 边界、gpt-6.2-astra $0.232、
 free=0 / unknown=null、大小写/route/-fast/-ultrafast/alias、缺省 cachedInput/cacheWrite、100M clamp、
-off-peak、`LiveResponse` 重载。
+off-peak、`LiveResponse` 重载，以及 v16 新增模型与 1214 别名。

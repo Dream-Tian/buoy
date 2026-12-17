@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.3.0-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
+[![Version](https://img.shields.io/badge/version-1.3.1-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/buoy?style=flat)](https://github.com/Dream-Tian/buoy/stargazers)
 
 用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和 NewAPI 请求放在不依赖系统的核心库里。
@@ -31,6 +31,7 @@
 
 - **实时速度（现在）**：读本机 Codex（`~/.codex/sessions`、`archived_sessions`，含 `.zst`）和 DSH（`~/.dsh/sessions` 的 zstd JSONL）会话记录，按 3 秒滑动窗口显示输出 tok/s。进行中的回应按该会话近期实测速度估算，完成时用实测值校正；估算时用 `≈` 和虚线标出。配 1 / 2 / 5 分钟曲线、活跃来源、今日峰值和平均速度。只读时间、模型、token 数等结构字段，不读对话内容；只用于「现在」页，不并进「用量」页，避免和 NewAPI 的汇总重复统计。
 - **用量历史**：从「现在」页底部或「用量」页右上角点「历史」打开独立窗口。覆盖 Codex 与 DSH 的本机会话，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部与来源（全部 / Codex / DSH）。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **NewAPI 用量**：今日 / 本周 / 本月切换，总 Token、请求数、已知费用一起汇总；「来源」页可以单独勾选是否统计。
 - **WorkBuddy 用量**：读本机会话记录，把每条请求的 token 数并进同一套统计；只取 token 和模型名，不读对话正文、不上传。国际版 `~/.workbuddy-ai`（来源名 `WorkBuddy AI`）和国内版 `~/.workbuddy`（来源名 `WorkBuddy`）分开统计，各有一个开关。
 - **用量趋势**：和总览合并在「用量」页，按小时画图，可切 Token / 次数 / 消耗三种口径，柱状或面积两种画法。
@@ -129,7 +130,7 @@ scripts/package-mac.sh
 
 1. 版本号要一起改：`scripts/package-mac.sh` 里的 `CFBundleShortVersionString` / `CFBundleVersion`、`macos-widget/Widget-Info.plist` 里的小组件版本，以及 `TokenFloatCross.Desktop.csproj` 的 `<Version>`。
 2. 跑 `scripts/package-mac.sh`，产出 `artifacts/Buoy.app`、`artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json`（清单里的 `version` / `installerUrl` 也写死在脚本里，发版时同步改）。
-3. 打标签并推送：`git tag v1.3.0 && git push origin v1.3.0`。
+3. 打标签并推送：`git tag v1.3.1 && git push origin v1.3.1`。
 4. 在 GitHub 的 Releases 里基于该标签新建发布，附上 `artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json` 两个 asset。只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内「检查更新」依赖这一点。
 
 签名和公证没有搞定之前，发布说明里最好注明「开发证书签名，首次打开需手动放行」，避免安装的人以为是包坏了。
