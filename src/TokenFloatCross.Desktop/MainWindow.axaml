@@ -12,20 +12,8 @@
         WindowStartupLocation="CenterScreen">
   <Grid>
   <Border x:Name="FullShell" Classes="shell">
-    <Grid RowDefinitions="28,34,*">
-      <Grid ColumnDefinitions="Auto,*,Auto">
-        <TextBlock Classes="title" Text="Buoy" VerticalAlignment="Center"
-                   ToolTip.Tip="双击窗口切换迷你卡片" ToolTip.ShowDelay="900" />
-        <TextBlock Grid.Column="1" Classes="muted" Text="用量浮窗" Margin="8,0,0,0" VerticalAlignment="Center" />
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button Classes="icon" Click="CloseButton_Click" ToolTip.Tip="关闭">
-            <Path Data="M2,2 L10,10 M10,2 L2,10" Stroke="{DynamicResource AppMutedBrush}"
-                  StrokeThickness="1.3" Width="12" Height="12" Stretch="Uniform" />
-          </Button>
-        </StackPanel>
-      </Grid>
-
-      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto">
+    <Grid RowDefinitions="34,*">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
         <Border Classes="track" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal">
             <Button x:Name="NowTab" Classes="segment tab active" Content="现在" Click="TabButton_Click" Tag="Now" />
@@ -60,9 +48,16 @@
                      Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7" />
           </Grid>
         </Button>
+        <Button Grid.Column="4" Classes="icon" Width="30" Height="30" Margin="6,0,0,0"
+                Click="CloseButton_Click" ToolTip.Tip="关闭">
+          <Grid Width="18" Height="18">
+            <Path Data="M5 5L19 19 M19 5L5 19" Stroke="{DynamicResource AppTextBrush}"
+                  StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" />
+          </Grid>
+        </Button>
       </Grid>
 
-      <Grid Grid.Row="2" Margin="0,8,0,0">
+      <Grid Grid.Row="1" Margin="0,8,0,0">
         <!-- 现在：实时速度表盘、曲线、活跃来源。 -->
         <Border x:Name="NowPage" Classes="card" Padding="0">
           <Grid RowDefinitions="Auto,Auto,Auto,*">
