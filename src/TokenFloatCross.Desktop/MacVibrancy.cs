@@ -120,6 +120,7 @@ internal static class MacVibrancy
                 && SendPointer(existing.Glass, sel_registerName("contentView")) == existing.Content)
             {
                 SendDouble(existing.Glass, sel_registerName("setCornerRadius:"), cornerRadius);
+                ForceActiveAppearance(nsWindow);
                 return true;
             }
 
@@ -152,6 +153,8 @@ internal static class MacVibrancy
         // 再把玻璃设为窗口的 contentView。NSWindow 会自动把二层都铺满内容区。
         SendVoidWithPointer(glass, sel_registerName("setContentView:"), content);
         SendVoidWithPointer(nsWindow, sel_registerName("setContentView:"), glass);
+
+        ForceActiveAppearance(nsWindow);
 
         // 玻璃要透出桌面；Avalonia 的透明无边框窗口通常已经 setOpaque:NO + clear，
         // 这里再显式确认一遍，免得窗口自己的底色盖住玻璃。
@@ -286,6 +289,20 @@ internal static class MacVibrancy
 
     private static bool RespondsTo(IntPtr target, IntPtr selector) =>
         SendBoolWithArg(target, sel_registerName("respondsToSelector:"), selector);
+
+    /// <summary>
+    /// NSGlassEffectView 没有 NSVisualEffectView.state 那种公开开关：窗口一旦不是 key window，
+    /// AppKit 会把 clear 玻璃也切回磨砂灰。AppKit 私有的 _setForceMainAppearance: 能让窗口始终
+    /// 按 active appearance 绘制；方法不存在时跳过（最坏只是回到系统的失焦磨砂效果）。
+    /// </summary>
+    private static void ForceActiveAppearance(IntPtr nsWindow)
+    {
+        var selector = sel_registerName("_setForceMainAppearance:");
+        if (RespondsTo(nsWindow, selector))
+        {
+            SendBool(nsWindow, selector, true);
+        }
+    }
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     [return: MarshalAs(UnmanagedType.I1)]
