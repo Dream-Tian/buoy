@@ -30,7 +30,9 @@ public sealed record CrossAppSettings(
     int WindowCornerRadius = 18,
     double WindowOpacity = 1.0,
     string BackgroundColor = "",
-    string TextColor = "")
+    string TextColor = "",
+    bool CodexLiveEnabled = true,
+    bool DshLiveEnabled = true)
 {
     /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
     public bool IsNewApiConfigured =>
@@ -46,6 +48,9 @@ public sealed record CrossAppSettings(
     /// <summary>至少有一个要统计的来源，用来区分「空数据」和「没开来源」。</summary>
     public bool HasEnabledSource =>
         IsNewApiActive || WorkBuddyUsageEnabled || WorkBuddyCnUsageEnabled;
+
+    /// <summary>「现在」页的实时速度是否至少有一个本机会话来源。</summary>
+    public bool HasEnabledLiveSource => CodexLiveEnabled || DshLiveEnabled;
 
     public int NormalizedRefreshSeconds =>
         RefreshIntervalSeconds is 10 or 30 or 60 or 300 ? RefreshIntervalSeconds : 30;
@@ -162,7 +167,9 @@ public sealed class CrossSettingsStore
             WindowCornerRadius = settings.NormalizedCornerRadius,
             WindowOpacity = settings.NormalizedOpacity,
             BackgroundColor = settings.BackgroundColor?.Trim() ?? string.Empty,
-            TextColor = settings.TextColor?.Trim() ?? string.Empty
+            TextColor = settings.TextColor?.Trim() ?? string.Empty,
+            CodexLiveEnabled = settings.CodexLiveEnabled,
+            DshLiveEnabled = settings.DshLiveEnabled
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -333,7 +340,9 @@ public sealed class CrossSettingsStore
         Math.Clamp(stored.WindowCornerRadius, 0, 32),
         Math.Clamp(stored.WindowOpacity, 0.3, 1.0),
         stored.BackgroundColor ?? string.Empty,
-        stored.TextColor ?? string.Empty);
+        stored.TextColor ?? string.Empty,
+        stored.CodexLiveEnabled,
+        stored.DshLiveEnabled);
 
     private sealed class StoredSettings
     {
@@ -386,6 +395,10 @@ public sealed class CrossSettingsStore
         public string? BackgroundColor { get; set; }
 
         public string? TextColor { get; set; }
+
+        public bool CodexLiveEnabled { get; set; } = true;
+
+        public bool DshLiveEnabled { get; set; } = true;
     }
 
     /// <summary>

@@ -61,6 +61,8 @@ public partial class SettingsWindow : Window
         AntigravityBox.IsChecked = settings.AntigravityUsageEnabled;
         WorkBuddyBox.IsChecked = settings.WorkBuddyUsageEnabled;
         WorkBuddyCnBox.IsChecked = settings.WorkBuddyCnUsageEnabled;
+        CodexLiveBox.IsChecked = settings.CodexLiveEnabled;
+        DshLiveBox.IsChecked = settings.DshLiveEnabled;
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
         KeepOnTopBox.IsChecked = settings.KeepWindowOnTop;
         MiniModeBox.IsChecked = settings.MiniMode;
@@ -338,6 +340,22 @@ public partial class SettingsWindow : Window
         StatusText.Text = WorkBuddyCnBox.IsChecked == true
             ? "WorkBuddy（国内版）用量已开启，关闭设置后会刷新"
             : "WorkBuddy（国内版）用量已关闭，关闭设置后会刷新";
+    }
+
+    private void CodexLiveBox_Click(object? sender, RoutedEventArgs e)
+    {
+        Save(App.Settings with { CodexLiveEnabled = CodexLiveBox.IsChecked == true });
+        StatusText.Text = CodexLiveBox.IsChecked == true
+            ? "Codex 本机会话已开启，实时速度会在「现在」页显示"
+            : "Codex 本机会话已关闭，实时速度不再统计 Codex";
+    }
+
+    private void DshLiveBox_Click(object? sender, RoutedEventArgs e)
+    {
+        Save(App.Settings with { DshLiveEnabled = DshLiveBox.IsChecked == true });
+        StatusText.Text = DshLiveBox.IsChecked == true
+            ? "DSH 本机会话已开启，实时速度会在「现在」页显示"
+            : "DSH 本机会话已关闭，实时速度不再统计 DSH";
     }
 
     private void SaveAntigravityButton_Click(object? sender, RoutedEventArgs e)

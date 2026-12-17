@@ -1,17 +1,18 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:Buoy.Controls"
         x:Class="Buoy.MainWindow"
         Classes="shell"
         FontFamily="{DynamicResource AppFontFamily}"
         Title="Buoy"
         ShowInTaskbar="False"
         Width="560"
-        Height="392"
+        Height="470"
         CanResize="False"
         WindowStartupLocation="CenterScreen">
   <Grid>
   <Border x:Name="FullShell" Classes="shell">
-    <Grid RowDefinitions="30,34,*,22">
+    <Grid RowDefinitions="28,34,*">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <TextBlock Classes="title" Text="Buoy" VerticalAlignment="Center"
                    ToolTip.Tip="双击窗口切换迷你卡片" ToolTip.ShowDelay="900" />
@@ -27,101 +28,199 @@
       <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto">
         <Border Classes="track" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal">
-            <Button x:Name="OverviewTab" Classes="segment active" Content="总览" Click="TabButton_Click" Tag="Overview" />
-            <Button x:Name="TrendTab" Classes="segment" Content="趋势" Click="TabButton_Click" Tag="Trend" />
-            <Button x:Name="ModelTab" Classes="segment" Content="模型" Click="TabButton_Click" Tag="Model" />
-            <Button x:Name="QuotaTab" Classes="segment" Content="配额" Click="TabButton_Click" Tag="Quota" />
+            <Button x:Name="NowTab" Classes="segment tab active" Content="现在" Click="TabButton_Click" Tag="Now" />
+            <Border Width="1" Height="12" Margin="0,0" VerticalAlignment="Center"
+                    Background="{DynamicResource AppBorderBrush}" />
+            <Button x:Name="UsageTab" Classes="segment tab" Content="用量" Click="TabButton_Click" Tag="Usage" />
+            <Border Width="1" Height="12" Margin="0,0" VerticalAlignment="Center"
+                    Background="{DynamicResource AppBorderBrush}" />
+            <Button x:Name="ModelTab" Classes="segment tab" Content="模型" Click="TabButton_Click" Tag="Model" />
+            <Border Width="1" Height="12" Margin="0,0" VerticalAlignment="Center"
+                    Background="{DynamicResource AppBorderBrush}" />
+            <Button x:Name="QuotaTab" Classes="segment tab" Content="配额" Click="TabButton_Click" Tag="Quota" />
           </StackPanel>
         </Border>
-        <Border Grid.Column="2" Classes="track" VerticalAlignment="Center">
+        <Border x:Name="PeriodTrack" Grid.Column="1" Classes="track" VerticalAlignment="Center"
+                HorizontalAlignment="Right" Margin="0,0,6,0">
           <StackPanel Orientation="Horizontal">
             <Button x:Name="TodayButton" Classes="segment active" Content="今日" Click="PeriodButton_Click" Tag="Today" />
             <Button x:Name="WeekButton" Classes="segment" Content="本周" Click="PeriodButton_Click" Tag="Week" />
             <Button x:Name="MonthButton" Classes="segment" Content="本月" Click="PeriodButton_Click" Tag="Month" />
           </StackPanel>
         </Border>
-        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" Margin="8,0,0,0" VerticalAlignment="Center">
-          <Button Classes="plain" Content="刷新" Click="RefreshButton_Click" />
-          <Button Classes="icon" Content="⚙" Click="SettingsButton_Click" />
-        </StackPanel>
+        <Button x:Name="RefreshButton" Grid.Column="2" Classes="plain" Content="刷新" Click="RefreshButton_Click" />
+        <Button Grid.Column="3" Classes="icon" Width="30" Height="30" Click="SettingsButton_Click"
+                ToolTip.Tip="设置">
+          <Grid Width="18" Height="18">
+            <Path Data="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+                  Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7"
+                  StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" />
+            <Ellipse Width="4.5" Height="4.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7" />
+          </Grid>
+        </Button>
       </Grid>
 
-      <Grid Grid.Row="2" Margin="0,10,0,0">
-        <Border x:Name="OverviewPage" Classes="card" Padding="0">
-          <Grid RowDefinitions="Auto,*,1,48">
-            <StackPanel Margin="16,12,16,0">
-              <StackPanel Orientation="Horizontal">
-                <Ellipse Width="7" Height="7" Fill="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
-                <TextBlock Classes="muted" Text="总 TOKEN" Margin="6,0,0,0" />
-              </StackPanel>
-              <TextBlock x:Name="TokensText" Classes="metric" Text="--" Margin="0,8,0,0" />
-              <Grid ColumnDefinitions="Auto,*" Margin="0,4,0,0">
-                <TextBlock x:Name="OverviewScopeText" Classes="subtle" Text="所选时段" VerticalAlignment="Center" />
-                <StackPanel x:Name="OverviewLegend" Grid.Column="1" Orientation="Horizontal" Spacing="10"
-                            HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="False" />
+      <Grid Grid.Row="2" Margin="0,8,0,0">
+        <!-- 现在：实时速度表盘、曲线、活跃来源。 -->
+        <Border x:Name="NowPage" Classes="card" Padding="0">
+          <Grid RowDefinitions="Auto,Auto,Auto,*">
+            <Grid Margin="14,8,14,0" ColumnDefinitions="Auto,*">
+              <Grid Width="124" Height="124">
+                <controls:SpeedRing x:Name="NowRing" Width="124" Height="124"
+                                    RingThickness="11" IsIdle="True"
+                                    TrackBrush="{DynamicResource AppRingTrackBrush}"
+                                    ArcStartBrush="{DynamicResource AppLiveStartBrush}"
+                                    ArcEndBrush="{DynamicResource AppLiveEndBrush}" />
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="0">
+                  <TextBlock Text="输出速度" FontSize="10" Foreground="{DynamicResource AppMutedBrush}"
+                             HorizontalAlignment="Center" />
+                  <TextBlock x:Name="NowSpeedText" Text="–" FontSize="34" FontWeight="Normal"
+                             Foreground="{DynamicResource AppTextBrush}" HorizontalAlignment="Center"
+                             Margin="0,-1,0,-2" />
+                  <TextBlock Text="tok/s" FontSize="10" Foreground="{DynamicResource AppMutedBrush}"
+                             HorizontalAlignment="Center" />
+                  <TextBlock x:Name="NowEstimateText" Text="≈ 18% 估算" FontSize="10"
+                             Foreground="{DynamicResource AppLiveStartBrush}" HorizontalAlignment="Center"
+                             IsVisible="False" />
+                </StackPanel>
               </Grid>
-            </StackPanel>
-            <Canvas x:Name="OverviewSparkCanvas" Grid.Row="1" Margin="16,10,16,10" ClipToBounds="True" />
-            <Border Grid.Row="2" Background="{DynamicResource AppBorderBrush}" />
-            <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*">
-              <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
-                <TextBlock Classes="muted" Text="总请求" />
-                <TextBlock x:Name="RequestsText" FontSize="15" FontWeight="Normal"
-                           Foreground="{DynamicResource AppTextBrush}" Text="--" Margin="0,3,0,0" />
-              </StackPanel>
-              <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                <TextBlock Classes="muted" Text="消耗" />
-                <TextBlock x:Name="CostText" FontSize="15" FontWeight="Normal"
-                           Foreground="{DynamicResource AppTextBrush}" Text="--" Margin="0,3,0,0" />
-              </StackPanel>
-              <StackPanel Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center">
-                <TextBlock Classes="muted" Text="RPM" />
-                <TextBlock x:Name="RpmText" FontSize="15" FontWeight="Normal"
-                           Foreground="{DynamicResource AppTextBrush}" Text="--" Margin="0,3,0,0" />
-              </StackPanel>
-              <StackPanel Grid.Column="3" Margin="12,0,16,0" VerticalAlignment="Center">
-                <TextBlock Classes="muted" Text="TPM" />
-                <TextBlock x:Name="TpmText" FontSize="15" FontWeight="Normal"
-                           Foreground="{DynamicResource AppTextBrush}" Text="--" Margin="0,3,0,0" />
+              <StackPanel Grid.Column="1" Margin="12,9,0,0" Spacing="5">
+                <Border x:Name="NowStatusPill" HorizontalAlignment="Left" CornerRadius="10"
+                        Padding="8,3" Background="{DynamicResource AppLiveSoftBrush}">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <Ellipse x:Name="NowStatusDot" Width="6" Height="6"
+                             Fill="{DynamicResource AppLiveStartBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="NowStatusText" Text="空闲" FontSize="11"
+                               Foreground="{DynamicResource AppLiveStartBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Border>
+                <TextBlock x:Name="NowActiveTitleText" Text="现在没有会话在输出" FontSize="16"
+                           Foreground="{DynamicResource AppTextBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="NowActiveDetailText" Text="只读 Codex · DSH 本机会话" FontSize="11"
+                           Foreground="{DynamicResource AppMutedBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="NowExplainText" Text="怎么算的" FontSize="10"
+                           Foreground="{DynamicResource AppBlueBrush}" Cursor="Hand"
+                           ToolTip.Tip="速度 = 输出 token ÷ 实际耗时（从发出请求到完成，含等待首字）。多个会话并行时相加；进行中的回应按近期实测速度估算，完成后校正。只读 Codex、DSH 的本机会话记录。" />
               </StackPanel>
             </Grid>
+
+            <Grid Grid.Row="1" Margin="14,2,14,0" RowDefinitions="Auto,Auto,Auto">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button x:Name="NowChart1mButton" Classes="segment" Content="1 分钟"
+                          Height="22" MinHeight="22" MinWidth="0" Padding="7,0" FontSize="10"
+                          Click="NowChartButton_Click" Tag="60" />
+                  <Button x:Name="NowChart2mButton" Classes="segment active" Content="2 分钟"
+                          Height="22" MinHeight="22" MinWidth="0" Padding="7,0" FontSize="10"
+                          Click="NowChartButton_Click" Tag="120" />
+                  <Button x:Name="NowChart5mButton" Classes="segment" Content="5 分钟"
+                          Height="22" MinHeight="22" MinWidth="0" Padding="7,0" FontSize="10"
+                          Click="NowChartButton_Click" Tag="300" />
+                </StackPanel>
+                <TextBlock x:Name="NowPeakText" Grid.Column="2" Text="今日峰值 —" FontSize="10"
+                           Foreground="{DynamicResource AppMutedBrush}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+              </Grid>
+              <Grid Grid.Row="1" Height="76" Margin="0,3,0,0">
+                <controls:LiveSparkline x:Name="NowSparkline"
+                                        LineBrush="{DynamicResource AppLiveStartBrush}"
+                                        EstimatedBrush="{DynamicResource AppLiveEstimateBrush}"
+                                        FillBrush="{DynamicResource AppLiveSoftBrush}"
+                                        GridBrush="{DynamicResource AppBorderBrush}"
+                                        LineThickness="1.6" />
+              </Grid>
+              <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,-1,0,0">
+                <TextBlock x:Name="NowChartStartLabel" Text="2 分钟前" FontSize="9"
+                           Foreground="{DynamicResource AppMutedBrush}" />
+                <TextBlock Grid.Column="1" Text="现在" FontSize="9"
+                           Foreground="{DynamicResource AppMutedBrush}" />
+              </Grid>
+            </Grid>
+
+            <Grid Grid.Row="2" Margin="14,2,14,0" RowDefinitions="Auto,Auto">
+              <Grid ColumnDefinitions="12,*,82,92">
+                <TextBlock Grid.Column="1" Classes="micro" Text="来源" />
+                <TextBlock Grid.Column="2" Classes="micro" Text="现在" TextAlignment="Right" />
+                <TextBlock Grid.Column="3" Classes="micro" Text="今日输出" TextAlignment="Right" />
+              </Grid>
+              <StackPanel x:Name="NowSourcesPanel" Grid.Row="1" Spacing="0" />
+            </Grid>
+
+            <Border Grid.Row="3" Margin="14,3,14,7" Padding="0,5,0,0"
+                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock x:Name="NowTodayText" Text="今日 —" FontSize="11"
+                           Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="1" Classes="plain" Content="历史"
+                        FontSize="10" Padding="6,0" MinHeight="20" Click="HistoryButton_Click" />
+                <Button x:Name="NowUsageButton" Grid.Column="2" Classes="plain" Content="查看用量 >"
+                        FontSize="10" Padding="6,0" MinHeight="20" Click="NowUsageButton_Click" />
+              </Grid>
+            </Border>
           </Grid>
         </Border>
 
-        <Border x:Name="TrendPage" Classes="card" IsVisible="False" Padding="0">
-          <Grid RowDefinitions="Auto,Auto,1,*">
-            <Grid Margin="14,8,12,8" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
-              <Border Grid.RowSpan="2" Width="8" Height="26" CornerRadius="4" Background="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Margin="10,0,8,0" Text="消费趋势" FontSize="14" FontWeight="Normal"
-                         Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center" />
-              <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="10,3,0,0" ColumnDefinitions="Auto,Auto,*">
-                <TextBlock x:Name="TrendTitleText" Classes="muted" Text="今日 · 每时" />
-                <TextBlock x:Name="TrendTotalText" Grid.Column="1" Classes="subtle" Text="总计 --" Margin="10,0,0,0" />
-                <TextBlock x:Name="TrendPeakText" Grid.Column="2" Text="--" Margin="10,0,0,0" FontSize="11"
-                           Foreground="{DynamicResource AppAccentBrush}" TextTrimming="CharacterEllipsis" />
-              </Grid>
-              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
-                <Border Classes="track">
-                  <StackPanel Orientation="Horizontal">
-                    <Button x:Name="TrendTokensButton" Classes="segment active" Content="Token" Click="TrendMetricButton_Click" Tag="Tokens" />
-                    <Button x:Name="TrendRequestsButton" Classes="segment" Content="次数" Click="TrendMetricButton_Click" Tag="Requests" />
-                    <Button x:Name="TrendCostButton" Classes="segment" Content="消耗" Click="TrendMetricButton_Click" Tag="Cost" />
-                  </StackPanel>
-                </Border>
-                <Border Classes="track">
-                  <StackPanel Orientation="Horizontal">
-                    <Button x:Name="TrendBarsButton" Classes="segment active" Content="柱状" Click="TrendStyleButton_Click" Tag="Bars" />
-                    <Button x:Name="TrendAreaButton" Classes="segment" Content="面积" Click="TrendStyleButton_Click" Tag="Area" />
-                  </StackPanel>
-                </Border>
+        <!-- 用量：原总览 + 趋势合并。 -->
+        <Border x:Name="UsagePage" Classes="card" IsVisible="False" Padding="0">
+          <Grid RowDefinitions="Auto,*">
+            <Grid Margin="14,9,14,0" ColumnDefinitions="*,Auto,Auto,Auto">
+              <StackPanel>
+                <TextBlock Classes="muted" Text="总 TOKEN" />
+                <TextBlock x:Name="TokensText" FontSize="25" FontWeight="Normal"
+                           Foreground="{DynamicResource AppTextBrush}" Text="--" Margin="0,3,0,0" />
+                <TextBlock x:Name="UsageScopeText" Classes="micro" Text="所选时段" Margin="0,1,0,0" />
               </StackPanel>
+              <StackPanel Grid.Column="1" Margin="0,5,18,0" VerticalAlignment="Center" Spacing="2">
+                <TextBlock Classes="muted" Text="请求" />
+                <TextBlock x:Name="RequestsText" FontSize="15" FontWeight="Normal"
+                           Foreground="{DynamicResource AppTextBrush}" Text="--" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Margin="0,5,4,0" VerticalAlignment="Center" Spacing="2">
+                <TextBlock Classes="muted" Text="已知费用" />
+                <TextBlock x:Name="CostText" FontSize="15" FontWeight="Normal"
+                           Foreground="{DynamicResource AppTextBrush}" Text="--" />
+              </StackPanel>
+              <Button Grid.Column="3" Classes="plain" Content="历史" VerticalAlignment="Center"
+                      FontSize="10" Padding="6,0" MinHeight="20" Click="HistoryButton_Click" />
             </Grid>
-            <StackPanel x:Name="TrendLegend" Grid.Row="1" Orientation="Horizontal" Spacing="12"
-                        Margin="14,0,12,6" IsVisible="False" />
-            <Border Grid.Row="2" Background="{DynamicResource AppBorderBrush}" />
-            <Canvas x:Name="UsageTrendCanvas" Grid.Row="3" Margin="4,4,8,6" Background="Transparent"
-                    PointerMoved="UsageTrendCanvas_PointerMoved"
-                    PointerExited="UsageTrendCanvas_PointerExited" />
+
+            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,1,*">
+              <Grid Margin="14,4,12,4" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+                <Border Grid.RowSpan="2" Width="3" Height="24" CornerRadius="2"
+                        Background="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Margin="8,0,8,0" Text="用量趋势" FontSize="12" FontWeight="Normal"
+                           Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center" />
+                <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="8,2,0,0" ColumnDefinitions="Auto,Auto,*">
+                  <TextBlock x:Name="TrendTitleText" Classes="muted" Text="今日 · 每时" />
+                  <TextBlock x:Name="TrendTotalText" Grid.Column="1" Classes="subtle" Text="总计 --" Margin="8,0,0,0" />
+                  <TextBlock x:Name="TrendPeakText" Grid.Column="2" Text="--" Margin="8,0,0,0" FontSize="10"
+                             Foreground="{DynamicResource AppAccentBrush}" TextTrimming="CharacterEllipsis" />
+                </Grid>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="5">
+                  <Border Classes="track">
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="TrendTokensButton" Classes="segment active" Content="Token" Click="TrendMetricButton_Click" Tag="Tokens" />
+                      <Button x:Name="TrendRequestsButton" Classes="segment" Content="次数" Click="TrendMetricButton_Click" Tag="Requests" />
+                      <Button x:Name="TrendCostButton" Classes="segment" Content="消耗" Click="TrendMetricButton_Click" Tag="Cost" />
+                    </StackPanel>
+                  </Border>
+                  <Border Classes="track">
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="TrendBarsButton" Classes="segment active" Content="柱状" Click="TrendStyleButton_Click" Tag="Bars" />
+                      <Button x:Name="TrendAreaButton" Classes="segment" Content="面积" Click="TrendStyleButton_Click" Tag="Area" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Grid>
+              <StackPanel x:Name="TrendLegend" Grid.Row="1" Orientation="Horizontal" Spacing="12"
+                          Margin="14,0,12,4" IsVisible="False" />
+              <Border Grid.Row="2" Background="{DynamicResource AppBorderBrush}" />
+              <Canvas x:Name="UsageTrendCanvas" Grid.Row="3" Margin="4,2,8,4" Background="Transparent"
+                      PointerMoved="UsageTrendCanvas_PointerMoved"
+                      PointerExited="UsageTrendCanvas_PointerExited" />
+            </Grid>
           </Grid>
         </Border>
 
@@ -149,7 +248,7 @@
               <TextBlock x:Name="QuotaPageSummary" Grid.Column="1" FontSize="10" VerticalAlignment="Center"
                          Foreground="{DynamicResource AppMutedBrush}" />
             </Grid>
-            <TextBlock x:Name="QuotaStatus" Grid.Row="1" Text="剩余比例" Margin="0,2,0,4"
+            <TextBlock x:Name="QuotaStatus" Grid.Row="1" Text="已用百分比" Margin="0,2,0,4"
                        FontSize="10" Foreground="{DynamicResource AppMutedBrush}" TextWrapping="Wrap" />
             <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0">
               <StackPanel x:Name="QuotaList" Spacing="0" />
@@ -158,8 +257,6 @@
         </Border>
       </Grid>
 
-      <TextBlock x:Name="StatusText" Grid.Row="3" Classes="muted" VerticalAlignment="Bottom"
-                 Text="关闭后留在菜单栏或托盘。" TextTrimming="CharacterEllipsis" />
     </Grid>
   </Border>
 

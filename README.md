@@ -4,12 +4,12 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.1.3-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
+[![Version](https://img.shields.io/badge/version-1.3.0-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/buoy?style=flat)](https://github.com/Dream-Tian/buoy/stargazers)
 
 用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和 NewAPI 请求放在不依赖系统的核心库里。
 
-关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。NewAPI 用量、本机 Antigravity 配额和 Codex 官方登录的 ChatGPT 额度都会读取。macOS 上的 Token 优先写入登录钥匙串。
+关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。NewAPI 用量、本机 Codex / DSH 会话的实时速度与今日用量、本机 Antigravity 配额和 Codex 官方登录的 ChatGPT 额度都会读取；还有独立的用量历史窗口和 5h / 7d 额度金额估算。macOS 上的 Token 优先写入登录钥匙串。
 
 原来的 Windows 版 TokenFloat 配置会在第一次启动时导入。Antigravity 会话里的逐条 Token 明细仍以那一版为准。
 
@@ -29,16 +29,18 @@
 
 ## 功能
 
-- **NewAPI 用量**：今日 / 本周 / 本月切换，总 Token、请求数、RPM、TPM 一起汇总；「来源」页可以单独勾选是否统计。
+- **实时速度（现在）**：读本机 Codex（`~/.codex/sessions`、`archived_sessions`，含 `.zst`）和 DSH（`~/.dsh/sessions` 的 zstd JSONL）会话记录，按 3 秒滑动窗口显示输出 tok/s。进行中的回应按该会话近期实测速度估算，完成时用实测值校正；估算时用 `≈` 和虚线标出。配 1 / 2 / 5 分钟曲线、活跃来源、今日峰值和平均速度。只读时间、模型、token 数等结构字段，不读对话内容；只用于「现在」页，不并进「用量」页，避免和 NewAPI 的汇总重复统计。
+- **用量历史**：从「现在」页底部或「用量」页右上角点「历史」打开独立窗口。覆盖 Codex 与 DSH 的本机会话，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部与来源（全部 / Codex / DSH）。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **NewAPI 用量**：今日 / 本周 / 本月切换，总 Token、请求数、已知费用一起汇总；「来源」页可以单独勾选是否统计。
 - **WorkBuddy 用量**：读本机会话记录，把每条请求的 token 数并进同一套统计；只取 token 和模型名，不读对话正文、不上传。国际版 `~/.workbuddy-ai`（来源名 `WorkBuddy AI`）和国内版 `~/.workbuddy`（来源名 `WorkBuddy`）分开统计，各有一个开关。
-- **消费趋势**：按小时画图，可切 Token / 次数 / 消耗三种口径，柱状或面积两种画法。
+- **用量趋势**：和总览合并在「用量」页，按小时画图，可切 Token / 次数 / 消耗三种口径，柱状或面积两种画法。
 - **模型用量**：模型排行，含 Token、请求、消耗以及输入/输出占比。模型名带来源前缀（`NewAPI · xxx`、`WorkBuddy AI · xxx`、`WorkBuddy · xxx`），同名模型不会混在一起。
-- **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自主窗口当前时段用过的模型，不勾选表示统计全部；总览、趋势、模型页、菜单栏提示和系统小组件一起生效。
+- **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自主窗口当前时段用过的模型，不勾选表示统计全部；用量页、趋势、模型页、菜单栏提示和系统小组件一起生效。
 - **Antigravity 配额**：仅展示本机 IDE 登录态里的套餐名、Prompt 额度和各模型剩余比例，不计入 Token 统计；IDE 没在运行或没登录时读不到。
-- **ChatGPT 配额**：检测到 Codex 的 ChatGPT 官方登录（`~/.codex/auth.json`）时自动读取 5 小时和每周用量窗口，不需要开关；没有官方登录（例如只用 API Key）时整块不显示。
+- **ChatGPT 配额与 5h / 7d 金额估算**：检测到 Codex 的 ChatGPT 官方登录（`~/.codex/auth.json`）时自动读取 5 小时和每周用量窗口，不需要开关；没有官方登录（例如只用 API Key）时整块不显示。每个窗口显示官方已用百分比、进度条（细刻度是窗口已过时间）、重置时间，以及按本机 Codex 会话和官方 API 列表价折算的 `US$已用 / ≈上限`。上限是从多个历史窗口的官方百分比和本机 API 等价花费反推的**估算**，悬停可看区间与置信度；没有证据时不编数字。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **系统小组件**：随 macOS `.app` 打包的 WidgetKit 小组件（macOS 14+），显示所选时间段的 Token、请求数、模型和消耗。
 - **迷你模式**：双击窗口缩成一张只显示「今日 Token」和「已知消耗」的卡片，再双击回到标准窗口，状态会记住。
-- **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 Buoy 图标、菜单栏出现「Buoy」「窗口」两个菜单，⌘, / ⌘Q / ⌘W 可用；窗口全部收起后 Dock 图标消失，回到纯菜单栏常驻。「显示」把窗口调到当前 Space 的最前面并回到总览页。
+- **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 Buoy 图标、菜单栏出现「Buoy」「窗口」两个菜单，⌘, / ⌘Q / ⌘W 可用；窗口全部收起后 Dock 图标消失，回到纯菜单栏常驻。「显示」把窗口调到当前 Space 的最前面并回到「现在」页。
 - **外观**：浅色 / 深色、系统默认 / 圆体 / 宋体 / 思源宋体 / 思源黑体 / 楷体 / 等宽七套字体、窗口置顶、贴到屏幕四角之一。思源两款取系统里装的 Noto Serif / Noto Sans SC（macOS 上是 Source Han Serif / Sans SC），没装时退回宋体或系统黑体。
 - **窗口样式**：在设置「外观」页可调窗口圆角（主窗口、迷你卡片和设置窗口）、主窗口不透明度、背景色和文字色。颜色支持 `#RRGGBB`，留空跟随浅色/深色主题；面板、边框和控件明暗会按底色自动派生，文字色和背景色太接近时会被拒绝。
 - **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新、手动检查更新清单。
@@ -65,9 +67,9 @@ xattr -dr com.apple.quarantine /Applications/Buoy.app
 
 ## 使用
 
-- 主窗口顶部四个页签：总览、趋势、模型、配额；每页都能切今日 / 本周 / 本月。
+- 主窗口顶部四个页签：现在、用量、模型、配额。默认打开「现在」：本机 Codex / DSH 的实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值；「用量」页是原来的总览 + 用量趋势，「用量」「模型」可切今日 / 本周 / 本月，配额页不再显示无效的时段按钮。点「现在」页底部的「历史」或「用量」页右上的「历史」可打开用量历史窗口；「配额」页的 ChatGPT 行显示 5h / 7d 的官方百分比与金额估算。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
-- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、关于五页；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「关于」页管更新检查和本地数据目录。
+- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、关于五页；「来源」页管 NewAPI、WorkBuddy 和本机会话（Codex / DSH 实时速度的开关），「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「关于」页管更新检查和本地数据目录。
 - 「系统小组件范围」决定 WidgetKit 小组件看的是今日、本周、本月，还是最近 24 小时 / 7 天 / 30 天。
 
 ## macOS 系统小组件
@@ -90,6 +92,8 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 
 - 设置和快照放在 `~/Library/Application Support/Buoy/`（Windows 是 `%LOCALAPPDATA%\Buoy\`），`app-settings.json` 只存配置，不含用量明细。
 - macOS 上 NewAPI 访问令牌写进登录钥匙串（service `Buoy`，账号是当前用户名），配置文件里只留 `keychain:v1` 占位；Windows 用 DPAPI 按当前用户加密；两者都不可用时退回本地明文编码。
+- 实时速度只读 Codex 的 `~/.codex/sessions`、`archived_sessions` 和 DSH 的 `~/.dsh/sessions` 中会话 JSONL / zstd 记录里的时间、模型、token 数、阶段等结构字段，只在本机内存里算；不读对话内容，不写进设置或快照，也不会上传。可在「来源」页单独关闭 Codex 或 DSH。
+- 用量历史同样只读上述 Codex / DSH 会话的结构字段，在内存中按日聚合；目前未把每日汇总另存到磁盘（每次打开窗口重新读取，读过的文件在内存里缓存）。导出 CSV 由你选择保存位置。5h / 7d 金额估算只使用 Codex 的结构化响应、`rate_limits` 快照和上述官方登录的额度接口，不发送会话内容。
 - 除你配置的 NewAPI 地址外，只访问本机回环接口 `127.0.0.1:47821`（只给系统小组件供数）。
 - 更新检查只拉清单里的版本号并和当前版本比对，不上传数据，也不会自动安装。
 
@@ -125,7 +129,7 @@ scripts/package-mac.sh
 
 1. 版本号要一起改：`scripts/package-mac.sh` 里的 `CFBundleShortVersionString` / `CFBundleVersion`、`macos-widget/Widget-Info.plist` 里的小组件版本，以及 `TokenFloatCross.Desktop.csproj` 的 `<Version>`。
 2. 跑 `scripts/package-mac.sh`，产出 `artifacts/Buoy.app`、`artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json`（清单里的 `version` / `installerUrl` 也写死在脚本里，发版时同步改）。
-3. 打标签并推送：`git tag v1.1.3 && git push origin v1.1.3`。
+3. 打标签并推送：`git tag v1.3.0 && git push origin v1.3.0`。
 4. 在 GitHub 的 Releases 里基于该标签新建发布，附上 `artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json` 两个 asset。只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内「检查更新」依赖这一点。
 
 签名和公证没有搞定之前，发布说明里最好注明「开发证书签名，首次打开需手动放行」，避免安装的人以为是包坏了。

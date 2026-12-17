@@ -11,6 +11,8 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Buoy.NewApi;
 using Buoy.Platform;
+using Buoy.Live;
+using Buoy.QuotaEstimate;
 using Buoy.Usage;
 
 namespace Buoy;
@@ -20,10 +22,21 @@ public partial class MainWindow : Window
     private readonly NewApiClient _client = new();
     private readonly AntigravityQuotaClient _quotaClient = new();
     private readonly ChatGptQuotaClient _chatGptClient = new();
+    private readonly QuotaEstimator _quotaEstimator = new();
+    private IReadOnlyList<QuotaWindowEstimate> _chatGptQuotaEstimates = [];
 
     private WidgetQuotaSnapshot? _widgetQuota;
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
+    private readonly DispatcherTimer _liveTimer = new();
+    private readonly LiveSessionReader _liveReader = new();
+    private readonly LiveSpeedEngine _liveEngine = new();
+    private LiveSpeedFrame? _liveFrame;
+    private LiveReadResult? _liveRead;
+    private bool _liveBusy;
+    private string? _liveError;
+    private int _liveChartSeconds = 120;
+    private HistoryWindow? _historyWindow;
     private ShellMode? _appliedMode;
     private bool _hasBeenShown;
     private DateTimeOffset _lastPressUtc;
@@ -32,7 +45,7 @@ public partial class MainWindow : Window
     private const int DoubleClickMilliseconds = 420;
     private const double DoubleClickSlop = 6;
     private const double FullWidth = 560;
-    private const double FullHeight = 392;
+    private const double FullHeight = 470;
     private const double MiniWidth = 180;
     private const double MiniHeight = 54;
     private bool _lastRefreshHadError;
@@ -43,6 +56,7 @@ public partial class MainWindow : Window
     private const double TrendPlotBottom = 28;
 
     private UsagePeriod _period = UsagePeriod.Today;
+    private string _currentPage = "Now";
     private IReadOnlyList<TokenUsageEvent> _allEvents = [];
     private IReadOnlyList<TokenUsageEvent> _events = [];
     private IReadOnlyList<UsageTrendPoint> _trendPoints = [];
@@ -62,7 +76,6 @@ public partial class MainWindow : Window
         InitializeComponent();
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
         NativeMenu.SetMenu(this, App.BuildWindowMenu());
-        OverviewSparkCanvas.SizeChanged += (_, _) => DrawOverviewSpark();
         PositionChanged += (_, _) =>
         {
             // 只有真实位置和当前顶角不再重合时才取消固定。程序自己摆窗口时
@@ -109,6 +122,7 @@ public partial class MainWindow : Window
             if (!App.IsExiting)
             {
                 eventArgs.Cancel = true;
+                _historyWindow?.Close();
                 Hide();
                 // 全部窗口都收起来后回到纯菜单栏常驻，Dock 图标随之消失。
                 App.SyncActivationPolicySoon();
@@ -130,6 +144,10 @@ public partial class MainWindow : Window
 
             await RefreshAsync();
         };
+        // 实时速度独立于 NewAPI 的刷新间隔：只在「现在」页可见时每 0.5 秒读一次本机会话。
+        _liveTimer.Interval = TimeSpan.FromMilliseconds(500);
+        _liveTimer.Tick += async (_, _) => await RefreshLiveIfNeededAsync();
+        _liveTimer.Start();
         ApplyWindowSettings();
         ApplyWindowMode();
         Opened += async (_, _) =>
@@ -138,8 +156,15 @@ public partial class MainWindow : Window
             RefreshVibrancy();
             // 隐藏期间跳过的重绘，在重新显示时补一次。
             _heavyRenderPending = true;
+            RenderNow();
+            if (_currentPage == "Now")
+            {
+                _ = RefreshLiveAsync();
+            }
             await RefreshAsync();
         };
+        RenderNow();
+        ShowPage("Now");
     }
 
     /// <summary>
@@ -382,6 +407,10 @@ public partial class MainWindow : Window
         ApplyWindowSettings();
         RefreshWindowMode();
         await RefreshAsync();
+        if (_currentPage == "Now")
+        {
+            await RefreshLiveAsync();
+        }
     }
 
     private void CloseButton_Click(object? sender, RoutedEventArgs e)
@@ -392,7 +421,7 @@ public partial class MainWindow : Window
 
     private void TabButton_Click(object? sender, RoutedEventArgs e)
     {
-        var tag = sender is Button { Tag: string value } ? value : "Overview";
+        var tag = sender is Button { Tag: string value } ? value : "Now";
         ShowPage(tag);
     }
 
@@ -401,17 +430,31 @@ public partial class MainWindow : Window
     /// </summary>
     public void ShowPage(string tag)
     {
-        OverviewPage.IsVisible = tag == "Overview";
-        TrendPage.IsVisible = tag == "Trend";
+        // 旧入口（外部 URI、快捷方式）仍可能把 Overview / Trend 传进来，统一指到合并后的用量页。
+        if (tag is "Overview" or "Trend")
+        {
+            tag = "Usage";
+        }
+
+        _currentPage = tag;
+        NowPage.IsVisible = tag == "Now";
+        UsagePage.IsVisible = tag == "Usage";
         ModelPage.IsVisible = tag == "Model";
         QuotaPage.IsVisible = tag == "Quota";
-        SetActive(OverviewTab, tag == "Overview");
-        SetActive(TrendTab, tag == "Trend");
+        SetActive(NowTab, tag == "Now");
+        SetActive(UsageTab, tag == "Usage");
         SetActive(ModelTab, tag == "Model");
         SetActive(QuotaTab, tag == "Quota");
-        if (tag == "Trend")
+        // 时段只对「用量」「模型」有意义，不再在配额页留一组没用的按钮。
+        PeriodTrack.IsVisible = tag is "Usage" or "Model";
+        if (tag == "Usage")
         {
             DrawTrend();
+        }
+
+        if (tag == "Now")
+        {
+            _ = RefreshLiveAsync();
         }
     }
 
@@ -480,7 +523,7 @@ public partial class MainWindow : Window
                 ? error.Contains("invalid access token", StringComparison.OrdinalIgnoreCase)
                     ? "NewAPI 拒绝了当前 Token。请在设置里重新粘贴访问令牌并保存。"
                     : error
-                : events.Count == 0 && !settings.HasEnabledSource
+                : events.Count == 0 && !settings.HasEnabledSource && !settings.HasEnabledLiveSource
                     ? "未启用数据来源，点 ⚙ 在「来源」页勾选要统计的来源。"
                     : DescribeEventCount());
         }
@@ -559,6 +602,7 @@ public partial class MainWindow : Window
     {
         var antigravity = await ReadAntigravityQuotaAsync();
         var chatGpt = await ReadChatGptQuotaAsync();
+        _chatGptQuotaEstimates = await ReadChatGptQuotaEstimatesAsync(chatGpt);
 
         QuotaList.Children.Clear();
         if (antigravity is { } quota)
@@ -607,7 +651,7 @@ public partial class MainWindow : Window
         {
             QuotaList.Children.Add(new TextBlock
             {
-                Text = "ChatGPT",
+                Text = chatQuota.PlanName is { Length: > 0 } plan ? $"ChatGPT · {plan}" : "ChatGPT",
                 FontSize = 11,
                 FontWeight = FontWeight.Normal,
                 Foreground = Brush("AppTextBrush"),
@@ -630,9 +674,18 @@ public partial class MainWindow : Window
                 {
                     if (window is not null)
                     {
-                        AddChatGptWindowRow(WindowLabel(window.WindowSeconds), window);
+                        AddChatGptWindowRow(ShortWindowLabel(window.WindowSeconds), window, FindChatGptEstimate(window));
                     }
                 }
+
+                QuotaList.Children.Add(new TextBlock
+                {
+                    Text = "金额按本机 Codex 花费与官方 API 价目表估算；≈ 为上限估算，悬停可看范围与置信度",
+                    FontSize = 10,
+                    Foreground = Brush("AppMutedBrush"),
+                    Margin = new Thickness(4, 7, 4, 2),
+                    TextWrapping = TextWrapping.Wrap
+                });
             }
         }
 
@@ -694,12 +747,8 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                var reset = FormatChatGptReset(value);
-                parts.Add($"{WindowLabel(value.WindowSeconds)}剩余 {RemainingPercent(value.UsedPercent):0}%");
-                if (!string.IsNullOrEmpty(reset))
-                {
-                    parts.Add(reset);
-                }
+                var used = value.UsedPercent is { } percent ? $"{percent:0.#}%" : "—";
+                parts.Add($"{ShortWindowLabel(value.WindowSeconds)} 已用 {used}");
             }
         }
 
@@ -751,14 +800,76 @@ public partial class MainWindow : Window
         return chatQuota;
     }
 
-    private void AddChatGptWindowRow(string title, ChatGptQuotaWindow window)
+    /// <summary>
+    /// 用当前官方百分比 + 本机 Codex 响应做 5h / 7d 的 API 等价额度上限估算。
+    /// 估算读取最近 30 天的响应（历史窗口的起点可能早于 8 天），观测由估算器自己裁到 8 天。
+    /// 未启用 Codex 本机会话时不做估算，绝不拿关闭来源的数据“偷偷估算”。
+    /// </summary>
+    private async Task<IReadOnlyList<QuotaWindowEstimate>> ReadChatGptQuotaEstimatesAsync(ChatGptQuotaSnapshot? chatQuota)
     {
-        var remaining = RemainingPercent(window.UsedPercent);
-        var reset = FormatChatGptReset(window);
-        var text = $"剩余 {remaining:0}%{(string.IsNullOrEmpty(reset) ? "" : $" · {reset}")}";
-        var grid = new Grid { Margin = new Thickness(0, 1) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
-        grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        if (chatQuota is null || !App.Settings.CodexLiveEnabled)
+        {
+            return [];
+        }
+
+        var nowMs = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        var current = new List<LiveQuotaObservation>();
+        foreach (var window in new[] { chatQuota.Primary, chatQuota.Secondary })
+        {
+            if (window?.UsedPercent is not { } used || window.WindowSeconds is not { } seconds || seconds <= 0 ||
+                window.ResetAtUnixSeconds is not { } resetSeconds)
+            {
+                continue;
+            }
+
+            current.Add(new LiveQuotaObservation(
+                "codex",
+                (int)Math.Round(seconds / 60d),
+                used,
+                resetSeconds * 1000L,
+                nowMs,
+                chatQuota.PlanName));
+        }
+
+        if (current.Count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            var fromMs = nowMs - 30L * 24 * 60 * 60 * 1000;
+            var history = await App.HistoryReader.ReadAsync(fromMs, nowMs, true, false);
+            var observations = history.QuotaObservations.Concat(current).ToArray();
+            return _quotaEstimator.Estimate(observations, history.Responses, nowMs, current);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"额度估算失败：{exception}");
+            return [];
+        }
+    }
+
+    private QuotaWindowEstimate? FindChatGptEstimate(ChatGptQuotaWindow window)
+    {
+        if (window.WindowSeconds is not { } seconds || seconds <= 0)
+        {
+            return null;
+        }
+
+        var minutes = (int)Math.Round(seconds / 60d);
+        return _chatGptQuotaEstimates.FirstOrDefault(item => item.WindowMinutes == minutes);
+    }
+
+    private void AddChatGptWindowRow(string title, ChatGptQuotaWindow window, QuotaWindowEstimate? estimate)
+    {
+        var usedPercent = Math.Clamp(window.UsedPercent ?? 0, 0, 100);
+        var warning = usedPercent >= 80;
+        var fillBrush = Brush(warning ? "AppOrangeBrush" : "AppAccentBrush");
+        var reset = FormatQuotaReset(window);
+        var percent = window.UsedPercent is { } knownPercent ? $"{knownPercent:0.#}%" : "—";
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
+
         grid.Children.Add(new TextBlock
         {
             Text = title,
@@ -767,38 +878,184 @@ public partial class MainWindow : Window
             Foreground = Brush("AppTextBrush"),
             VerticalAlignment = VerticalAlignment.Center
         });
+
+        var bar = new Controls.QuotaBar
+        {
+            Value = usedPercent,
+            Height = 5,
+            MinHeight = 5,
+            MinWidth = 80,
+            Margin = new Thickness(9, 0, 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TrackBrush = Brush("AppBorderBrush"),
+            FillBrush = fillBrush,
+            PaceBrush = Brush("AppMutedBrush")
+        };
+        if (window.WindowSeconds is { } windowSeconds && windowSeconds > 0 &&
+            window.ResetAtUnixSeconds is { } resetSeconds)
+        {
+            var nowMs = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+            var resetMs = resetSeconds * 1000L;
+            var startMs = resetMs - windowSeconds * 1000L;
+            var pace = (nowMs - startMs) * 100d / (windowSeconds * 1000d);
+            if (pace > 0 && pace < 100)
+            {
+                bar.Pace = pace;
+            }
+        }
+
+        Grid.SetColumn(bar, 1);
+        grid.Children.Add(bar);
+
         var value = new TextBlock
         {
-            Text = text,
+            Text = percent,
             FontSize = 12,
             FontWeight = FontWeight.Normal,
-            Margin = new Thickness(0, 0, 4, 0),
-            Foreground = Brush(remaining <= 20 ? "AppOrangeBrush" : "AppAccentBrush"),
+            MinWidth = 34,
+            TextAlignment = TextAlignment.Right,
+            Margin = new Thickness(0, 0, 6, 0),
+            Foreground = Brush(warning ? "AppOrangeBrush" : "AppTextBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(value, 1);
+        Grid.SetColumn(value, 2);
         grid.Children.Add(value);
-        QuotaList.Children.Add(new Border
+
+        var amount = BuildQuotaAmountText(estimate);
+        Grid.SetColumn(amount, 3);
+        grid.Children.Add(amount);
+
+        var resetText = new TextBlock
         {
-            Padding = new Thickness(4, 3),
+            Text = reset,
+            FontSize = 10,
+            Foreground = Brush("AppMutedBrush"),
+            Margin = new Thickness(8, 0, 0, 0),
+            MinWidth = 50,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(resetText, 4);
+        grid.Children.Add(resetText);
+
+        var row = new Border
+        {
+            Padding = new Thickness(4, 4),
             CornerRadius = new CornerRadius(8),
             Background = Brushes.Transparent,
             Child = grid
-        });
+        };
+        ToolTip.SetTip(row, BuildQuotaTooltip(window, estimate));
+        QuotaList.Children.Add(row);
     }
 
-    private static double RemainingPercent(double? usedPercent) =>
-        usedPercent is { } used ? Math.Clamp(100 - used, 0, 100) : 0;
-
-    private static string WindowLabel(long? windowSeconds) => windowSeconds switch
+    private TextBlock BuildQuotaAmountText(QuotaWindowEstimate? estimate)
     {
-        >= 2_160_000 => "30 天窗口",
-        >= 172_800 => "每周窗口",
-        >= 3_600 => "5 小时窗口",
-        _ => "当前窗口"
+        var text = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeight.Normal,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right,
+            Foreground = Brush("AppTextBrush")
+        };
+        if (estimate is null)
+        {
+            text.Text = "—";
+            text.Foreground = Brush("AppMutedBrush");
+            return text;
+        }
+
+        var lowerPrefix = estimate.UnpricedRequests > 0 ? "≥" : string.Empty;
+        var amount = $"{lowerPrefix}US${FormatQuotaUsd(estimate.UsedUsd)}";
+        if (estimate.CapUsd is { } cap)
+        {
+            amount += $" / ≈{FormatQuotaUsd(cap)}";
+        }
+        else if (estimate.AtLeast && estimate.LowUsd is { } low)
+        {
+            amount += $" / ≥{FormatQuotaUsd(low)}";
+        }
+        else
+        {
+            amount += " · 上限待估算";
+            text.Foreground = Brush("AppMutedBrush");
+        }
+
+        text.Text = amount;
+        return text;
+    }
+
+    private static string BuildQuotaTooltip(ChatGptQuotaWindow window, QuotaWindowEstimate? estimate)
+    {
+        var lines = new List<string>();
+        if (window.UsedPercent is { } used)
+        {
+            lines.Add($"官方已用 {used:0.#}%{(window.ResetAtUnixSeconds is { } reset ? $" · 重置 {DateTimeOffset.FromUnixTimeSeconds(reset).LocalDateTime:MM/dd HH:mm}" : string.Empty)}");
+        }
+
+        if (estimate is null)
+        {
+            lines.Add("金额估算未启用，或当前窗口缺少可用的重置时间。");
+            return string.Join("\n", lines);
+        }
+
+        if (estimate.CapUsd is { } cap)
+        {
+            var range = estimate.LowUsd is { } low && estimate.HighUsd is { } high
+                ? $" · 区间 US${FormatQuotaUsd(low)}–{FormatQuotaUsd(high)}"
+                : string.Empty;
+            lines.Add($"估算上限 ≈US${FormatQuotaUsd(cap)}（{ConfidenceLabel(estimate.Confidence)} · {estimate.Windows} 个历史窗口{range}）");
+        }
+        else if (estimate.AtLeast && estimate.LowUsd is { } low)
+        {
+            lines.Add($"只有下界 ≥US${FormatQuotaUsd(low)}，还不足以给出上限（{estimate.Windows} 个历史窗口）");
+        }
+        else
+        {
+            lines.Add("还没有足够的窗口证据估算上限。");
+        }
+
+        lines.Add($"本机已用 US${FormatQuotaUsd(estimate.UsedUsd)}（API 等价）；估算参考 {estimate.Windows} 个历史窗口");
+        if (estimate.UnpricedRequests > 0)
+        {
+            lines.Add($"{estimate.UnpricedRequests} 条响应的模型价格未知，未计入已用金额。");
+        }
+
+        if (estimate.UsedUsd <= 0 && (window.UsedPercent ?? 0) >= 5)
+        {
+            lines.Add("本机花费为 0：这个账号近期可能也在其他设备或工具上使用。");
+        }
+
+        lines.Add("金额按官方 API 列表价折算，不是实际账单。");
+        return string.Join("\n", lines);
+    }
+
+    private static string ConfidenceLabel(EstimateConfidence confidence) => confidence switch
+    {
+        EstimateConfidence.High => "高置信",
+        EstimateConfidence.Medium => "中置信",
+        EstimateConfidence.Low => "低置信",
+        _ => "证据不足"
     };
 
-    private static string FormatChatGptReset(ChatGptQuotaWindow window)
+    private static string FormatQuotaUsd(double value) => value switch
+    {
+        >= 100 => $"{value:0.##}",
+        >= 1 => $"{value:0.00}",
+        > 0 => $"{value:0.000}",
+        _ => "0"
+    };
+
+    private static string ShortWindowLabel(long? windowSeconds) => windowSeconds switch
+    {
+        >= 2_160_000 => "30d",
+        >= 172_800 => "7d",
+        >= 3_600 => "5h",
+        _ => "窗口"
+    };
+
+    private static string FormatQuotaReset(ChatGptQuotaWindow window)
     {
         if (window.ResetAtUnixSeconds is not { } seconds || seconds <= 0)
         {
@@ -806,8 +1063,12 @@ public partial class MainWindow : Window
         }
 
         var reset = DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime;
-        var format = (window.WindowSeconds ?? 0) >= 172800 ? "MM/dd HH:mm" : "HH:mm";
-        return $"重置 {reset.ToString(format)}";
+        if ((window.WindowSeconds ?? 0) >= 172800)
+        {
+            return $"周{"日一二三四五六"[(int)reset.DayOfWeek]} {reset:HH:mm}";
+        }
+
+        return reset.ToString("HH:mm");
     }
 
     private static WidgetChatGptWindow? ToWidgetWindow(ChatGptQuotaWindow? window) => window is null
@@ -889,14 +1150,388 @@ public partial class MainWindow : Window
         return row;
     }
 
+    // ------------------------------------------------------------------
+    // 「现在」页：本机会话实时速度
+    // ------------------------------------------------------------------
+
+    private async Task RefreshLiveIfNeededAsync()
+    {
+        if (!IsVisible || _currentPage != "Now" || CurrentMode() != ShellMode.Full)
+        {
+            return;
+        }
+
+        if (!App.Settings.HasEnabledLiveSource)
+        {
+            if (_liveFrame is not null || _liveRead is not null || _liveError is not null)
+            {
+                _liveFrame = null;
+                _liveRead = null;
+                _liveError = null;
+                RenderNow();
+            }
+
+            return;
+        }
+
+        await RefreshLiveAsync();
+    }
+
+    /// <summary>
+    /// 读取 Codex / DSH 的本地会话并重算「现在」页。Reader 不能并发调用，所以用
+    /// _liveBusy 串行化；进入「现在」页时主动调用，可见时再由 _liveTimer 每 0.5 秒调用。
+    /// </summary>
+    private async Task RefreshLiveAsync()
+    {
+        if (_liveBusy)
+        {
+            return;
+        }
+
+        var settings = App.Settings;
+        if (!settings.HasEnabledLiveSource)
+        {
+            _liveFrame = null;
+            _liveRead = null;
+            _liveError = null;
+            RenderNow();
+            return;
+        }
+
+        _liveBusy = true;
+        try
+        {
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var result = await _liveReader.RefreshAsync(nowMs, settings.CodexLiveEnabled, settings.DshLiveEnabled);
+            var todayStartMs = LiveTime.LocalDayStartMs(nowMs);
+            var frame = _liveEngine.Compute(result.Responses, result.Agents, nowMs, todayStartMs);
+            _liveRead = result;
+            _liveFrame = frame;
+            _liveError = null;
+            RenderNow();
+        }
+        catch (Exception exception)
+        {
+            _liveError = exception.Message;
+            RenderNow();
+        }
+        finally
+        {
+            _liveBusy = false;
+        }
+    }
+
+    private void RenderNow()
+    {
+        var settings = App.Settings;
+        var frame = _liveFrame;
+
+        if (!settings.HasEnabledLiveSource)
+        {
+            ShowNowLoadingOrIdle();
+            NowSpeedText.Text = "–";
+            NowRing.Progress = 0;
+            NowRing.IsIdle = true;
+            NowEstimateText.IsVisible = false;
+            NowStatusText.Text = "已关闭";
+            SetNowStatusVisual(false);
+            NowActiveTitleText.Text = "实时速度已关闭";
+            NowActiveDetailText.Text = "在设置 → 来源里开启 Codex 或 DSH 本机会话";
+            NowSparkline.Measured = Array.Empty<double>();
+            NowSparkline.Estimated = Array.Empty<double>();
+            NowPeakText.Text = "今日峰值 —";
+            NowTodayText.Text = "今日 —";
+            NowChartStartLabel.Text = ChartRangeLabel();
+            RenderNowSources();
+            return;
+        }
+
+        if (frame is null)
+        {
+            ShowNowLoadingOrIdle();
+            NowSpeedText.Text = "–";
+            NowRing.Progress = 0;
+            NowRing.IsIdle = true;
+            NowEstimateText.IsVisible = false;
+            NowStatusText.Text = "读取中";
+            SetNowStatusVisual(false);
+            NowActiveTitleText.Text = "正在读取本机会话…";
+            NowActiveDetailText.Text = _liveError is null ? "Codex · DSH" : $"读取失败：{_liveError}";
+            NowSparkline.Measured = Array.Empty<double>();
+            NowSparkline.Estimated = Array.Empty<double>();
+            NowPeakText.Text = "今日峰值 —";
+            NowTodayText.Text = "今日 —";
+            NowChartStartLabel.Text = ChartRangeLabel();
+            RenderNowSources();
+            return;
+        }
+
+        var hasSpeed = frame.OutputSpeed > 0.05;
+        var generating = frame.GeneratingAgents > 0;
+        NowSpeedText.Text = hasSpeed ? FormatRate(frame.OutputSpeed) : "–";
+        NowRing.Progress = GaugeProgress(frame.OutputSpeed);
+        NowRing.IsIdle = !hasSpeed;
+
+        var showEstimate = hasSpeed && frame.EstimatedShare > 0.0005;
+        NowEstimateText.IsVisible = showEstimate;
+        if (showEstimate)
+        {
+            NowEstimateText.Text = $"≈ {frame.EstimatedShare * 100:0}% 估算";
+        }
+
+        NowStatusText.Text = generating ? "生成中" : frame.ToolAgents > 0 ? "工具中" : "空闲";
+        SetNowStatusVisual(hasSpeed || generating);
+
+        NowActiveTitleText.Text = generating
+            ? $"{frame.GeneratingAgents} 个会话正在输出"
+            : frame.ToolAgents > 0
+                ? $"{frame.ToolAgents} 个会话在调用工具"
+                : "现在没有会话在输出";
+
+        var activeNames = frame.Sources
+            .Where(source => source.OutputSpeed > 0.05 || source.GeneratingAgents > 0 || source.ToolAgents > 0)
+            .Select(source => LiveSourceName(source.SourceId))
+            .ToArray();
+        if (_liveError is not null)
+        {
+            NowActiveDetailText.Text = $"读取失败：{_liveError}";
+        }
+        else if (activeNames.Length > 0)
+        {
+            NowActiveDetailText.Text = string.Join(" · ", activeNames);
+        }
+        else if (_liveRead is not null &&
+                 _liveRead.Sources.Where(source => source.Enabled).All(source => !source.RootExists))
+        {
+            NowActiveDetailText.Text = "未找到 ~/.codex 或 ~/.dsh 的会话目录";
+        }
+        else
+        {
+            NowActiveDetailText.Text = "只读 Codex · DSH 本机会话";
+        }
+
+        if (frame.PeakToday is { } peak && peak > 0.05)
+        {
+            NowPeakText.Text = frame.PeakAtMs is { } peakAtMs
+                ? $"今日峰值 {FormatRate(peak)} tok/s · {DateTimeOffset.FromUnixTimeMilliseconds(peakAtMs).LocalDateTime:HH:mm}"
+                : $"今日峰值 {FormatRate(peak)} tok/s";
+        }
+        else
+        {
+            NowPeakText.Text = "今日峰值 —";
+        }
+
+        if (frame.RequestsToday > 0)
+        {
+            var average = frame.AverageToday is { } averageToday ? $"{FormatRate(averageToday)} tok/s" : "–";
+            NowTodayText.Text =
+                $"今日 输出 {FormatCount(frame.OutputTokensToday)} · 请求 {frame.RequestsToday:N0} · 平均 {average}";
+        }
+        else
+        {
+            NowTodayText.Text = "今日暂无会话记录";
+        }
+
+        NowChartStartLabel.Text = ChartRangeLabel();
+        RenderNowChart();
+        RenderNowSources();
+    }
+
+    private void ShowNowLoadingOrIdle()
+    {
+        // 只把频繁变化的数值重置为静止状态；文字由调用方设置。
+        NowRing.IsIdle = true;
+        NowEstimateText.IsVisible = false;
+    }
+
+    private void SetNowStatusVisual(bool active)
+    {
+        NowStatusPill.Background = Brush(active ? "AppLiveSoftBrush" : "AppSegmentBrush");
+        NowStatusDot.Fill = Brush(active ? "AppLiveStartBrush" : "AppSubtleBrush");
+        NowStatusText.Foreground = Brush(active ? "AppLiveStartBrush" : "AppMutedBrush");
+    }
+
+    private static double GaugeProgress(double speed) =>
+        speed <= 0.05 ? 0 : Math.Clamp(1 - Math.Exp(-speed / 200d), 0, 1);
+
+    private static string LiveSourceName(string sourceId) =>
+        sourceId.ToLowerInvariant() switch
+        {
+            "codex" => "Codex",
+            "dsh" => "DSH",
+            _ => sourceId
+        };
+
+    private string ChartRangeLabel() => _liveChartSeconds switch
+    {
+        60 => "1 分钟前",
+        300 => "5 分钟前",
+        _ => "2 分钟前"
+    };
+
+    private void RenderNowChart()
+    {
+        var frame = _liveFrame;
+        if (frame is null || frame.MeasuredOutputBuckets.Count == 0)
+        {
+            NowSparkline.Measured = Array.Empty<double>();
+            NowSparkline.Estimated = Array.Empty<double>();
+            return;
+        }
+
+        var count = Math.Min(_liveChartSeconds,
+            Math.Min(frame.MeasuredOutputBuckets.Count, frame.EstimatedOutputBuckets.Count));
+        if (count <= 0)
+        {
+            NowSparkline.Measured = Array.Empty<double>();
+            NowSparkline.Estimated = Array.Empty<double>();
+            return;
+        }
+
+        var measured = new double[count];
+        var estimated = new double[count];
+        var offset = frame.MeasuredOutputBuckets.Count - count;
+        for (var index = 0; index < count; index++)
+        {
+            measured[index] = frame.MeasuredOutputBuckets[offset + index];
+            estimated[index] = frame.EstimatedOutputBuckets[offset + index];
+        }
+
+        NowSparkline.Measured = measured;
+        NowSparkline.Estimated = estimated;
+    }
+
+    private void RenderNowSources()
+    {
+        NowSourcesPanel.Children.Clear();
+        var settings = App.Settings;
+        var sources = new List<(string Id, string Name, string BrushKey)>();
+        if (settings.CodexLiveEnabled)
+        {
+            sources.Add(("codex", "Codex", "AppLiveStartBrush"));
+        }
+
+        if (settings.DshLiveEnabled)
+        {
+            sources.Add(("dsh", "DSH", "AppVioletBrush"));
+        }
+
+        if (sources.Count == 0)
+        {
+            NowSourcesPanel.Children.Add(new TextBlock
+            {
+                Text = "在设置 → 来源里开启 Codex 或 DSH 的本机会话",
+                FontSize = 11,
+                Foreground = Brush("AppMutedBrush"),
+                Margin = new Thickness(0, 5, 0, 4)
+            });
+            return;
+        }
+
+        foreach (var source in sources)
+        {
+            var sourceFrame = _liveFrame?.Sources.FirstOrDefault(item =>
+                string.Equals(item.SourceId, source.Id, StringComparison.OrdinalIgnoreCase));
+            var speed = sourceFrame?.OutputSpeed ?? 0;
+            var today = sourceFrame?.OutputTokensToday ?? 0;
+
+            var grid = new Grid { Height = 22 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(12)));
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(82)));
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(92)));
+
+            grid.Children.Add(new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = Brush(source.BrushKey),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var name = new TextBlock
+            {
+                Text = source.Name,
+                FontSize = 12,
+                Foreground = Brush("AppTextBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(name, 1);
+            grid.Children.Add(name);
+
+            var speedText = new TextBlock
+            {
+                Text = speed > 0.05 ? $"{FormatRate(speed)} tok/s" : "–",
+                FontSize = 11,
+                TextAlignment = TextAlignment.Right,
+                Foreground = Brush(speed > 0.05 ? "AppTextBrush" : "AppSubtleBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(speedText, 2);
+            grid.Children.Add(speedText);
+
+            var todayText = new TextBlock
+            {
+                Text = today > 0 ? FormatCount(today) : "–",
+                FontSize = 11,
+                TextAlignment = TextAlignment.Right,
+                Foreground = Brush(today > 0 ? "AppMutedBrush" : "AppSubtleBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(todayText, 3);
+            grid.Children.Add(todayText);
+            ToolTip.SetTip(grid, today > 0
+                ? $"今日输出 {FormatCount(today)} · 请求 {sourceFrame?.RequestsToday ?? 0:N0}"
+                : "今天还没有这条来源的会话记录");
+
+            NowSourcesPanel.Children.Add(grid);
+        }
+    }
+
+    private void NowChartButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag } || !int.TryParse(tag, out var seconds))
+        {
+            return;
+        }
+
+        _liveChartSeconds = seconds is 60 or 300 ? seconds : 120;
+        SetActive(NowChart1mButton, _liveChartSeconds == 60);
+        SetActive(NowChart2mButton, _liveChartSeconds == 120);
+        SetActive(NowChart5mButton, _liveChartSeconds == 300);
+        NowChartStartLabel.Text = ChartRangeLabel();
+        RenderNowChart();
+    }
+
+    private void NowUsageButton_Click(object? sender, RoutedEventArgs e) => ShowPage("Usage");
+
+    private void HistoryButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_historyWindow is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+            {
+                existing.WindowState = WindowState.Normal;
+            }
+
+            existing.Activate();
+            return;
+        }
+
+        var window = new HistoryWindow();
+        _historyWindow = window;
+        window.Closed += (_, _) => _historyWindow = null;
+        window.Show();
+    }
+
     private void Render()
     {
         var rates = UsageMath.RatesFor(_events, _period);
         TokensText.Text = FormatCount(rates.TotalTokens);
         RequestsText.Text = rates.RequestCount.ToString("N0");
-        RpmText.Text = FormatRate(rates.AverageRpm);
-        TpmText.Text = FormatRate(rates.AverageTpm);
-        OverviewScopeText.Text = App.Settings.HasModelFilter
+        UsageScopeText.Text = App.Settings.HasModelFilter
             ? $"所选时段 · 筛选 {App.Settings.SelectedModels.Count} 个模型"
             : "所选时段";
         // 消耗直接复用模型页的口径：把所选时段各模型的 quota 加起来，有没定价的就标 ≥。
@@ -928,8 +1563,6 @@ public partial class MainWindow : Window
         _heavyRenderPending = false;
         RenderModels();
         DrawTrend();
-        // 此刻布局可能还没跑完，Bounds 还是 0，等一帧再画。
-        Dispatcher.UIThread.Post(DrawOverviewSpark, DispatcherPriority.Loaded);
     }
 
     /// <summary>
@@ -957,107 +1590,6 @@ public partial class MainWindow : Window
         return string.Create(
             System.Globalization.CultureInfo.InvariantCulture,
             $"{_period}|{_events.Count}|{tokens}|{requests}|{quota}|{latest}|{string.Join(',', App.Settings.SelectedModels)}|{App.Settings.UseDarkTheme}|{App.Settings.FontStyle}");
-    }
-
-    /// <summary>
-    /// 总览页的迷你走势：把当前时段的趋势点画成一条折线（和趋势页一样往 Canvas 里加图形）。
-    /// </summary>
-    private void DrawOverviewSpark()
-    {
-        var width = OverviewSparkCanvas.Bounds.Width;
-        var height = OverviewSparkCanvas.Bounds.Height;
-        if (width < 2 || height < 2)
-        {
-            return;
-        }
-
-        OverviewSparkCanvas.Children.Clear();
-        var series = UsageMath.SeriesFor(_events, _period);
-        if (series.Count == 0 || series[0].Points.Count < 2)
-        {
-            return;
-        }
-
-        // 只画到"现在"为止，未来的格子是 0，画出来会像掉零。
-        var total = series[0].Points.Count;
-        var count = Math.Clamp(
-            _period switch
-            {
-                UsagePeriod.Today => DateTime.Now.Hour + 1,
-                UsagePeriod.Week => ((int)DateTime.Now.DayOfWeek + 6) % 7 + 1,
-                _ => DateTime.Now.Day
-            },
-            2,
-            total);
-
-        var totals = new double[count];
-        for (var index = 0; index < count; index++)
-        {
-            for (var source = 0; source < series.Count; source++)
-            {
-                totals[index] += series[source].Points[index].Tokens;
-            }
-        }
-
-        var maximum = totals.Max();
-        var colors = SourceColors(series);
-        FillLegend(OverviewLegend, series, colors, 5, 9);
-        var plotHeight = height - 2;
-
-        // 按来源堆叠，堆起来的高度就是总量。
-        var cumulative = new double[series.Count, count];
-        var running = new double[count];
-        for (var source = 0; source < series.Count; source++)
-        {
-            for (var index = 0; index < count; index++)
-            {
-                if (maximum > 0)
-                {
-                    running[index] += plotHeight * series[source].Points[index].Tokens / maximum;
-                }
-
-                cumulative[source, index] = running[index];
-            }
-        }
-
-        double X(int index) => count <= 1 ? 0 : width * index / (count - 1d);
-
-        for (var source = 0; source < series.Count; source++)
-        {
-            var band = new Points();
-            for (var index = 0; index < count; index++)
-            {
-                band.Add(new Point(X(index), height - 1 - cumulative[source, index]));
-            }
-
-            for (var index = count - 1; index >= 0; index--)
-            {
-                var below = source == 0 ? 0 : cumulative[source - 1, index];
-                band.Add(new Point(X(index), height - 1 - below));
-            }
-
-            var color = colors[source];
-            OverviewSparkCanvas.Children.Add(new Polygon
-            {
-                Points = band,
-                Fill = new SolidColorBrush(Color.FromArgb(130, color.R, color.G, color.B))
-            });
-        }
-
-        var outline = new Points();
-        for (var index = 0; index < count; index++)
-        {
-            outline.Add(new Point(X(index), height - 1 - cumulative[series.Count - 1, index]));
-        }
-
-        OverviewSparkCanvas.Children.Add(new Polyline
-        {
-            Points = outline,
-            Stroke = Brush("AppAccentBrush"),
-            StrokeThickness = 1.6,
-            StrokeJoin = PenLineJoin.Round,
-            StrokeLineCap = PenLineCap.Round
-        });
     }
 
     /// <summary>
@@ -1144,7 +1676,8 @@ public partial class MainWindow : Window
 
     private void SetStatus(string text)
     {
-        StatusText.Text = text;
+        // 底部状态行已移除；刷新结果留作「刷新」按钮的提示，不占版面。
+        ToolTip.SetTip(RefreshButton, text);
     }
 
     private void TrendMetricButton_Click(object? sender, RoutedEventArgs e)

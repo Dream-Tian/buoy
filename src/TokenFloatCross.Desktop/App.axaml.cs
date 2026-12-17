@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Buoy.Live;
 using Buoy.Settings;
 
 namespace Buoy;
@@ -16,6 +17,9 @@ public partial class App : Application
     public static CrossSettingsStore SettingsStore { get; } = new();
 
     public static CrossAppSettings Settings { get; set; } = new();
+
+    /// <summary>历史读取器带文件级缓存；本窗口和用量历史窗口共用，避免重复扫盘。</summary>
+    public static HistoryLogReader HistoryReader { get; } = new();
 
     public static bool IsExiting { get; set; }
 
@@ -167,6 +171,11 @@ public partial class App : Application
 
         desktop.MainWindow?.Hide();
         _settingsWindow?.Close();
+        foreach (var historyWindow in desktop.Windows.OfType<HistoryWindow>().ToArray())
+        {
+            historyWindow.Close();
+        }
+
         SyncActivationPolicySoon();
     }
 
@@ -183,7 +192,8 @@ public partial class App : Application
             return;
         }
 
-        var visible = desktop.MainWindow is { IsVisible: true } || _settingsWindow is { IsVisible: true };
+        var visible = desktop.MainWindow is { IsVisible: true } || _settingsWindow is { IsVisible: true } ||
+                      desktop.Windows.OfType<HistoryWindow>().Any(window => window.IsVisible);
         SetRegularApplication(visible);
     }
 
@@ -262,8 +272,8 @@ public partial class App : Application
         desktop.MainWindow = window;
         if (window is MainWindow main)
         {
-            // 每次点「显示」都回到总览，不沿用上次停留的那个页签。
-            main.ShowPage("Overview");
+            // 每次点「显示」都回到「现在」，不沿用上次停留的那个页签。
+            main.ShowPage("Now");
         }
 
         // 先切回普通应用再显示窗口：菜单栏在窗口出现的那一刻就已经是 Buoy 的，
@@ -476,6 +486,7 @@ public partial class App : Application
             : (dark ? "#2C2C2E" : "#F5F5F7"));
         SetBrush("AppFieldBrush", dark ? "#2C2C2E" : "#FFFFFF");
         SetBrush("AppFieldBorderBrush", dark ? "#48484A" : "#D8D8DE");
+        ApplyLiveBrushes(dark);
     }
 
     /// <summary>
@@ -533,6 +544,17 @@ public partial class App : Application
         SetBrush("AppGroupBrush", vibrancy ? WithAlpha(group, 0x99) : group);
         SetBrush("AppFieldBrush", field);
         SetBrush("AppFieldBorderBrush", fieldBorder);
+        ApplyLiveBrushes(dark);
+    }
+
+    /// <summary>「现在」页表盘和实时曲线的专用色，浅色/深色各一套。</summary>
+    private static void ApplyLiveBrushes(bool dark)
+    {
+        SetBrush("AppRingTrackBrush", dark ? "#2AFFFFFF" : "#1A000000");
+        SetBrush("AppLiveStartBrush", dark ? "#63E5D3" : "#0E9384");
+        SetBrush("AppLiveEndBrush", dark ? "#7CAFFF" : "#3B71CA");
+        SetBrush("AppLiveSoftBrush", dark ? "#2663E5D3" : "#190E9384");
+        SetBrush("AppLiveEstimateBrush", dark ? "#A5EFE2" : "#58A99D");
     }
 
     private static Color? TryParseColor(string? value) =>
