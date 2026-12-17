@@ -37,7 +37,7 @@
   <Style Selector="TextBlock.mini-cost">
     <Setter Property="FontSize" Value="14" />
     <Setter Property="FontWeight" Value="Normal" />
-    <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AppRedBrush}" />
   </Style>
 
   <Style Selector="TextBlock.title">

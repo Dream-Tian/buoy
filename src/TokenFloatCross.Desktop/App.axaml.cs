@@ -539,6 +539,7 @@ public partial class App : Application
             : (dark ? "#38383A" : "#E8E8ED"));
         SetBrush("AppAccentBrush", dark ? "#5FD08A" : "#2E9E5B");
         SetBrush("AppAccentSoftBrush", dark ? "#17301F" : "#EAF7EF");
+        SetBrush("AppRedBrush", dark ? "#FF7B7B" : "#C93C3C");
         SetBrush("AppOrangeBrush", dark ? "#F0B45A" : "#C26A00");
         SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
         SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
@@ -614,6 +615,7 @@ public partial class App : Application
         SetBrush("AppBorderBrush", border);
         SetBrush("AppAccentBrush", accent);
         SetBrush("AppAccentSoftBrush", accentSoft);
+        SetBrush("AppRedBrush", dark ? "#FF7B7B" : "#C93C3C");
         SetBrush("AppOrangeBrush", dark ? "#F0B45A" : "#C26A00");
         SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
         SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
