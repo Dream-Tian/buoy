@@ -528,9 +528,11 @@ public partial class App : Application
         SetBrush("AppPanelBrush", vibrancy
             ? (dark ? "#D91C1C1E" : "#D9FFFFFF")
             : (dark ? "#1C1C1E" : "#FFFFFF"));
-        SetBrush("AppTextBrush", dark ? "#F5F5F7" : "#1D1D1F");
+        SetBrush("AppTextBrush", liquidGlass
+            ? (dark ? "#FFFFFF" : "#111113")
+            : (dark ? "#F5F5F7" : "#1D1D1F"));
         SetBrush("AppMutedBrush", liquidGlass
-            ? (dark ? "#B0B0B6" : "#5F5F67")
+            ? (dark ? "#C4C4CA" : "#2F2F36")
             : (dark ? "#98989D" : "#86868B"));
         SetBrush("AppBorderBrush", liquidGlass
             ? (dark ? "#4B4B50" : "#C6C6CD")
@@ -541,7 +543,7 @@ public partial class App : Application
         SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
         SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
         SetBrush("AppSubtleBrush", liquidGlass
-            ? (dark ? "#98989E" : "#7C7C84")
+            ? (dark ? "#A0A0A8" : "#5A5A62")
             : (dark ? "#7C7C80" : "#A1A1A6"));
         SetBrush("AppSegmentBrush", vibrancy
             ? (liquidGlass
@@ -551,7 +553,7 @@ public partial class App : Application
         // 分段按钮的未选中文字：压在轨道上要够清楚，所以比普通 muted 深一档。
         SetBrush("AppSegmentTextBrush", vibrancy
             ? (liquidGlass
-                ? (dark ? "#C8C8CE" : "#47474F")
+                ? (dark ? "#D6D6DC" : "#28282F")
                 : (dark ? "#B4B4BA" : "#5E5E66"))
             : (dark ? "#98989D" : "#86868B"));
         SetBrush("AppFrameBrush", liquidGlass
