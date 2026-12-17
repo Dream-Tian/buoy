@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -7,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Buoy.History;
 using Buoy.Live;
 using Buoy.Settings;
 
@@ -20,6 +22,13 @@ public partial class App : Application
 
     /// <summary>历史读取器带文件级缓存；本窗口和用量历史窗口共用，避免重复扫盘。</summary>
     public static HistoryLogReader HistoryReader { get; } = new();
+
+    /// <summary>每日汇总的唯一读写入口：历史窗口、设置页和后台回填共用同一个实例。</summary>
+    public static DailyUsageHistory UsageHistory { get; } = new(
+        Path.Combine(SettingsStore.DataFolder, DailyUsageStore.DefaultFileName), HistoryReader);
+
+    private static int _usageHistoryBackfillStarted;
+    private static DispatcherTimer? _usageHistoryTimer;
 
     public static bool IsExiting { get; set; }
 
@@ -127,6 +136,58 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// 主窗口第一次打开后启动一次后台回填：先把现有 Codex / DSH 日志写成每日汇总，
+    /// 之后每 10 分钟看看文件游标有没有变化。窗口隐藏 / 只驻留菜单栏时也会跑，这样日志被
+    /// 工具清理之前历史已经落盘。只在主窗口第一次 Opened 时调用一次。
+    /// </summary>
+    public static void StartUsageHistoryBackfill()
+    {
+        if (Interlocked.Exchange(ref _usageHistoryBackfillStarted, 1) != 0)
+        {
+            return;
+        }
+
+        _usageHistoryTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
+        _usageHistoryTimer.Tick += async (_, _) => await RefreshUsageHistoryQuietlyAsync();
+        _usageHistoryTimer.Start();
+        _ = RefreshUsageHistoryQuietlyAsync();
+    }
+
+    /// <summary>刷新每日汇总并落盘；失败向上抛，由调用方决定提示还是忽略。</summary>
+    public static Task<DailyUsageRefreshResult> RefreshUsageHistoryAsync(bool force = false)
+    {
+        var settings = Settings;
+        return UsageHistory.RefreshAsync(
+            settings.CodexLiveEnabled,
+            settings.DshLiveEnabled,
+            settings.NormalizedHistoryRetentionDays,
+            force);
+    }
+
+    /// <summary>后台回填 / 定时刷新用：失败只写 Trace，不能从定时器里抛出去。</summary>
+    public static async Task RefreshUsageHistoryQuietlyAsync()
+    {
+        try
+        {
+            await RefreshUsageHistoryAsync();
+        }
+        catch (Exception exception)
+        {
+            Trace.WriteLine($"Buoy usage history refresh failed: {exception.GetType().Name}: {exception.Message}");
+        }
+    }
+
+    /// <summary>「清空历史」：只删除汇总并清内存，然后在同一把锁里按现有日志重新回填。</summary>
+    public static Task<DailyUsageRefreshResult> ClearUsageHistoryAsync()
+    {
+        var settings = Settings;
+        return UsageHistory.ClearAndRefreshAsync(
+            settings.CodexLiveEnabled,
+            settings.DshLiveEnabled,
+            settings.NormalizedHistoryRetentionDays);
     }
 
     /// <summary>

@@ -161,7 +161,16 @@ public partial class MainWindow : Window
             {
                 _ = RefreshLiveAsync();
             }
-            await RefreshAsync();
+            try
+            {
+                await RefreshAsync();
+            }
+            finally
+            {
+                // 首屏数据出来后再在后台回填每日汇总，不和第一次刷新抢磁盘 / 线程。
+                // 放进 finally：RefreshAsync 里配额读取失败也不能让回填永远不启动。
+                App.StartUsageHistoryBackfill();
+            }
         };
         RenderNow();
         ShowPage("Now");
@@ -1524,6 +1533,15 @@ public partial class MainWindow : Window
         _historyWindow = window;
         window.Closed += (_, _) => _historyWindow = null;
         window.Show();
+    }
+
+    /// <summary>设置页清空历史或改保留期限后，让已经打开的历史窗口跟着刷新。</summary>
+    public void ReloadHistoryWindow()
+    {
+        if (_historyWindow is { } window)
+        {
+            _ = window.ReloadAsync();
+        }
     }
 
     private void Render()

@@ -344,6 +344,54 @@
 
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="9">
+                <TextBlock Classes="section-title" Text="用量历史与每日汇总" />
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="历史窗口的日汇总按「日 × 来源 × 模型」保存在本机 usage-history.json，只存计数，不存对话内容。源日志被清理后仍保留；第一次会从现有 Codex / DSH 日志回填。" />
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="已保存的每日汇总" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock x:Name="HistoryStoreText" Classes="muted" TextWrapping="Wrap" Text="—" />
+                  </StackPanel>
+                  <Button x:Name="RefreshHistoryButton" Grid.Column="1" Classes="action"
+                          Content="立即更新" Click="RefreshHistoryButton_Click" VerticalAlignment="Center"
+                          Margin="8,0,0,0" />
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="保留期限" Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center" />
+                    <TextBlock Classes="muted" Text="更早的日汇总会在更新历史时删除；不影响原始会话日志。" />
+                  </StackPanel>
+                  <ComboBox x:Name="HistoryRetentionBox" Grid.Column="1" Width="112" MinHeight="26"
+                            FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Margin="8,0,0,0" SelectionChanged="HistoryRetentionBox_SelectionChanged">
+                    <ComboBoxItem Content="永久" Tag="0" />
+                    <ComboBoxItem Content="30 天" Tag="30" />
+                    <ComboBoxItem Content="90 天" Tag="90" />
+                    <ComboBoxItem Content="180 天" Tag="180" />
+                    <ComboBoxItem Content="365 天" Tag="365" />
+                    <ComboBoxItem Content="730 天" Tag="730" />
+                  </ComboBox>
+                </Grid>
+                <Border Classes="rule" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                  <Button x:Name="ClearHistoryButton" Classes="action" Content="清空历史…"
+                          Click="ClearHistoryButton_Click" />
+                </StackPanel>
+                <StackPanel x:Name="ClearHistoryConfirmPanel" IsVisible="False" Spacing="8">
+                  <TextBlock Classes="muted" TextWrapping="Wrap"
+                             Text="会删除已保存的每日汇总，并按现有 Codex / DSH 日志重新回填；已删除日志的日子无法恢复，源日志本身不受影响。" />
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <Button Classes="action" Content="取消" Click="ClearHistoryCancel_Click" />
+                    <Button Classes="primary" Content="确认清空并回填" Click="ClearHistoryConfirm_Click" />
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="9">
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Classes="section-title" Text="本地数据" VerticalAlignment="Center" />
                   <Button Grid.Column="1" Classes="action" Content="打开目录" Click="OpenFolderButton_Click" />

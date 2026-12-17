@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using Buoy.History;
 using Buoy.NewApi;
 using Buoy.Platform;
 using Buoy.Settings;
@@ -74,6 +75,7 @@ public partial class SettingsWindow : Window
         SelectFont(settings.FontStyle);
         SelectWidgetRange(CrossSettingsStore.NormalizeRange(settings.WidgetRange));
         SelectWindowCorner(settings.WindowCorner);
+        SelectHistoryRetention(settings.NormalizedHistoryRetentionDays);
         RadiusSlider.Value = settings.NormalizedCornerRadius;
         OpacitySlider.Value = Math.Round(settings.NormalizedOpacity * 100);
         BackgroundColorBox.Text = settings.BackgroundColor;
@@ -475,6 +477,99 @@ public partial class SettingsWindow : Window
         });
     }
 
+    private void HistoryRetentionBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || HistoryRetentionBox.SelectedItem is not ComboBoxItem { Tag: string tag }
+            || !int.TryParse(tag, out var days))
+        {
+            return;
+        }
+
+        days = DailyUsageRetention.Normalize(days);
+        Save(App.Settings with { HistoryRetentionDays = days });
+        StatusText.Text = days == 0
+            ? "历史保留期限：永久，正在更新每日汇总…"
+            : $"历史保留期限：最近 {days} 天，正在更新每日汇总…";
+        _ = ApplyHistoryRetentionAsync();
+    }
+
+    private async Task ApplyHistoryRetentionAsync()
+    {
+        try
+        {
+            await App.RefreshUsageHistoryAsync();
+            _mainWindow?.ReloadHistoryWindow();
+            RefreshAboutPage();
+            var current = App.Settings.NormalizedHistoryRetentionDays;
+            StatusText.Text = current == 0
+                ? "历史保留期限：永久，已更新每日汇总"
+                : $"历史保留期限：最近 {current} 天，已更新每日汇总";
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"按新的保留期限更新失败：{exception.Message}";
+        }
+    }
+
+    private async void RefreshHistoryButton_Click(object? sender, RoutedEventArgs e)
+    {
+        RefreshHistoryButton.IsEnabled = false;
+        StatusText.Text = "正在检查会话日志并更新每日汇总…";
+        try
+        {
+            var result = await App.RefreshUsageHistoryAsync();
+            StatusText.Text = result.ScannedLogs
+                ? $"已更新每日汇总：{result.Rows.Count:N0} 条 · 扫描了 {result.FilesScanned:N0} 个日志文件"
+                : $"日志没有变化，沿用 {result.Rows.Count:N0} 条每日汇总";
+            _mainWindow?.ReloadHistoryWindow();
+            RefreshAboutPage();
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"更新每日汇总失败：{exception.Message}";
+        }
+        finally
+        {
+            RefreshHistoryButton.IsEnabled = true;
+        }
+    }
+
+    private void ClearHistoryButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ClearHistoryConfirmPanel.IsVisible = true;
+        StatusText.Text = "确认后会清空每日汇总并按现有日志重新回填；源日志不受影响";
+    }
+
+    private void ClearHistoryCancel_Click(object? sender, RoutedEventArgs e)
+    {
+        ClearHistoryConfirmPanel.IsVisible = false;
+        StatusText.Text = "已取消清空历史";
+    }
+
+    private async void ClearHistoryConfirm_Click(object? sender, RoutedEventArgs e)
+    {
+        ClearHistoryConfirmPanel.IsVisible = false;
+        ClearHistoryButton.IsEnabled = false;
+        StatusText.Text = "正在清空每日汇总并按现有日志回填…";
+        try
+        {
+            var result = await App.ClearUsageHistoryAsync();
+            StatusText.Text = result.Rows.Count > 0
+                ? $"已清空并按现有日志回填 {result.Rows.Count:N0} 条每日汇总"
+                : "已清空每日汇总（当前没有可回填的日志）";
+            _mainWindow?.ReloadHistoryWindow();
+            RefreshAboutPage();
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"清空历史失败：{exception.Message}";
+        }
+        finally
+        {
+            ClearHistoryButton.IsEnabled = true;
+        }
+    }
+
     private void AutoUpdateBox_Click(object? sender, RoutedEventArgs e)
     {
         Save(App.Settings with { AutoUpdateCheck = AutoUpdateBox.IsChecked == true });
@@ -716,6 +811,38 @@ public partial class SettingsWindow : Window
         RefreshDurationText.Text = App.LastRefreshDuration is { } duration
             ? $"{duration.TotalSeconds:0.0} 秒"
             : "尚未刷新";
+
+        var historyFile = App.UsageHistory.StorePath;
+        var snapshot = App.UsageHistory.CurrentSnapshot;
+        if (snapshot is { Rows.Count: > 0 })
+        {
+            var size = File.Exists(historyFile) ? FormatSize(new FileInfo(historyFile).Length) : "无";
+            HistoryStoreText.Text = snapshot.UpdatedAtMs > 0
+                ? $"{snapshot.Rows.Count:N0} 条 · {size} · 更新于 {FormatHistoryTime(snapshot.UpdatedAtMs)}"
+                : $"{snapshot.Rows.Count:N0} 条 · {size}";
+        }
+        else if (File.Exists(historyFile))
+        {
+            HistoryStoreText.Text = $"usage-history.json · {FormatSize(new FileInfo(historyFile).Length)}";
+        }
+        else
+        {
+            HistoryStoreText.Text = "尚无每日汇总（打开历史窗口或点「立即更新」回填）";
+        }
+
+        ClearHistoryConfirmPanel.IsVisible = false;
+    }
+
+    private static string FormatHistoryTime(long unixMs)
+    {
+        try
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime.ToString("yyyy-MM-dd HH:mm");
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return "—";
+        }
     }
 
     private bool TryReadNewApi(out CrossAppSettings settings)
@@ -796,6 +923,30 @@ public partial class SettingsWindow : Window
                 return;
             }
         }
+    }
+
+    private void SelectHistoryRetention(int days)
+    {
+        foreach (var item in HistoryRetentionBox.Items.OfType<ComboBoxItem>())
+        {
+            if (item.Tag is string tag && int.TryParse(tag, out var value)
+                && DailyUsageRetention.Normalize(value) == days)
+            {
+                HistoryRetentionBox.SelectedItem = item;
+                return;
+            }
+        }
+
+        if (days > 0)
+        {
+            // 手工改设置成非档位值（例如 60）时也如实显示，不让 UI 误显示成「永久」。
+            var custom = new ComboBoxItem { Content = $"{days} 天", Tag = days.ToString() };
+            HistoryRetentionBox.Items.Add(custom);
+            HistoryRetentionBox.SelectedItem = custom;
+            return;
+        }
+
+        HistoryRetentionBox.SelectedIndex = 0;
     }
 
     private void UpdateThemeButtons(bool dark)

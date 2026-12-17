@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
@@ -9,35 +8,33 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
-using Buoy.Live;
-using Buoy.Pricing;
+using Buoy.History;
 
 namespace Buoy;
 
 /// <summary>
 /// 本机会话的用量历史：每日 token / 请求 / 平均速度 / API 等价费用。
-/// 数据来自 Codex 与 DSH 的会话日志，只读结构字段。
+/// 数据来自 <c>usage-history.json</c> 的每日汇总（按日 × 来源 × 模型），
+/// 由 Codex / DSH 的会话日志回填；日志被清理后仍能看到已有历史。
 /// </summary>
 public partial class HistoryWindow : Window
 {
-    private readonly HistoryLogReader _reader = App.HistoryReader;
     private string _rangeKey = "30d";
     private string _sourceKey = "all";
     private string _chartMetric = "output";
     private int _loadVersion;
     private bool _loading;
 
-    private DateTime _rangeStartDate = DateTime.Today;
-    private DateTime _rangeEndDate = DateTime.Today;
-    private DateTime _rangeEndExclusive = DateTime.Now;
-    private DateTime? _previousStart;
-    private DateTime? _previousEndExclusive;
+    private DateOnly _rangeStartDate = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly _rangeEndDate = DateOnly.FromDateTime(DateTime.Today);
     private bool _hasPrevious;
 
-    private IReadOnlyList<LiveResponse> _rangeResponses = [];
-    private IReadOnlyList<LiveResponse> _previousResponses = [];
-    private List<DayAgg> _days = [];
+    private IReadOnlyList<DailyUsageRow> _allRows = [];
+    private DailyUsageReport? _report;
+    private DailyUsageReport? _previousReport;
+    private IReadOnlyList<DailyUsageDay> _days = [];
     private string? _loadError;
+    private string? _refreshNote;
 
     public HistoryWindow() : this(null)
     {
@@ -80,6 +77,15 @@ public partial class HistoryWindow : Window
     }
 
     private void CloseButton_Click(object? sender, RoutedEventArgs e) => Close();
+
+    /// <summary>设置页清空历史或改保留期限后，让已经打开的历史窗口用最新日报表重画。</summary>
+    public async Task ReloadAsync()
+    {
+        if (IsVisible)
+        {
+            await LoadAsync();
+        }
+    }
 
     private void UpdateButtonStates()
     {
@@ -145,37 +151,18 @@ public partial class HistoryWindow : Window
         DrawChart();
     }
 
-    /// <summary>本地日期边界（含起始、不含结束）。</summary>
-    private (DateTime Start, DateTime EndExclusive, DateTime? PrevStart, DateTime? PrevEnd) ResolveRange()
-    {
-        var now = DateTime.Now;
-        var today = now.Date;
-        switch (_rangeKey)
-        {
-            case "today":
-                return (today, now, today.AddDays(-1), today);
-            case "yesterday":
-                return (today.AddDays(-1), today, today.AddDays(-2), today.AddDays(-1));
-            case "7d":
-                return (today.AddDays(-6), now, today.AddDays(-13), today.AddDays(-6));
-            case "30d":
-                return (today.AddDays(-29), now, today.AddDays(-59), today.AddDays(-29));
-            case "90d":
-                return (today.AddDays(-89), now, today.AddDays(-179), today.AddDays(-89));
-            case "year":
-                return (new DateTime(today.Year, 1, 1), now, null, null);
-            case "all":
-                return (new DateTime(2000, 1, 1), now, null, null);
-            default:
-                return (today.AddDays(-29), now, today.AddDays(-59), today.AddDays(-29));
-        }
-    }
+    /// <summary>当前选择的本地日期区间（含端点）与上一段等长区间。</summary>
+    private DailyUsageRange ResolveRange() =>
+        DailyUsageRanges.Resolve(_rangeKey, DateOnly.FromDateTime(DateTime.Now));
+
+    private string? SourceFilter => _sourceKey == "all" ? null : _sourceKey;
 
     private async Task LoadAsync()
     {
         var version = ++_loadVersion;
         _loading = true;
         _loadError = null;
+        _refreshNote = null;
         ExportButton.IsEnabled = false;
         ChartEmptyText.IsVisible = true;
         ChartEmptyText.Text = "正在统计…";
@@ -184,47 +171,36 @@ public partial class HistoryWindow : Window
         try
         {
             var range = ResolveRange();
-            _rangeStartDate = range.Start.Date;
-            _rangeEndDate = _rangeKey == "yesterday" ? DateTime.Today.AddDays(-1) : DateTime.Today;
-            _rangeEndExclusive = range.EndExclusive;
             _hasPrevious = range.PrevStart is not null && range.PrevEnd is not null;
-            _previousStart = range.PrevStart;
-            _previousEndExclusive = range.PrevEnd;
 
-            var queryStart = range.PrevStart is { } prevStart && prevStart < range.Start ? prevStart : range.Start;
-            var queryFromMs = ToUnixMs(queryStart);
-            var queryToMs = ToUnixMs(range.EndExclusive);
-            var result = await _reader.ReadAsync(
-                queryFromMs,
-                queryToMs,
-                App.Settings.CodexLiveEnabled,
-                App.Settings.DshLiveEnabled);
+            // 先把已保存的日报表读回来（通常瞬间完成）；再按文件游标决定要不要扫日志。
+            var loaded = await App.UsageHistory.LoadAsync();
             if (version != _loadVersion)
             {
                 return;
             }
 
-            var all = result.Responses;
-            var rangeEndMs = ToUnixMs(range.EndExclusive);
-            var rangeStartMs = ToUnixMs(range.Start);
-            _rangeResponses = all
-                .Where(response => response.EndMs >= rangeStartMs && response.EndMs < rangeEndMs)
-                .ToArray();
-            _previousResponses = range.PrevStart is { } pStart && range.PrevEnd is { } pEnd
-                ? all.Where(response =>
-                    response.EndMs >= ToUnixMs(pStart) && response.EndMs < ToUnixMs(pEnd)).ToArray()
-                : [];
+            DailyUsageSnapshot snapshot;
+            try
+            {
+                snapshot = (await App.UsageHistory.RefreshAsync(
+                    App.Settings.CodexLiveEnabled,
+                    App.Settings.DshLiveEnabled,
+                    App.Settings.NormalizedHistoryRetentionDays)).Snapshot;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // 日志读取失败时，已落盘的历史仍然能看。
+                snapshot = loaded;
+                _refreshNote = $"日志更新失败：{exception.Message}";
+            }
 
-            // 「全部」从最早一条响应开始算，没数据时仍以今天作为范围。
-            if (_rangeKey == "all" && _rangeResponses.Count > 0)
+            if (version != _loadVersion)
             {
-                _rangeStartDate = DateTimeOffset.FromUnixTimeMilliseconds(_rangeResponses.Min(item => item.EndMs))
-                    .LocalDateTime.Date;
+                return;
             }
-            else if (_rangeKey == "all")
-            {
-                _rangeStartDate = _rangeEndDate;
-            }
+
+            ApplySnapshot(snapshot.Rows, range);
         }
         catch (Exception exception)
         {
@@ -234,8 +210,9 @@ public partial class HistoryWindow : Window
             }
 
             _loadError = exception.Message;
-            _rangeResponses = [];
-            _previousResponses = [];
+            _allRows = [];
+            _report = null;
+            _previousReport = null;
             _days = [];
         }
         finally
@@ -255,6 +232,42 @@ public partial class HistoryWindow : Window
         RenderAll();
     }
 
+    private void ApplySnapshot(IReadOnlyList<DailyUsageRow> rows, DailyUsageRange range)
+    {
+        _allRows = rows;
+        var start = range.Start;
+        if (_rangeKey == "all")
+        {
+            start = EarliestRowDay(rows) ?? range.End;
+        }
+
+        _rangeStartDate = start;
+        _rangeEndDate = range.End;
+
+        var filter = SourceFilter;
+        _report = DailyUsageReports.Build(rows, _rangeStartDate, _rangeEndDate, filter);
+        _previousReport = _hasPrevious && range.PrevStart is { } prevStart && range.PrevEnd is { } prevEnd
+            ? DailyUsageReports.Build(rows, prevStart, prevEnd, filter)
+            : null;
+        _days = _report.Days;
+    }
+
+    private static DateOnly? EarliestRowDay(IReadOnlyList<DailyUsageRow> rows)
+    {
+        DateOnly? earliest = null;
+        foreach (var row in rows)
+        {
+            if (row.Requests > 0
+                && DailyUsageTime.TryParseDay(row.Day, out var day)
+                && (earliest is null || day < earliest))
+            {
+                earliest = day;
+            }
+        }
+
+        return earliest;
+    }
+
     private void RenderAll()
     {
         if (_loadError is not null)
@@ -270,22 +283,28 @@ public partial class HistoryWindow : Window
         }
 
         UpdateRangeText();
-        var selected = FilterBySource(_rangeResponses);
-        ScopeNoteText.Text = $"{ScopeNoteText.Text} · {selected.Count:N0} 条响应";
-        var previous = FilterBySource(_previousResponses);
-        var currentSummary = BuildSummary(selected);
-        var previousSummary = _hasPrevious ? BuildSummary(previous) : null;
-        _days = BuildDays(selected, _rangeStartDate, _rangeEndDate);
+        var report = _report ?? DailyUsageReports.Build(
+            _allRows, _rangeStartDate, _rangeEndDate, SourceFilter);
+        _days = report.Days;
+        ScopeNoteText.Text = $"{ScopeNoteText.Text} · {report.Totals.Requests:N0} 条响应";
+        var previous = _hasPrevious ? _previousReport?.Totals : null;
 
-        UpdateSummary(currentSummary, previousSummary);
+        UpdateSummary(report, previous);
         UpdateLegend();
-        UpdateFooter(currentSummary);
+        UpdateFooter(report);
+        if (_refreshNote is not null)
+        {
+            UnpricedNoteText.Text = string.IsNullOrEmpty(UnpricedNoteText.Text)
+                ? _refreshNote
+                : $"{UnpricedNoteText.Text} · {_refreshNote}";
+        }
+
         DrawChart();
     }
 
     private void UpdateRangeText()
     {
-        var days = Math.Max(1, (_rangeEndDate - _rangeStartDate).Days + 1);
+        var days = Math.Max(1, _rangeEndDate.DayNumber - _rangeStartDate.DayNumber + 1);
         RangeText.Text = _rangeStartDate == _rangeEndDate
             ? $"{_rangeStartDate:yyyy/MM/dd} · 1 天"
             : $"{_rangeStartDate:yyyy/MM/dd} – {_rangeEndDate:yyyy/MM/dd} · {days} 天";
@@ -297,210 +316,63 @@ public partial class HistoryWindow : Window
         };
     }
 
-    private IReadOnlyList<LiveResponse> FilterBySource(IReadOnlyList<LiveResponse> source)
-    {
-        if (_sourceKey == "all")
-        {
-            return source;
-        }
-
-        return source.Where(response =>
-            string.Equals(response.SourceId, _sourceKey, StringComparison.OrdinalIgnoreCase)).ToArray();
-    }
-
     // ------------------------------------------------------------------
     // 汇总
     // ------------------------------------------------------------------
 
-    private sealed record DayAgg(
-        DateTime Date,
-        long Output,
-        long Input,
-        long Requests,
-        long CostMicro,
-        int UnpricedRequests,
-        double? AverageSpeed,
-        long CodexOutput,
-        long DshOutput,
-        long CodexCostMicro,
-        long DshCostMicro);
-
-    private sealed record Summary(
-        long Output,
-        long Input,
-        long Requests,
-        long CostMicro,
-        int UnpricedRequests,
-        int PricedRequests,
-        double? AverageSpeed,
-        int ActiveDays,
-        DateTime? TopOutputDate,
-        DateTime? TopInputDate);
-
-    private Summary BuildSummary(IReadOnlyList<LiveResponse> responses)
+    private static DailyUsageTotals SourceTotals(DailyUsageDay day, string sourceId)
     {
-        long output = 0, input = 0, requests = 0, costMicro = 0;
-        int unpriced = 0, priced = 0;
-        long measuredOutput = 0, measuredMs = 0;
-        var perDay = new Dictionary<DateTime, (long Output, long Input)>();
-
-        foreach (var response in responses)
+        long requests = 0, input = 0, cached = 0, cacheWrite = 0, output = 0, reasoning = 0;
+        long cost = 0, unpriced = 0, measuredOutput = 0, measuredMs = 0;
+        var matched = false;
+        foreach (var source in day.Sources)
         {
-            output += Math.Max(0, response.OutputTokens);
-            input += Math.Max(0, response.InputTokens);
-            requests++;
-            if (CostMicroUsd(response) is { } micro)
-            {
-                costMicro += micro;
-                priced++;
-            }
-            else
-            {
-                unpriced++;
-            }
-
-            if (response.Final && LiveSpeedEngine.TryGetSpeedInterval(response, out _, out var duration))
-            {
-                measuredOutput += Math.Max(0, response.OutputTokens);
-                measuredMs += duration;
-            }
-
-            var date = DateTimeOffset.FromUnixTimeMilliseconds(response.EndMs).LocalDateTime.Date;
-            perDay.TryGetValue(date, out var values);
-            perDay[date] = (values.Output + Math.Max(0, response.OutputTokens), values.Input + Math.Max(0, response.InputTokens));
-        }
-
-        DateTime? topOutputDate = null;
-        DateTime? topInputDate = null;
-        long topOutput = -1, topInput = -1;
-        foreach (var pair in perDay)
-        {
-            if (pair.Value.Output > topOutput)
-            {
-                topOutput = pair.Value.Output;
-                topOutputDate = pair.Key;
-            }
-
-            if (pair.Value.Input > topInput)
-            {
-                topInput = pair.Value.Input;
-                topInputDate = pair.Key;
-            }
-        }
-
-        var averageSpeed = measuredMs > 0 ? measuredOutput * 1000d / measuredMs : (double?)null;
-        return new Summary(output, input, requests, costMicro, unpriced, priced, averageSpeed, perDay.Count, topOutputDate, topInputDate);
-    }
-
-    private List<DayAgg> BuildDays(IReadOnlyList<LiveResponse> responses, DateTime startDate, DateTime endDate)
-    {
-        var count = Math.Max(0, (endDate.Date - startDate.Date).Days + 1);
-        if (count == 0)
-        {
-            return [];
-        }
-
-        var builders = new DayBuilder[count];
-        for (var index = 0; index < count; index++)
-        {
-            builders[index] = new DayBuilder { Date = startDate.Date.AddDays(index) };
-        }
-
-        foreach (var response in responses)
-        {
-            var date = DateTimeOffset.FromUnixTimeMilliseconds(response.EndMs).LocalDateTime.Date;
-            var index = (date - startDate.Date).Days;
-            if (index < 0 || index >= count)
+            if (!string.Equals(source.SourceId, sourceId, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var b = builders[index];
-            var output = Math.Max(0, response.OutputTokens);
-            b.Output += output;
-            b.Input += Math.Max(0, response.InputTokens);
-            b.Requests++;
-            var isCodex = string.Equals(response.SourceId, "codex", StringComparison.OrdinalIgnoreCase);
-            if (isCodex)
-            {
-                b.CodexOutput += output;
-            }
-            else
-            {
-                b.DshOutput += output;
-            }
-
-            if (CostMicroUsd(response) is { } micro)
-            {
-                b.CostMicro += micro;
-                if (isCodex)
-                {
-                    b.CodexCostMicro += micro;
-                }
-                else
-                {
-                    b.DshCostMicro += micro;
-                }
-            }
-            else
-            {
-                b.UnpricedRequests++;
-            }
-
-            if (response.Final && LiveSpeedEngine.TryGetSpeedInterval(response, out _, out var duration))
-            {
-                b.MeasuredOutput += output;
-                b.MeasuredMs += duration;
-            }
+            matched = true;
+            var totals = source.Totals;
+            requests += totals.Requests;
+            input += totals.InputTokens;
+            cached += totals.CachedInputTokens;
+            cacheWrite += totals.CacheWriteInputTokens;
+            output += totals.OutputTokens;
+            reasoning += totals.ReasoningTokens;
+            cost += totals.CostMicroUsd;
+            unpriced += totals.UnpricedRequests;
+            measuredOutput += totals.MeasuredOutputTokens;
+            measuredMs += totals.MeasuredMs;
         }
 
-        return builders.Select(b => b.ToAgg()).ToList();
+        return matched
+            ? new DailyUsageTotals(requests, input, cached, cacheWrite, output, reasoning, cost, unpriced,
+                measuredOutput, measuredMs)
+            : DailyUsageTotals.Zero;
     }
-
-    private sealed class DayBuilder
-    {
-        public DateTime Date;
-        public long Output;
-        public long Input;
-        public long Requests;
-        public long CostMicro;
-        public int UnpricedRequests;
-        public long MeasuredOutput;
-        public long MeasuredMs;
-        public long CodexOutput;
-        public long DshOutput;
-        public long CodexCostMicro;
-        public long DshCostMicro;
-
-        public DayAgg ToAgg() => new(
-            Date, Output, Input, Requests, CostMicro, UnpricedRequests,
-            MeasuredMs > 0 ? MeasuredOutput * 1000d / MeasuredMs : null,
-            CodexOutput, DshOutput, CodexCostMicro, DshCostMicro);
-    }
-
-    private static long? CostMicroUsd(LiveResponse response) =>
-        PriceTable.Bundled.CostMicroUsd(response);
 
     // ------------------------------------------------------------------
     // 摘要卡片
     // ------------------------------------------------------------------
 
-    private void UpdateSummary(Summary current, Summary? previous)
+    private void UpdateSummary(DailyUsageReport report, DailyUsageTotals? previous)
     {
-        OutputValueText.Text = FormatCount(current.Output);
-        InputValueText.Text = FormatCount(current.Input);
+        var current = report.Totals;
+        OutputValueText.Text = FormatCount(current.OutputTokens);
+        InputValueText.Text = FormatCount(current.InputTokens);
         RequestsValueText.Text = current.Requests.ToString("N0");
         SpeedValueText.Text = current.AverageSpeed is { } speed ? $"{FormatRate(speed)} tok/s" : "–";
-        CostValueText.Text = FormatCost(current.CostMicro, current.PricedRequests, current.UnpricedRequests);
+        CostValueText.Text = FormatCost(current.CostMicroUsd, current.PricedRequests, current.UnpricedRequests);
 
-        SetDelta(OutputSubText, current.Output, previous?.Output);
-        InputSubText.Text = current.TopInputDate is { } topInputDate
+        SetDelta(OutputSubText, current.OutputTokens, previous?.OutputTokens);
+        InputSubText.Text = report.TopInputDay is { } topInputDate
             ? $"单日最高 {topInputDate:M/d}"
             : "—";
-        RequestsSubText.Text = current.ActiveDays > 0 ? $"活跃 {current.ActiveDays} 天" : "—";
+        RequestsSubText.Text = report.ActiveDays > 0 ? $"活跃 {report.ActiveDays} 天" : "—";
         SetDelta(SpeedSubText, current.AverageSpeed, previous?.AverageSpeed);
-        CostSubText.Text = current.ActiveDays > 0 && current.PricedRequests > 0
-            ? $"日均 {FormatUsd(current.CostMicro / 1_000_000m / current.ActiveDays)}"
+        CostSubText.Text = report.ActiveDays > 0 && current.PricedRequests > 0
+            ? $"日均 {FormatUsd(current.CostMicroUsd / 1_000_000m / report.ActiveDays)}"
             : "—";
 
         if (current.Requests > 0 && current.PricedRequests == 0 && current.UnpricedRequests > 0)
@@ -518,11 +390,11 @@ public partial class HistoryWindow : Window
             CostSubText.Text = "—";
         }
 
-        var outputValues = _days.Select(day => (double)day.Output).ToArray();
-        var inputValues = _days.Select(day => (double)day.Input).ToArray();
-        var requestValues = _days.Select(day => (double)day.Requests).ToArray();
-        var speedValues = _days.Select(day => day.AverageSpeed ?? 0).ToArray();
-        var costValues = _days.Select(day => day.CostMicro / 1_000_000d).ToArray();
+        var outputValues = _days.Select(day => (double)day.Totals.OutputTokens).ToArray();
+        var inputValues = _days.Select(day => (double)day.Totals.InputTokens).ToArray();
+        var requestValues = _days.Select(day => (double)day.Totals.Requests).ToArray();
+        var speedValues = _days.Select(day => day.Totals.AverageSpeed ?? 0).ToArray();
+        var costValues = _days.Select(day => day.Totals.CostMicroUsd / 1_000_000d).ToArray();
         SetSpark(OutputSparkline, outputValues);
         SetSpark(InputSparkline, inputValues);
         SetSpark(RequestsSparkline, requestValues);
@@ -564,7 +436,7 @@ public partial class HistoryWindow : Window
         target.Foreground = Brush(percent >= 0 ? "AppAccentBrush" : "AppOrangeBrush");
     }
 
-    private void UpdateFooter(Summary summary)
+    private void UpdateFooter(DailyUsageReport report)
     {
         if (_loadError is not null)
         {
@@ -572,6 +444,7 @@ public partial class HistoryWindow : Window
             return;
         }
 
+        var summary = report.Totals;
         if (summary.Requests == 0)
         {
             UnpricedNoteText.Text = string.Empty;
@@ -659,7 +532,7 @@ public partial class HistoryWindow : Window
             return;
         }
 
-        if (_days.Count == 0 || _days.All(day => ChartValue(day) <= 0 && day.AverageSpeed is null))
+        if (_days.Count == 0 || _days.All(day => ChartValue(day) <= 0 && day.Totals.AverageSpeed is null))
         {
             var sourceName = _sourceKey switch
             {
@@ -693,8 +566,8 @@ public partial class HistoryWindow : Window
             maxValue = 1;
         }
 
-        var maxSpeed = _days.Where(day => day.AverageSpeed is not null)
-            .Select(day => day.AverageSpeed!.Value).DefaultIfEmpty(0).Max();
+        var maxSpeed = _days.Where(day => day.Totals.AverageSpeed is not null)
+            .Select(day => day.Totals.AverageSpeed!.Value).DefaultIfEmpty(0).Max();
 
         // 横向网格与左轴标签。
         for (var i = 0; i <= 3; i++)
@@ -750,14 +623,14 @@ public partial class HistoryWindow : Window
 
             if (_sourceKey == "all")
             {
-                bottomY = DrawBarSegment(x, bottomY, barWidth, codexValue, maxValue, plotHeight, "AppLiveStartBrush", day.Date);
-                DrawBarSegment(x, bottomY, barWidth, dshValue, maxValue, plotHeight, "AppVioletBrush", day.Date);
+                bottomY = DrawBarSegment(x, bottomY, barWidth, codexValue, maxValue, plotHeight, "AppLiveStartBrush", day.Day);
+                DrawBarSegment(x, bottomY, barWidth, dshValue, maxValue, plotHeight, "AppVioletBrush", day.Day);
             }
             else
             {
                 var value = _sourceKey == "codex" ? codexValue : dshValue;
                 var brushKey = _sourceKey == "codex" ? "AppLiveStartBrush" : "AppVioletBrush";
-                DrawBarSegment(x, bottomY, barWidth, value, maxValue, plotHeight, brushKey, day.Date);
+                DrawBarSegment(x, bottomY, barWidth, value, maxValue, plotHeight, brushKey, day.Day);
             }
         }
 
@@ -769,7 +642,7 @@ public partial class HistoryWindow : Window
             for (var index = 0; index < _days.Count; index++)
             {
                 var day = _days[index];
-                if (day.AverageSpeed is not { } speed)
+                if (day.Totals.AverageSpeed is not { } speed)
                 {
                     FlushSpeedRun(points, inRun);
                     points.Clear();
@@ -781,7 +654,7 @@ public partial class HistoryWindow : Window
                 var y = top + plotHeight * (1 - speed / maxSpeed);
                 points.Add(new Point(x, y));
                 inRun = true;
-                if (index == _days.Count - 1 || _days[index + 1].AverageSpeed is null)
+                if (index == _days.Count - 1 || _days[index + 1].Totals.AverageSpeed is null)
                 {
                     FlushSpeedRun(points, inRun);
                     points.Clear();
@@ -798,7 +671,7 @@ public partial class HistoryWindow : Window
             var x = left + (index + 0.5) * step;
             var label = new TextBlock
             {
-                Text = _days[index].Date.ToString("M/d"),
+                Text = _days[index].Day.ToString("M/d"),
                 FontSize = 9,
                 Foreground = Brush("AppMutedBrush"),
                 Width = 42,
@@ -811,7 +684,7 @@ public partial class HistoryWindow : Window
     }
 
     private double DrawBarSegment(double x, double bottomY, double barWidth, double value, double maxValue,
-        double plotHeight, string brushKey, DateTime date)
+        double plotHeight, string brushKey, DateOnly date)
     {
         if (value <= 0)
         {
@@ -826,7 +699,7 @@ public partial class HistoryWindow : Window
             Fill = Brush(brushKey),
             RadiusX = 2,
             RadiusY = 2,
-            Opacity = date == DateTime.Today ? 0.6 : 0.92
+            Opacity = date == DateOnly.FromDateTime(DateTime.Today) ? 0.6 : 0.92
         };
         Canvas.SetLeft(rect, x - barWidth / 2);
         Canvas.SetTop(rect, bottomY - barHeight);
@@ -878,18 +751,16 @@ public partial class HistoryWindow : Window
         }
     }
 
-    private double ChartValue(DayAgg day) => _chartMetric == "cost"
-        ? day.CostMicro / 1_000_000d
-        : day.Output;
+    private double ChartValue(DailyUsageDay day) => _chartMetric == "cost"
+        ? day.Totals.CostMicroUsd / 1_000_000d
+        : day.Totals.OutputTokens;
 
-    private double ChartValue(DayAgg day, string sourceId)
+    private double ChartValue(DailyUsageDay day, string sourceId)
     {
-        if (_chartMetric == "cost")
-        {
-            return (sourceId == "codex" ? day.CodexCostMicro : day.DshCostMicro) / 1_000_000d;
-        }
-
-        return sourceId == "codex" ? day.CodexOutput : day.DshOutput;
+        var totals = SourceTotals(day, sourceId);
+        return _chartMetric == "cost"
+            ? totals.CostMicroUsd / 1_000_000d
+            : totals.OutputTokens;
     }
 
     private string FormatAxisValue(double value) => _chartMetric == "cost"
@@ -904,6 +775,12 @@ public partial class HistoryWindow : Window
     {
         try
         {
+            var report = _report;
+            if (report is null)
+            {
+                return;
+            }
+
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "导出用量历史",
@@ -919,65 +796,19 @@ public partial class HistoryWindow : Window
                 return;
             }
 
-            var selected = FilterBySource(_rangeResponses);
-            var rows = selected
-                .GroupBy(response => (
-                    Date: DateTimeOffset.FromUnixTimeMilliseconds(response.EndMs).LocalDateTime.Date,
-                    Source: response.SourceId))
-                .OrderBy(group => group.Key.Date).ThenBy(group => group.Key.Source)
-                .ToArray();
-
-            var builder = new StringBuilder();
-            builder.AppendLine("date,source,output_tokens,input_tokens,requests,avg_speed_tps,cost_usd,unpriced_requests");
-            foreach (var group in rows)
-            {
-                long output = 0, input = 0, requests = 0, costMicro = 0;
-                long measuredOutput = 0, measuredMs = 0;
-                int unpriced = 0;
-                foreach (var response in group)
-                {
-                    output += Math.Max(0, response.OutputTokens);
-                    input += Math.Max(0, response.InputTokens);
-                    requests++;
-                    if (CostMicroUsd(response) is { } micro)
-                    {
-                        costMicro += micro;
-                    }
-                    else
-                    {
-                        unpriced++;
-                    }
-
-                    if (response.Final && LiveSpeedEngine.TryGetSpeedInterval(response, out _, out var duration))
-                    {
-                        measuredOutput += Math.Max(0, response.OutputTokens);
-                        measuredMs += duration;
-                    }
-                }
-
-                var speed = measuredMs > 0 ? measuredOutput * 1000d / measuredMs : 0;
-                builder.Append(group.Key.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                builder.Append(',');
-                builder.Append(group.Key.Source);
-                builder.Append(',');
-                builder.Append(output.ToString(CultureInfo.InvariantCulture));
-                builder.Append(',');
-                builder.Append(input.ToString(CultureInfo.InvariantCulture));
-                builder.Append(',');
-                builder.Append(requests.ToString(CultureInfo.InvariantCulture));
-                builder.Append(',');
-                builder.Append(speed.ToString("0.###", CultureInfo.InvariantCulture));
-                builder.Append(',');
-                builder.Append((costMicro / 1_000_000m).ToString("0.######", CultureInfo.InvariantCulture));
-                builder.Append(',');
-                builder.Append(unpriced.ToString(CultureInfo.InvariantCulture));
-                builder.AppendLine();
-            }
-
+            // CSV 与界面卡片共用同一个 DailyUsageReport，避免两处口径不一致。
+            var csv = DailyUsageCsv.Build(report);
             await using var stream = await file.OpenWriteAsync();
             await using var writer = new StreamWriter(stream, new UTF8Encoding(true));
-            await writer.WriteAsync(builder.ToString());
-            UnpricedNoteText.Text = $"已导出 {rows.Length} 行 CSV";
+            await writer.WriteAsync(csv);
+
+            var rowCount = 0;
+            foreach (var day in report.Days)
+            {
+                rowCount += day.Sources.Count(source => source.Totals.Requests > 0);
+            }
+
+            UnpricedNoteText.Text = $"已导出 {rowCount} 行 CSV";
         }
         catch (Exception exception)
         {
@@ -990,9 +821,6 @@ public partial class HistoryWindow : Window
     // ------------------------------------------------------------------
 
     private IBrush Brush(string key) => (IBrush)this.FindResource(key)!;
-
-    private static long ToUnixMs(DateTime local) =>
-        new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Local)).ToUnixTimeMilliseconds();
 
     private static string FormatCount(long value) => value switch
     {
@@ -1017,7 +845,7 @@ public partial class HistoryWindow : Window
         _ => "$0.00"
     };
 
-    private static string FormatCost(long costMicro, int pricedRequests, int unpricedRequests)
+    private static string FormatCost(long costMicro, long pricedRequests, long unpricedRequests)
     {
         if (pricedRequests == 0)
         {

@@ -1,6 +1,6 @@
 # 用量历史与 5h / 7d 配额上限估算
 
-> 2026-12-17 · Buoy 1.3.1 · 参考 Agent Speed 1.11.0
+> 2026-12-17 · Buoy 1.3.1 · 参考 Agent Speed 1.11.0 · 同日后续更新：每日汇总持久化
 
 这篇记录两部分实现：独立的「用量历史」窗口，以及 ChatGPT 5h / 7d 额度行里的
 API 等价金额和上限估算。参考仓库的完整算法在
@@ -13,14 +13,17 @@ API 等价金额和上限估算。参考仓库的完整算法在
 
 - 只统计**本机会话**：Codex 与 DSH。它们的会话记录带每次请求的开始 / 结束时间、
   模型和 token 数，所以能算「平均速度」与逐条 API 等价费用。
+- 窗口先读 `usage-history.json` 里已经落盘的日报表（按「本地日 × 来源 × 模型」）；只有
+  首次没有这个文件，或会话文件的游标 / 保留期限变了，才用 `Core/Live/HistoryLogReader`
+  按需回填：重读全部会话文件，而不是实时页的「今日 ∪ 最近 30 分钟」窗口。
+- 回填支持 `sessions` 与 `archived_sessions`、`.jsonl` / `.jsonl.zst`；按文件
+  (Length, mtime) 缓存，同一实例第二次查询只做过滤（真实日志首扫约 4.4 s，缓存后约
+  0.1–0.2 s）。文件游标一致时不再读日志，只列举文件（见 1.5.2）。
+- 时间范围按本地日界线分日；响应按 `EndMs` 归属到结束那一天。历史窗口的日期与来源
+  过滤、上一段对比都在持久化行上做；源日志被清理后已落盘的历史仍在。
+- 仍然复用实时页的去重与 fork / 子 agent 复制历史规则，避免同一条响应算两次。
 - 不并入 NewAPI（小时汇总、只有总量）和 WorkBuddy（没有请求级时间）——它们仍在
   「用量」页，不混进这个有自己口径的历史窗口。
-- 使用 `Core/Live/HistoryLogReader` 重读全部会话文件，而不是实时页的「今日 ∪ 最近
-  30 分钟」窗口。支持 `sessions` 与 `archived_sessions`、`.jsonl` / `.jsonl.zst`；
-  按文件 (Length, mtime) 缓存，同一实例第二次查询只做过滤（真实日志首扫约 4.4 s，
-  缓存后约 0.1–0.2 s）。
-- 时间范围按本地日界线分日；响应按 `EndMs` 归属到结束那一天。
-- 仍然复用实时页的去重与 fork / 子 agent 复制历史规则，避免同一条响应算两次。
 
 ### 1.2 指标口径
 
@@ -31,6 +34,9 @@ API 等价金额和上限估算。参考仓库的完整算法在
 | 请求 | 响应条数 |
 | 平均速度 | 仅用有效测速区间的响应：Σ measured output ÷ Σ measured duration，**不是**每日平均值的平均；有效区间规则复用 `LiveSpeedEngine.TryGetSpeedInterval` |
 | 费用（API 等价） | 每条响应按命中模型与日期选择价格表；`uncached × input + cached × cachedInput + cacheWrite × cacheWrite + output × outputPrice`；有 tier 的模型按整个 response 的 input 选档。未知价格返回 null，计入「未定价」，绝不按 0 计。只要存在未定价请求，总额前加 `≥` |
+
+以上计数在聚合时一次算好写进 `usage-history.json`；历史窗口读的就是这份行数据，
+费用也是扫描当时按内置价目表算好、固化在 `cost_micro_usd` 里的。
 
 其余摘要：`活跃 N 天`（有响应的本地日期数）、`单日最高 M/d`（输入最高日）、
 `日均`（费用 ÷ 活跃天数）、`比前一段 ±x%`（等长上一段时间；今天对昨天）。
@@ -45,15 +51,22 @@ API 等价金额和上限估算。参考仓库的完整算法在
   全部。没有做参考里的自定义日期选择器。
 - 五张摘要卡都带迷你趋势线；主图每天一根按来源堆叠的柱（Codex 青、DSH 紫），
   叠加平均速度折线（右轴）。可切「每日输出 / 费用」。
-- 「导出 CSV」导出当前来源、当前范围的**按日 × 来源**行：
+- 数据来自 1.5 的持久化日报表；打开窗口、切换范围或来源都会先读盘，再按文件游标
+  决定要不要回填。摘要、图表与 CSV 都由同一份 `DailyUsageReport` 构建。
+- 「导出 CSV」导出当前来源、当前范围的**按日 × 来源**行（`DailyUsageCsv.Build(report)`，
+  只输出 `Requests > 0` 的行）：
   `date,source,output_tokens,input_tokens,requests,avg_speed_tps,cost_usd,unpriced_requests`。
-- 底部会说明未定价请求条数与费用口径；页脚写明数据只来自本机结构字段。
+- 底部会说明未定价请求条数与费用口径；页脚写明每日汇总保存在本机、只读结构字段。
 
 ### 1.4 与参考的差异
 
-- 参考把它存成 SQLite 日汇总（删掉源日志仍保留）；Buoy 目前在打开窗口时从会话
-  日志聚合，**尚未持久化每日汇总**。源日志被清理后，这段历史就看不到了。
-- 没有做「单日按来源 / 按模型」的切换、图表悬停详情、网络流量、自定义日期。
+- 参考按文件贡献写 SQLite：为每个文件记 (路径, 大小, mtime)、它拥有的响应 key 哈希和
+  逐日贡献，日志还在的文件重读、文件被删后其贡献仍计入；Buoy 也持久化每日汇总，但
+  用纯 JSON（`usage-history.json`，schema 1，无新 NuGet 依赖，不是 SQLite），没有每条
+  响应 key、也没有按文件拆分的贡献，刷新时按 `(day, source, model)` 整档请求数比较新旧
+  （见 1.5.2、1.5.5）。
+- 没有做参考里的「单日按来源 / 按模型」切换、图表悬停详情、网络流量、自定义日期；
+  模型维度已经写进日汇总，窗口仍然没有用上。
 - 价格表来自 Agent Speed 的 MIT 数据（schema 2、基于 v15），并在 2026-12-17 用
   [model-api-prices-2026-12-17.csv](pricing/model-api-prices-2026-12-17.csv) 本地补充到
   **v16（215 个模型，152 条自带解析用例全部通过）**。支持 tiers / periods / offPeak /
@@ -63,6 +76,101 @@ API 等价金额和上限估算。参考仓库的完整算法在
 - 2026-12-14 的 DSH 模型 `deepseek-v4.1-flash-1214` 在 v16 中已加入 `deepseek-flash`
   的别名（同一档价格），不再按「未定价」处理；此前它不是别名，这也是当时费用卡片
   里大量请求显示未定价的原因。
+
+### 1.5 每日汇总持久化（同日后续更新）
+
+上面 1.1–1.4 记的是当天早些时候的行为；同日晚些时候补上了每日汇总落盘。新的
+`Buoy.History`（`src/TokenFloatCross.Core/History/`）负责聚合、合并、保存与读取；
+实现细节和接手说明见 [Core/History/README.md](../src/TokenFloatCross.Core/History/README.md)。
+
+#### 1.5.1 文件与 schema
+
+- 文件：`<数据目录>/usage-history.json`，和 `app-settings.json` 同目录。macOS
+  `~/Library/Application Support/Buoy/usage-history.json`，Windows
+  `%LOCALAPPDATA%\Buoy\usage-history.json`。
+- 纯 JSON（紧凑 UTF-8，`schema_version` 当前 `1`），不是 SQLite，也没有新增 NuGet
+  依赖。顶层是 snake_case：`schema_version`、`updated_at_ms`（上次落盘时间）、
+  `retention_days`（`0` = 永久）、`rows`、`files`（文件游标，见下）。
+- `rows` 每行是一档「本地日 × 来源 × 模型」的计数：`day`（`yyyy-MM-dd`，按响应
+  `EndMs` 归到结束日）、`source`（`codex` / `dsh`）、`model`（空串 = 日志没给模型）、
+  `requests`、`input_tokens`、`cached_input_tokens`、`cache_write_input_tokens`、
+  `output_tokens`、`reasoning_tokens`、`measured_output_tokens`、`measured_ms`、
+  `cost_micro_usd`、`unpriced_requests`。
+- `files` 是上次扫描**成功读取**的会话文件游标：`path`、`source`、`length`、`mtime_ticks`，
+  只用来判断要不要重扫，不参与求和。读失败的文件不进游标，会被下次刷新重试。
+- 只存计数和游标：没有 prompt、回答或请求 key。`DailyUsageRow.AverageSpeed` 是
+  `measured_*` 的派生属性（带 `[JsonIgnore]`），不写入文件；读回时按 measured 字段重算。
+- 读取容错：文件缺失、坏 JSON、`schema_version` 不认识都当空快照，下次刷新按现有日志
+  重建；负数读成 0、坏日期行忽略。写盘是同目录临时文件 + `File.Move` 原子替换，失败时
+  旧文件保持原样。
+
+#### 1.5.2 回填、刷新与合并
+
+- 首次回填：主窗口第一次 `Opened`、首轮 `RefreshAsync` 之后调用
+  `App.StartUsageHistoryBackfill()`，立刻在后台 `Refresh` 一次，之后用 10 分钟的
+  `DispatcherTimer` 检查文件游标。它只在进程内启动一次；失败只写 `Trace`，不弹窗、不崩。
+- 历史窗口打开，以及切范围 / 来源时，都会直接调 `App.UsageHistory.RefreshAsync`（同一组
+  设置参数），先 `LoadAsync` 读盘，再 `RefreshAsync`。日志刷新失败（不是取消）时回退到
+  已落盘的 snapshot 并显示「日志更新失败：…」，不把已有历史一起弄丢。
+- `RefreshAsync` 先 `HistoryLogReader.ListFilesAsync` 只列举候选会话文件（路径、来源、
+  长度、mtime），和上次 `files` 游标以及 `retention_days` 比较：
+  - 完全一致且没有 `force` → 不读日志，`ScannedLogs = false`，只可能按保留期限裁剪；
+  - 不一致 → `ReadAllAsync` 全量扫（`ReadAsync(long.MinValue, long.MaxValue)`，保留
+    `HistoryLogReader` 的文件缓存与跨文件 `Key` 去重），`DailyUsageAggregator` 聚合 →
+    `DailyUsageMerger` 合并 → `DailyUsageRetention.Prune` → 原子写回，`ScannedLogs = true`。
+- 合并以「每个 `(day, source, model)` 行」为单位比较请求数：同一行
+  `fresh.Requests >= stored.Requests` 就用 fresh 整行，否则保留 stored 整行；不同 model
+  行互相独立，不会因为某一行少就整片保留或整片替换。fresh 里没有的旧行原样保留。
+  相等时也用 fresh，价格 / 模型解析修正可以刷新。日志只追加时不会重复计数；源日志
+  被删后旧行仍留在历史里。
+- 已知限制：没有存每条响应 key，也没有按文件拆分贡献，`files` 只是游标。同一行里既有
+  日志被删、又有别处新增时，只能按这一行的总请求数比较取舍，不能精确还原两部分（详见
+  1.5.5）。
+- 来源开关 `CodexLiveEnabled` / `DshLiveEnabled` 只决定「读不读它的日志」：关闭后不会
+  扫它的文件，但已经落盘的该来源日行仍会保留、仍会显示。
+
+#### 1.5.3 保留与清空
+
+- 设置项 `HistoryRetentionDays`（`CrossSettingsStore`），默认 `0` = 永久；设置页档位是
+  永久 / 30 / 90 / 180 / 365 / 730 天。`N` 表示保留最近 N 个本地日（含今天），更早的
+  行在每次 `Refresh` 时删除；超过 36500 天按 36500 归一。
+- 改期限会强制重扫（保留期限也是游标比较的一部分），所以放宽期限且那些日子的日志还在
+  时，可以把已裁掉的行回填回来；日志已经没了就回不来。保留期限只动
+  `usage-history.json`，不动源日志。
+- 「清空历史…」在设置「关于」页，确认按钮是「确认清空并回填」：`ClearAndRefreshAsync` 在
+  同一把锁里只删 `usage-history.json` 并重置内存快照，然后 `force` 全量按现有日志重建
+  （两步之间不会被定时器 / 历史窗口的刷新插进来）。这是「清空并回填」而不是单纯清屏：
+  源日志还在，历史很快又会回来；已删除日志的日子无法恢复。Codex / DSH 的源日志不受影响。
+
+#### 1.5.4 UI 与设置
+
+- 设置「关于」页新增「用量历史与每日汇总」分组：已保存的每日汇总（行数、文件大小、
+  更新时间）、「立即更新」、「保留期限」ComboBox（永久 / 30 / 90 / 180 / 365 / 730 天）、
+  「清空历史…」→「取消」/「确认清空并回填」。改期限 / 清空后会让已经打开的历史窗口重载。
+- 历史窗口的摘要卡、上一段对比、堆叠图与平均速度线，全部由
+  `DailyUsageReports.Build(rows, from, toInclusive, sourceId)` 的 `DailyUsageReport`
+  构建；CSV 用 `DailyUsageCsv.Build(report)`，与界面共用同一份报告。表头保持旧版
+  `date,source,output_tokens,input_tokens,requests,avg_speed_tps,cost_usd,unpriced_requests`，
+  只输出 `Requests > 0` 的日期 × 来源行。
+- 旧窗口的行为与范围不变：今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源全部 / Codex /
+  DSH，摘要卡、上一段对比、堆叠图、平均速度线、费用与未定价提示、CSV。模型维度已经
+  落盘，窗口仍然没有单日按来源 / 模型下钻，仍只按日 × 来源展示。
+
+#### 1.5.5 限制
+
+- 合并是逐行（每个 `(day, source, model)`）的整档高水位，没有每条响应 key / 按文件贡献。
+  示例：某天某来源某模型已存 A(2 条)+B(2 条)=4；若 A 的日志被删、B 追加到 3 条，
+  `fresh.Requests = 3 < 4`，保留 stored，B 新增的 1 条不会记上；若 B 涨到 5 条，
+  `5 >= 4`，整行换成 fresh，A 的 2 条贡献就丢了。参考实现的 per-file 贡献在「A 删、
+  B 增」时能把两部分都算准，Buoy 不能。
+- 费用是扫描时按当时的内置价目表逐响应算好后写进 `cost_micro_usd` 的；之后价目表更新
+  不会回头重算旧行，只有触发重扫且该档请求数不少于已存值（fresh 被采用）时才会换新价。
+  日志已删除的日子会一直保留旧价。
+- 模型维度已落盘，但窗口没有单日按来源 / 模型下钻、图表悬停、自定义日期这些界面功能。
+- 单个日志文件读不出来（权限 / IO）时跳过它、其它文件照常统计；它不会进入 `files`
+  游标，下次刷新看到游标不一致会重试。若整次刷新抛错（不是单文件 IO），历史窗口退回
+  已落盘数据；如果此时再清空历史或文件损坏，就无法从日志重建。未知 schema 或坏 JSON
+  同样按空历史处理。
 
 ## 2. 5h / 7d 额度的 API 等价上限估算
 
@@ -116,11 +224,16 @@ API 等价金额和上限估算。参考仓库的完整算法在
 
 ## 3. 局限与后续
 
-- 没做每日汇总持久化，也未把 NewAPI / WorkBuddy 放进历史窗口。
-- 没做自定义日期、图表悬停卡、按来源 / 模型单日下钻、网络流量。
+- 每日汇总已经落盘，但合并不是 per-file 贡献：按每个 `(day, source, model)` 行的请求数
+  取高水位，同一行内既有删减又有新增时不能精确还原（见 1.5.5）。也未把 NewAPI /
+  WorkBuddy 放进历史窗口。
+- 没做自定义日期、图表悬停卡、按来源 / 模型单日下钻、网络流量；模型维度已经随日报表
+  落盘，但窗口还没有用上。
+- 费用按扫描时价目表固化；价格表更新后不会自动回算旧日汇总，需要触发重扫才会刷新。
 - 配额估算只覆盖 ChatGPT 5h/7d；没有持久化观测文件（每次从 Codex 日志重新读）、
   没有账号隔离 / 多设备池化、没有 Claude 与 Antigravity 的美元估算。
 - 价格表基础是 2026-12-11 的 v15，2026-12-17 本地增补为 v16；后续新模型要继续同步。
+  价目表本身仍是内置静态表，没有自动同步。
 
 ## 4. 截图
 

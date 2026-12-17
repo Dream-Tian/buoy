@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Buoy.History;
 
 namespace Buoy.Settings;
 
@@ -32,7 +33,8 @@ public sealed record CrossAppSettings(
     string BackgroundColor = "",
     string TextColor = "",
     bool CodexLiveEnabled = true,
-    bool DshLiveEnabled = true)
+    bool DshLiveEnabled = true,
+    int HistoryRetentionDays = 0)
 {
     /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
     public bool IsNewApiConfigured =>
@@ -51,6 +53,9 @@ public sealed record CrossAppSettings(
 
     /// <summary>「现在」页的实时速度是否至少有一个本机会话来源。</summary>
     public bool HasEnabledLiveSource => CodexLiveEnabled || DshLiveEnabled;
+
+    /// <summary>每日汇总保留的本地日数；0 表示永久。读设置时已经归一化。</summary>
+    public int NormalizedHistoryRetentionDays => DailyUsageRetention.Normalize(HistoryRetentionDays);
 
     public int NormalizedRefreshSeconds =>
         RefreshIntervalSeconds is 10 or 30 or 60 or 300 ? RefreshIntervalSeconds : 30;
@@ -169,7 +174,8 @@ public sealed class CrossSettingsStore
             BackgroundColor = settings.BackgroundColor?.Trim() ?? string.Empty,
             TextColor = settings.TextColor?.Trim() ?? string.Empty,
             CodexLiveEnabled = settings.CodexLiveEnabled,
-            DshLiveEnabled = settings.DshLiveEnabled
+            DshLiveEnabled = settings.DshLiveEnabled,
+            HistoryRetentionDays = settings.NormalizedHistoryRetentionDays
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -342,7 +348,8 @@ public sealed class CrossSettingsStore
         stored.BackgroundColor ?? string.Empty,
         stored.TextColor ?? string.Empty,
         stored.CodexLiveEnabled,
-        stored.DshLiveEnabled);
+        stored.DshLiveEnabled,
+        DailyUsageRetention.Normalize(stored.HistoryRetentionDays));
 
     private sealed class StoredSettings
     {
@@ -399,6 +406,8 @@ public sealed class CrossSettingsStore
         public bool CodexLiveEnabled { get; set; } = true;
 
         public bool DshLiveEnabled { get; set; } = true;
+
+        public int HistoryRetentionDays { get; set; }
     }
 
     /// <summary>

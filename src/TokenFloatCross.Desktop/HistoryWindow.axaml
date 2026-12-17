@@ -180,7 +180,7 @@
         <TextBlock x:Name="UnpricedNoteText" Classes="muted" FontSize="10" Text=""
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Classes="muted" FontSize="10"
-                   Text="数据来自本机 Codex / DSH 会话记录 · 只读结构字段" VerticalAlignment="Center" />
+                   Text="每日汇总保存在本机 · 只读结构字段" VerticalAlignment="Center" />
       </Grid>
     </Grid>
   </Border>

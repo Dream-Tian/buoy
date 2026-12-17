@@ -7,8 +7,9 @@
 **已实现（2026-12-17，视觉方案 A）：** 本期做了**实时速度 + 本机会话数据源 + 主界面排版重做**；
 首批实时来源是 **Codex、DSH**。现有 WorkBuddy、NewAPI、配额统计保留。
 同日晚些时候的 1.3.0 又补上**独立用量历史窗口**与 **ChatGPT 5h / 7d 额度上限估算**；
-日汇总目前仍是从会话日志按需聚合，尚未持久化（详见
-[用量历史与配额估算](usage-history-and-quota-estimate.md)）。视觉方向选了 A「安静单环」，
+随后同一天又补上**每日汇总持久化**（`usage-history.json`，按「日 × 来源 × 模型」只存计数，
+源日志删除后历史仍在，详见 [用量历史与配额估算](usage-history-and-quota-estimate.md) 的
+1.5 节和 [History README](../src/TokenFloatCross.Core/History/README.md)）。视觉方向选了 A「安静单环」，
 概念图见 `docs/mockups/style-a-quiet-ring.png`（B 参考图 `docs/mockups/style-b-led-reference.png`）；
 实现后的实际截图见 `docs/screenshots/now-page.webp`。
 
@@ -331,6 +332,9 @@ reasoning, measured_output, measured_ms, quota, unpriced_count`，再加 `daily_
 
 推荐顺序就是 P0 → P1 → P2 → P3，每一阶段都可独立交付、可回退。
 
+> 第 6、7 节保留当时的设计原文（包括「SQLite 日汇总」的设想）；P2 实际落地用的是
+> `Core/History/` 的纯 JSON（`usage-history.json`，无 SQLite 依赖），见第 11 节。
+
 ### 验收时重点看
 
 - 实测速度和外部工具对得上吗？估算前后有没有偏差？
@@ -396,5 +400,27 @@ fixtures 或测试样例（而不只是阅读思路），在对应文件加
   `token_count.rate_limits`。`配额` 页 ChatGPT 行改为：5h / 7d 标签、已用百分比、
   QuotaBar（填充已用，细刻度为窗口已过时间）、`US$已用 / ≈上限`、重置时间，
   tooltip 展示区间 / 置信度 / 窗口数 / 未定价数。
-- 尚未做：每日汇总持久化；自定义日期与图表悬停；配额观测落盘、多设备 / 账号隔离、
-  Antigravity 美元估算。（`deepseek-v4.1-flash-1214` 已在 v16 中补上别名。）
+
+### 11.1 同日后续：每日汇总持久化
+
+- `Core/History/` 新增 `Buoy.History` 命名空间：`DailyUsageAggregator` 按「本地日 × 来源 ×
+  模型」聚合，`DailyUsageHistory` 负责读盘 / 按文件游标刷新 / 合并 / 原子保存，
+  `DailyUsageStore` 读写 `<数据目录>/usage-history.json`（schema 1，纯 JSON，没有用 SQLite，
+  也没有新 NuGet 依赖）。
+- 主窗口首次 `Opened` 且首轮 `RefreshAsync` 之后由 `App.StartUsageHistoryBackfill()` 后台
+  回填一次，之后每 10 分钟检查一次文件游标；历史窗口打开和切换范围 / 来源也直接调
+  `App.UsageHistory.RefreshAsync`（同一组设置参数）。游标一致时只列举目录，不重读日志。
+  源日志被删后旧行保留。
+- 合并按每个 `(day, source, model)` 行的请求数取高水位（`fresh.Requests >= stored.Requests`
+  用 fresh 整行，否则保留 stored 整行）；没有逐响应 key、没有按文件贡献记录，同一行内
+  既有删减又有新增时只能整行取新或取旧，不能精确拆开。
+- 设置「关于」页新增「用量历史与每日汇总」：已保存汇总、立即更新、保留期限
+  （永久 / 30 / 90 / 180 / 365 / 730 天，默认永久）、清空历史与「确认清空并回填」。
+- 详见 [用量历史与配额估算](usage-history-and-quota-estimate.md) 1.5 节与
+  [History README](../src/TokenFloatCross.Core/History/README.md)。
+
+- 尚未做：自定义日期与图表悬停；按来源 / 模型的单日下钻（模型维度已随日报表落盘）；
+  配额观测落盘、多设备 / 账号隔离、Antigravity 美元估算。（`deepseek-v4.1-flash-1214`
+  已在 v16 中补上别名。）
+- 每日汇总已落盘，见 11.1 与 [用量历史与配额估算](usage-history-and-quota-estimate.md) 1.5；
+  合并只按整行请求数取高水位，没有 per-file 贡献。

@@ -1,3 +1,5 @@
+using Buoy.History;
+
 namespace Buoy.Live;
 
 /// <summary>
@@ -24,9 +26,12 @@ public sealed record LiveQuotaObservation(
 /// <paramref name="QuotaObservations"/> 按 ObservedMs 升序；同样只包含落在时间范围内的观测。
 /// <paramref name="FilesScanned"/> 是本次发现的候选会话文件数（含使用缓存的文件）。
 /// <paramref name="MalformedLines"/> 是这些文件里的坏 JSON 行 + 坏压缩帧数。
+/// <paramref name="Files"/> 是本次成功读取（或命中解析缓存）的会话文件（路径、长度、mtime）。
+/// 读失败的文件不在里面，每日汇总下次刷新会因游标不一致而重试它。
 /// </summary>
 public sealed record HistoryReadResult(
     IReadOnlyList<LiveResponse> Responses,
     IReadOnlyList<LiveQuotaObservation> QuotaObservations,
     int FilesScanned,
-    long MalformedLines);
+    long MalformedLines,
+    IReadOnlyList<HistoryFileCursor> Files);

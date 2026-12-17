@@ -1,5 +1,6 @@
 using System.Security;
 using System.Text.Json;
+using Buoy.History;
 
 namespace Buoy.Live;
 
@@ -50,6 +51,33 @@ public sealed class HistoryLogReader
         }
     }
 
+    /// <summary>
+    /// 只枚举当前候选会话文件（不解析内容），返回路径、来源、长度与 mtime。
+    /// 每日汇总用这份游标和上次扫描结果比较：完全一致就不必重新读盘。
+    /// </summary>
+    public async Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(
+        bool codexEnabled = true,
+        bool dshEnabled = true,
+        CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => DiscoverAll(codexEnabled, dshEnabled, ct), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>读取全部历史（不设时间范围），供每日汇总首次回填使用。</summary>
+    public Task<HistoryReadResult> ReadAllAsync(
+        bool codexEnabled = true,
+        bool dshEnabled = true,
+        CancellationToken ct = default) =>
+        ReadAsync(long.MinValue, long.MaxValue, codexEnabled, dshEnabled, ct);
+
     private HistoryReadResult ReadCore(long fromMs, long toMs, bool codexEnabled, bool dshEnabled,
         CancellationToken ct)
     {
@@ -60,29 +88,15 @@ public sealed class HistoryLogReader
                 Array.Empty<LiveResponse>(),
                 Array.Empty<LiveQuotaObservation>(),
                 0,
-                0);
+                0,
+                Array.Empty<HistoryFileCursor>());
         }
 
-        var discovered = new List<DiscoveredFile>();
-        if (codexEnabled)
-        {
-            discovered.AddRange(Discover(LiveSources.Codex, ct));
-        }
-
-        if (dshEnabled)
-        {
-            discovered.AddRange(Discover(LiveSources.Dsh, ct));
-        }
-
-        // 与 LiveSessionReader 相同：修改时间更早的文件先读，跨文件重复 Key 由先读者拥有。
-        discovered.Sort(static (left, right) =>
-        {
-            var byTime = left.MtimeTicks.CompareTo(right.MtimeTicks);
-            return byTime != 0 ? byTime : string.CompareOrdinal(left.Path, right.Path);
-        });
+        var discovered = DiscoverAll(codexEnabled, dshEnabled, ct);
 
         var responses = new List<LiveResponse>();
         var observations = new List<LiveQuotaObservation>();
+        var readableFiles = new List<HistoryFileCursor>(discovered.Count);
         var seenKeys = new HashSet<string>(StringComparer.Ordinal);
         var seenObservations = new HashSet<ObservationKey>();
         long malformed = 0;
@@ -108,11 +122,13 @@ public sealed class HistoryLogReader
                 }
                 catch (Exception exception) when (IsExpectedIoFailure(exception))
                 {
-                    // 单个文件读失败不影响其它文件；下次刷新仍会重试它。
+                    // 单个文件读失败不影响其它文件。它不进入 Files 游标，所以下次刷新
+                    // 仍会因游标不一致而重试，不会把「没读到的文件」当成已扫描。
                     continue;
                 }
             }
 
+            readableFiles.Add(file);
             malformed += cached.MalformedLines;
             foreach (var response in cached.Responses)
             {
@@ -177,10 +193,11 @@ public sealed class HistoryLogReader
             responses.ToArray(),
             observations.ToArray(),
             filesScanned,
-            malformed);
+            malformed,
+            readableFiles);
     }
 
-    private CachedFile ParseFile(DiscoveredFile file, CancellationToken ct)
+    private CachedFile ParseFile(HistoryFileCursor file, CancellationToken ct)
     {
         var bytes = ReadAllBytesShared(file.Path);
         var responsesByKey = new Dictionary<string, LiveResponse>(StringComparer.Ordinal);
@@ -236,9 +253,31 @@ public sealed class HistoryLogReader
             parser.MalformedLines + malformedFrames);
     }
 
-    private List<DiscoveredFile> Discover(string sourceId, CancellationToken ct)
+    private List<HistoryFileCursor> DiscoverAll(bool codexEnabled, bool dshEnabled, CancellationToken ct)
     {
-        var result = new List<DiscoveredFile>();
+        var discovered = new List<HistoryFileCursor>();
+        if (codexEnabled)
+        {
+            discovered.AddRange(Discover(LiveSources.Codex, ct));
+        }
+
+        if (dshEnabled)
+        {
+            discovered.AddRange(Discover(LiveSources.Dsh, ct));
+        }
+
+        // 与 LiveSessionReader 相同：修改时间更早的文件先读，跨文件重复 Key 由先读者拥有。
+        discovered.Sort(static (left, right) =>
+        {
+            var byTime = left.MtimeTicks.CompareTo(right.MtimeTicks);
+            return byTime != 0 ? byTime : string.CompareOrdinal(left.Path, right.Path);
+        });
+        return discovered;
+    }
+
+    private List<HistoryFileCursor> Discover(string sourceId, CancellationToken ct)
+    {
+        var result = new List<HistoryFileCursor>();
         var home = sourceId == LiveSources.Codex ? _codexHome : _dshHome;
         var roots = sourceId == LiveSources.Codex
             ? new[] { Path.Combine(home, "sessions"), Path.Combine(home, "archived_sessions") }
@@ -285,7 +324,7 @@ public sealed class HistoryLogReader
                         continue;
                     }
 
-                    result.Add(new DiscoveredFile(path, sourceId, info.Length, info.LastWriteTimeUtc.Ticks));
+                    result.Add(new HistoryFileCursor(path, sourceId, info.Length, info.LastWriteTimeUtc.Ticks));
                 }
                 catch (Exception exception) when (IsExpectedIoFailure(exception))
                 {
@@ -377,8 +416,6 @@ public sealed class HistoryLogReader
 
         return buffer;
     }
-
-    private sealed record DiscoveredFile(string Path, string SourceId, long Length, long MtimeTicks);
 
     private sealed record CachedFile(
         long Length,

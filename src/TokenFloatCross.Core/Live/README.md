@@ -1,6 +1,7 @@
 # Buoy.Live — 实时速度 Core API
 
-`Buoy.Live` 只做两件事：只读地读取 Codex / DSH 本机会话 → 计算 3 秒实时速度、今日汇总与 300 秒曲线。
+`Buoy.Live` 只做本地只读：读取 Codex / DSH 本机会话 → 计算 3 秒实时速度、今日汇总与
+300 秒曲线；`HistoryLogReader` 还负责为 `Buoy.History` 的全量回填提供历史读取。
 不依赖 Avalonia，不读对话内容，不写磁盘。
 
 ## 最小用法
@@ -115,6 +116,42 @@ public sealed record LiveSourceFrame(
   按 SourceId、Id ordinal。
 - 单个文件读失败/目录不可读不抛出，不拖垮其它来源；`Sources[].MalformedLines` 汇总该来源的坏帧与坏行。
 - 只读取结构字段（时间、token、模型、来源、项目名、阶段）；不保存或输出对话/提示词/工具内容。
+
+## 全量历史读取：HistoryLogReader
+
+用量历史的回填用 `HistoryLogReader`：它不限制「最近 2 天修改」，会扫描启用来源下的全部
+候选会话文件；返回的 `HistoryReadResult.Files` 是本轮成功读取（或命中解析缓存）的会话
+文件游标（`Buoy.History.HistoryFileCursor`：`path` / `source` / `length` / `mtime_ticks`）；
+读失败的文件不在里面，下次刷新会因游标不一致而重试。
+
+```csharp
+public sealed class HistoryLogReader {
+    public HistoryLogReader(string? codexHome = null, string? dshHome = null);
+    public Task<HistoryReadResult> ReadAsync(long fromMs, long toMs,
+        bool codexEnabled = true, bool dshEnabled = true, CancellationToken ct = default);
+    public Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(
+        bool codexEnabled = true, bool dshEnabled = true, CancellationToken ct = default);
+    public Task<HistoryReadResult> ReadAllAsync(
+        bool codexEnabled = true, bool dshEnabled = true, CancellationToken ct = default);
+}
+
+public sealed record HistoryReadResult(
+    IReadOnlyList<LiveResponse> Responses,
+    IReadOnlyList<LiveQuotaObservation> QuotaObservations,
+    int FilesScanned, long MalformedLines,
+    IReadOnlyList<HistoryFileCursor> Files);
+```
+
+- `ListFilesAsync` 只枚举候选会话文件（不解析内容），返回路径、来源、长度与 mtime；
+  `DailyUsageHistory` 用它和上次存下的 `files` 游标比较，完全一致就不必重读日志。
+- `ReadAllAsync` 等价于 `ReadAsync(long.MinValue, long.MaxValue, ...)`，用于首次回填。
+  `Responses` 仍按 EndMs 升序，并在整个扫描结果上按 `Key` 去重（先读 mtime 更早的文件）；
+  按本地日、来源、模型聚合交给 `Buoy.History.DailyUsageAggregator`。
+- `HistoryReadResult.Files` 是本次成功读取的会话文件游标（读失败的不写入，下次会重试）；
+  `ReadAsync` 的 `Responses` / `QuotaObservations` 仍只含 `[fromMs, toMs)` 内的记录
+  （后者按 `ObservedMs`）。
+- 和 `LiveSessionReader` 一样，实例内按 (Length, mtime) 缓存每个文件的解析结果，线程安全
+  （内部信号量）；同一实例再次读取未变化的文件不会重复解析。
 
 ## 测试
 
