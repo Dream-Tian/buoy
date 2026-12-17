@@ -138,6 +138,8 @@
 
   <Style Selector="Border.track">
     <Setter Property="Background" Value="{DynamicResource AppSegmentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="9" />
     <Setter Property="Padding" Value="2" />
   </Style>
