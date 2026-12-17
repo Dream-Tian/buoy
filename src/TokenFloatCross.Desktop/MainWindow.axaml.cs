@@ -1514,8 +1514,6 @@ public partial class MainWindow : Window
         RenderNowChart();
     }
 
-    private void NowUsageButton_Click(object? sender, RoutedEventArgs e) => ShowPage("Usage");
-
     private void HistoryButton_Click(object? sender, RoutedEventArgs e)
     {
         if (_historyWindow is { } existing)

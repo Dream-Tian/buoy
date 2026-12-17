@@ -149,14 +149,12 @@
 
             <Border Grid.Row="3" Margin="14,3,14,7" Padding="0,5,0,0"
                     BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
-              <Grid ColumnDefinitions="*,Auto,Auto">
+              <Grid ColumnDefinitions="*,Auto">
                 <TextBlock x:Name="NowTodayText" Text="今日 —" FontSize="11"
                            Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
                 <Button Grid.Column="1" Classes="plain" Content="历史"
                         FontSize="10" Padding="6,0" MinHeight="20" Click="HistoryButton_Click" />
-                <Button x:Name="NowUsageButton" Grid.Column="2" Classes="plain" Content="查看用量 >"
-                        FontSize="10" Padding="6,0" MinHeight="20" Click="NowUsageButton_Click" />
               </Grid>
             </Border>
           </Grid>
