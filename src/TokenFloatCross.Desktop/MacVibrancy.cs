@@ -4,9 +4,12 @@ using Avalonia.Controls;
 namespace Buoy;
 
 /// <summary>
-/// 给无边框窗口垫一层系统毛玻璃（NSVisualEffectView）。
+/// 给无边框窗口垫一层系统材质。
+/// macOS 26 起用 AppKit 的 NSGlassEffectView（Liquid Glass）：把它设为窗口的 contentView，
+/// 再把 Avalonia 原来的渲染视图放进它的 contentView，窗口尺寸 / 圆角都由玻璃视图自己管。
+/// 更老的 macOS 仍退回 NSVisualEffectView，行为不变。
 /// Avalonia 自带的 TransparencyLevelHint=Blur 在没有标题栏的窗口上会退回 Transparent，
-/// 所以这里直接插原生视图，材质、混合方式和圆角都能自己定。
+/// 所以这里直接通过 objc_msgSend 插原生视图。
 /// </summary>
 internal static class MacVibrancy
 {
@@ -24,8 +27,14 @@ internal static class MacVibrancy
     // NSViewWidthSizable | NSViewHeightSizable
     private const long ResizeWithWindow = 2 | 16;
 
+    // NSGlassEffectViewStyleRegular = 0（NSGlassEffectView.h，macOS 26+）。
+    private const long GlassStyleRegular = 0;
+
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern IntPtr SendPointer(IntPtr receiver, IntPtr selector);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static extern void SendVoidWithPointer(IntPtr receiver, IntPtr selector, IntPtr value);
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern void SendInteger(IntPtr receiver, IntPtr selector, long value);
@@ -40,6 +49,9 @@ internal static class MacVibrancy
     private static extern void SendSubview(IntPtr receiver, IntPtr selector, IntPtr view, long positioned, IntPtr relativeTo);
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static extern void SendBool(IntPtr receiver, IntPtr selector, [MarshalAs(UnmanagedType.I1)] bool value);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern void SendVoid(IntPtr receiver, IntPtr selector);
 
     [DllImport(ObjC)]
@@ -50,8 +62,13 @@ internal static class MacVibrancy
 
     private static readonly Dictionary<IntPtr, IntPtr> EffectViews = [];
 
+    // macOS 26+ 的玻璃容器：nsWindow → (glass, 原来的 Avalonia 渲染视图)。
+    private static readonly Dictionary<IntPtr, GlassView> GlassViews = [];
+
+    private readonly record struct GlassView(IntPtr Glass, IntPtr Content);
+
     /// <summary>
-    /// 按窗口尺寸铺一层毛玻璃，圆角跟外壳保持一致。重复调用不会叠加视图。
+    /// 按窗口尺寸铺一层系统材质，圆角跟外壳保持一致。重复调用不会叠加视图。
     /// 返回 false 表示没插进去（拿不到原生窗口），调用方应该退回纯色。
     /// </summary>
     public static bool Apply(Window window, double cornerRadius)
@@ -69,32 +86,12 @@ internal static class MacVibrancy
                 return false;
             }
 
-            var content = SendPointer(nsWindow, sel_registerName("contentView"));
-            var host = SendPointer(content, sel_registerName("superview"));
-            if (host == IntPtr.Zero)
+            if (OperatingSystem.IsMacOSVersionAtLeast(26) && ApplyGlass(nsWindow, cornerRadius))
             {
-                return false;
+                return true;
             }
 
-            if (!EffectViews.TryGetValue(nsWindow, out var effect) || effect == IntPtr.Zero)
-            {
-                effect = CreateEffectView(cornerRadius);
-                if (effect == IntPtr.Zero)
-                {
-                    return false;
-                }
-
-                SendInteger(effect, sel_registerName("setAutoresizingMask:"), ResizeWithWindow);
-                // NSWindowBelow：垫在 Avalonia 的渲染视图下面。
-                SendSubview(host, sel_registerName("addSubview:positioned:relativeTo:"), effect, -1, content);
-                EffectViews[nsWindow] = effect;
-            }
-
-            SendTwoDoubles(effect, sel_registerName("setFrameOrigin:"), 0, 0);
-            SendTwoDoubles(effect, sel_registerName("setFrameSize:"), window.Bounds.Width, window.Bounds.Height);
-            ApplyCornerRadius(effect, cornerRadius);
-
-            return true;
+            return ApplyLegacy(nsWindow, window, cornerRadius);
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -104,12 +101,102 @@ internal static class MacVibrancy
     }
 
     /// <summary>
-    /// 用 NSVisualEffectView 做窗口背板。
-    /// 试过 macOS 26+ 的 NSGlassEffectView（Liquid Glass），但它作为子视图插进 themeFrame 后
-    /// 会把窗口撑到 1270x672（Auto Layout 参与进来，显式关掉 translatesAutoresizingMask 也没用），
-    /// 所以暂时不用；要用的话得把它作为窗口的 contentView 容器重新组织视图层级。
+    /// macOS 26+：NSGlassEffectView 必须是窗口的 contentView，Avalonia 的视图要放进它的
+    /// contentView 才会在当前 glass 之上。直接把玻璃视图当兄弟塞进 themeFrame 会让
+    /// Auto Layout 把窗口撑大，所以这里改成「玻璃容器 + 原 contentView」的结构。
     /// </summary>
-    private static IntPtr CreateEffectView(double cornerRadius)
+    private static bool ApplyGlass(IntPtr nsWindow, double cornerRadius)
+    {
+        var content = SendPointer(nsWindow, sel_registerName("contentView"));
+        if (content == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (GlassViews.TryGetValue(nsWindow, out var existing))
+        {
+            if (SendPointer(nsWindow, sel_registerName("contentView")) == existing.Glass
+                && SendPointer(existing.Glass, sel_registerName("contentView")) == existing.Content)
+            {
+                SendDouble(existing.Glass, sel_registerName("setCornerRadius:"), cornerRadius);
+                return true;
+            }
+
+            // 视图层级被外面重置过：丢掉旧记录，下面按当前 contentView 重新装。
+            GlassViews.Remove(nsWindow);
+        }
+
+        var glassClass = objc_getClass("NSGlassEffectView");
+        if (glassClass == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var glass = SendPointer(SendPointer(glassClass, sel_registerName("alloc")), sel_registerName("init"));
+        if (glass == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        SendInteger(glass, sel_registerName("setStyle:"), GlassStyleRegular);
+        SendDouble(glass, sel_registerName("setCornerRadius:"), cornerRadius);
+        SendBool(glass, sel_registerName("setClipsToBounds:"), true);
+        if (RespondsTo(glass, sel_registerName("setEffectIsInteractive:")))
+        {
+            // macOS 27+：玻璃是整个窗口的底，里面都是可交互控件。
+            SendBool(glass, sel_registerName("setEffectIsInteractive:"), true);
+        }
+
+        // NSGlassEffectView 只保证 contentView 在玻璃里；先把 Avalonia 的视图挪进去，
+        // 再把玻璃设为窗口的 contentView。NSWindow 会自动把二层都铺满内容区。
+        SendVoidWithPointer(glass, sel_registerName("setContentView:"), content);
+        SendVoidWithPointer(nsWindow, sel_registerName("setContentView:"), glass);
+
+        // 玻璃要透出桌面；Avalonia 的透明无边框窗口通常已经 setOpaque:NO + clear，
+        // 这里再显式确认一遍，免得窗口自己的底色盖住玻璃。
+        SendBool(nsWindow, sel_registerName("setOpaque:"), false);
+        var clear = SendPointer(objc_getClass("NSColor"), sel_registerName("clearColor"));
+        if (clear != IntPtr.Zero)
+        {
+            SendVoidWithPointer(nsWindow, sel_registerName("setBackgroundColor:"), clear);
+        }
+
+        GlassViews[nsWindow] = new GlassView(glass, content);
+        return true;
+    }
+
+    /// <summary>macOS 15 及更早：沿用 NSVisualEffectView 作为窗口背后的材质层。</summary>
+    private static bool ApplyLegacy(IntPtr nsWindow, Window window, double cornerRadius)
+    {
+        var content = SendPointer(nsWindow, sel_registerName("contentView"));
+        var host = SendPointer(content, sel_registerName("superview"));
+        if (host == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (!EffectViews.TryGetValue(nsWindow, out var effect) || effect == IntPtr.Zero)
+        {
+            effect = CreateEffectView();
+            if (effect == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            SendInteger(effect, sel_registerName("setAutoresizingMask:"), ResizeWithWindow);
+            // NSWindowBelow：垫在 Avalonia 的渲染视图下面。
+            SendSubview(host, sel_registerName("addSubview:positioned:relativeTo:"), effect, -1, content);
+            EffectViews[nsWindow] = effect;
+        }
+
+        SendTwoDoubles(effect, sel_registerName("setFrameOrigin:"), 0, 0);
+        SendTwoDoubles(effect, sel_registerName("setFrameSize:"), window.Bounds.Width, window.Bounds.Height);
+        ApplyCornerRadius(effect, cornerRadius);
+
+        return true;
+    }
+
+    private static IntPtr CreateEffectView()
     {
         var effectClass = objc_getClass("NSVisualEffectView");
         if (effectClass == IntPtr.Zero)
@@ -141,7 +228,7 @@ internal static class MacVibrancy
         }
     }
 
-    /// <summary>关掉材质时把原生视图摘掉，窗口退回纯色。</summary>
+    /// <summary>关掉材质时把原生材质层摘掉，窗口退回纯色。</summary>
     public static void Remove(Window window)
     {
         if (!OperatingSystem.IsMacOS())
@@ -152,12 +239,25 @@ internal static class MacVibrancy
         try
         {
             var nsWindow = WindowOf(window);
-            if (nsWindow == IntPtr.Zero || !EffectViews.Remove(nsWindow, out var effect) || effect == IntPtr.Zero)
+            if (nsWindow == IntPtr.Zero)
             {
                 return;
             }
 
-            SendVoid(effect, sel_registerName("removeFromSuperview"));
+            if (GlassViews.Remove(nsWindow, out var glass))
+            {
+                // 把 Avalonia 原来的渲染视图放回 window.contentView，玻璃容器随之退场。
+                if (glass.Content != IntPtr.Zero
+                    && SendPointer(nsWindow, sel_registerName("contentView")) == glass.Glass)
+                {
+                    SendVoidWithPointer(nsWindow, sel_registerName("setContentView:"), glass.Content);
+                }
+            }
+
+            if (EffectViews.Remove(nsWindow, out var effect) && effect != IntPtr.Zero)
+            {
+                SendVoid(effect, sel_registerName("removeFromSuperview"));
+            }
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {

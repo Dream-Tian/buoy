@@ -585,7 +585,7 @@ public partial class SettingsWindow : Window
         _mainWindow?.RefreshStyle();
         ApplyShellStyle();
         UpdateColorSwatches();
-        StatusText.Text = enabled ? "已启用系统毛玻璃材质" : "已切回纯色窗口";
+        StatusText.Text = enabled ? "已启用系统玻璃材质" : "已切回纯色窗口";
     }
 
     private void SaveUpdateButton_Click(object? sender, RoutedEventArgs e)

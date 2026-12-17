@@ -222,8 +222,8 @@
                 <Border Classes="rule" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
-                    <TextBlock Text="系统毛玻璃材质" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="窗口背后用 macOS 原生 vibrancy，跟随浅色 / 深色" />
+                    <TextBlock Text="系统玻璃材质" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="macOS 26 及以上用 Liquid Glass，旧系统回退 vibrancy；跟随浅色 / 深色" />
                   </StackPanel>
                   <CheckBox x:Name="VibrancyBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Click="VibrancyBox_Click" />
                 </Grid>

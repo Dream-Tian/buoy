@@ -11,7 +11,7 @@
         SystemDecorations="None"
         Background="Transparent"
         TransparencyLevelHint="Transparent">
-  <Border Background="{DynamicResource AppBackgroundBrush}"
+  <Border Background="{DynamicResource AppVibrancyBrush}"
           BorderBrush="{DynamicResource AppFrameBrush}"
           BorderThickness="1"
           CornerRadius="9"
