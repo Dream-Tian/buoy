@@ -29,14 +29,8 @@
         <Border Classes="track" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal">
             <Button x:Name="NowTab" Classes="segment tab active" Content="现在" Click="TabButton_Click" Tag="Now" />
-            <Border Width="1" Height="12" Margin="0,0" VerticalAlignment="Center"
-                    Background="{DynamicResource AppBorderBrush}" />
             <Button x:Name="UsageTab" Classes="segment tab" Content="用量" Click="TabButton_Click" Tag="Usage" />
-            <Border Width="1" Height="12" Margin="0,0" VerticalAlignment="Center"
-                    Background="{DynamicResource AppBorderBrush}" />
             <Button x:Name="ModelTab" Classes="segment tab" Content="模型" Click="TabButton_Click" Tag="Model" />
-            <Border Width="1" Height="12" Margin="0,0" VerticalAlignment="Center"
-                    Background="{DynamicResource AppBorderBrush}" />
             <Button x:Name="QuotaTab" Classes="segment tab" Content="配额" Click="TabButton_Click" Tag="Quota" />
           </StackPanel>
         </Border>
