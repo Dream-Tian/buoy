@@ -502,6 +502,9 @@ public partial class App : Application
 
         // 毛玻璃只在 macOS 上生效；关掉或插不进去时，所有画笔退回不透明色。
         var vibrancy = Settings.VibrancyEnabled && OperatingSystem.IsMacOS() && !VibrancyUnavailable;
+        // macOS 26+ 的 Liquid Glass 更通透，原来的浅色边框 / 次级文字会被背景吃掉一档，
+        // 单独把边界和灰阶文字压深一点（深色主题反向提亮）。
+        var liquidGlass = vibrancy && OperatingSystem.IsMacOSVersionAtLeast(26);
         var customBackground = TryParseColor(Settings.BackgroundColor);
         var customText = TryParseColor(Settings.TextColor);
         // 自定义底色决定控件用深色还是浅色模板，避免深色底上出现浅色输入框。
@@ -509,14 +512,14 @@ public partial class App : Application
         Current.RequestedThemeVariant = effectiveDark ? ThemeVariant.Dark : ThemeVariant.Light;
         if (customBackground is null && customText is null)
         {
-            ApplyDefaultTheme(effectiveDark, vibrancy);
+            ApplyDefaultTheme(effectiveDark, vibrancy, liquidGlass);
             return;
         }
 
         ApplyCustomTheme(effectiveDark, vibrancy, customBackground, customText);
     }
 
-    private static void ApplyDefaultTheme(bool dark, bool vibrancy)
+    private static void ApplyDefaultTheme(bool dark, bool vibrancy, bool liquidGlass)
     {
         SetBrush("AppBackgroundBrush", dark ? "#1C1C1E" : "#FFFFFF");
         SetBrush("AppVibrancyBrush", !vibrancy
@@ -526,27 +529,41 @@ public partial class App : Application
             ? (dark ? "#D91C1C1E" : "#D9FFFFFF")
             : (dark ? "#1C1C1E" : "#FFFFFF"));
         SetBrush("AppTextBrush", dark ? "#F5F5F7" : "#1D1D1F");
-        SetBrush("AppMutedBrush", dark ? "#98989D" : "#86868B");
-        SetBrush("AppBorderBrush", dark ? "#38383A" : "#E8E8ED");
+        SetBrush("AppMutedBrush", liquidGlass
+            ? (dark ? "#B0B0B6" : "#5F5F67")
+            : (dark ? "#98989D" : "#86868B"));
+        SetBrush("AppBorderBrush", liquidGlass
+            ? (dark ? "#4B4B50" : "#C6C6CD")
+            : (dark ? "#38383A" : "#E8E8ED"));
         SetBrush("AppAccentBrush", dark ? "#5FD08A" : "#2E9E5B");
         SetBrush("AppAccentSoftBrush", dark ? "#17301F" : "#EAF7EF");
         SetBrush("AppOrangeBrush", dark ? "#F0B45A" : "#C26A00");
         SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
         SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
-        SetBrush("AppSubtleBrush", dark ? "#7C7C80" : "#A1A1A6");
+        SetBrush("AppSubtleBrush", liquidGlass
+            ? (dark ? "#98989E" : "#7C7C84")
+            : (dark ? "#7C7C80" : "#A1A1A6"));
         SetBrush("AppSegmentBrush", vibrancy
-            ? (dark ? "#2EFFFFFF" : "#1F787880")
+            ? (liquidGlass
+                ? (dark ? "#33FFFFFF" : "#26787880")
+                : (dark ? "#2EFFFFFF" : "#1F787880"))
             : (dark ? "#2C2C2E" : "#F2F2F4"));
         // 分段按钮的未选中文字：压在轨道上要够清楚，所以比普通 muted 深一档。
         SetBrush("AppSegmentTextBrush", vibrancy
-            ? (dark ? "#B4B4BA" : "#5E5E66")
+            ? (liquidGlass
+                ? (dark ? "#C8C8CE" : "#47474F")
+                : (dark ? "#B4B4BA" : "#5E5E66"))
             : (dark ? "#98989D" : "#86868B"));
-        SetBrush("AppFrameBrush", dark ? "#38383A" : "#E8E8ED");
+        SetBrush("AppFrameBrush", liquidGlass
+            ? (dark ? "#4B4B50" : "#C6C6CD")
+            : (dark ? "#38383A" : "#E8E8ED"));
         SetBrush("AppGroupBrush", vibrancy
             ? (dark ? "#991C1C1E" : "#99FFFFFF")
             : (dark ? "#2C2C2E" : "#F5F5F7"));
         SetBrush("AppFieldBrush", dark ? "#2C2C2E" : "#FFFFFF");
-        SetBrush("AppFieldBorderBrush", dark ? "#48484A" : "#D8D8DE");
+        SetBrush("AppFieldBorderBrush", liquidGlass
+            ? (dark ? "#5B5B62" : "#C0C0C8")
+            : (dark ? "#48484A" : "#D8D8DE"));
         ApplyLiveBrushes(dark);
     }
 
