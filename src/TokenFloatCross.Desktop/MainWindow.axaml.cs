@@ -1047,17 +1047,23 @@ public partial class MainWindow : Window
         _liveBusy = true;
         try
         {
+            var sources = settings.EnabledLiveSources;
+            var result = await App.HistoryReader.ReadLiveAsync(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sources);
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var result = await App.HistoryReader.ReadLiveAsync(nowMs, settings.EnabledLiveSources);
             var todayStartMs = LiveTime.LocalDayStartMs(nowMs);
-            var frame = _liveEngine.Compute(result.Responses, result.Agents, nowMs, todayStartMs);
-            _liveRead = result;
-            _liveFrame = frame;
+            var frame = await Task.Run(() =>
+                _liveEngine.Compute(result.Responses, result.Agents, nowMs, todayStartMs));
+            // 读取期间用户可能关掉了某个来源，不能用旧范围的总数配新范围的列表。
+            var current = sources.SequenceEqual(App.Settings.EnabledLiveSources);
+            _liveRead = current ? result : null;
+            _liveFrame = current ? frame : null;
             _liveError = null;
             RenderNow();
         }
         catch (Exception exception)
         {
+            _liveFrame = null;
+            _liveRead = null;
             _liveError = exception.Message;
             RenderNow();
         }
@@ -1065,131 +1071,6 @@ public partial class MainWindow : Window
         {
             _liveBusy = false;
         }
-    }
-
-    private void RenderNow()
-    {
-        var settings = App.Settings;
-        var frame = _liveFrame;
-
-        if (!settings.HasEnabledLiveSource)
-        {
-            ShowNowLoadingOrIdle();
-            NowSpeedText.Text = "–";
-            NowRing.Progress = 0;
-            NowRing.IsIdle = true;
-            NowEstimateText.IsVisible = false;
-            NowStatusText.Text = "已关闭";
-            SetNowStatusVisual(false);
-            NowActiveTitleText.Text = "实时速度已关闭";
-            NowActiveDetailText.Text = "在设置 → 来源里开启本机会话来源";
-            NowSparkline.Measured = Array.Empty<double>();
-            NowSparkline.Estimated = Array.Empty<double>();
-            NowPeakText.Text = "今日峰值 —";
-            NowTodayText.Text = "今日 —";
-            NowChartStartLabel.Text = ChartRangeLabel();
-            RenderNowSources();
-            return;
-        }
-
-        if (frame is null)
-        {
-            ShowNowLoadingOrIdle();
-            NowSpeedText.Text = "–";
-            NowRing.Progress = 0;
-            NowRing.IsIdle = true;
-            NowEstimateText.IsVisible = false;
-            NowStatusText.Text = "读取中";
-            SetNowStatusVisual(false);
-            NowActiveTitleText.Text = "正在读取本机会话…";
-            NowActiveDetailText.Text = _liveError is null
-                ? string.Join(" · ", settings.EnabledLiveSources.Select(LiveSources.DisplayName))
-                : $"读取失败：{_liveError}";
-            NowSparkline.Measured = Array.Empty<double>();
-            NowSparkline.Estimated = Array.Empty<double>();
-            NowPeakText.Text = "今日峰值 —";
-            NowTodayText.Text = "今日 —";
-            NowChartStartLabel.Text = ChartRangeLabel();
-            RenderNowSources();
-            return;
-        }
-
-        var hasSpeed = frame.OutputSpeed > 0.05;
-        var generating = frame.GeneratingAgents > 0;
-        NowSpeedText.Text = hasSpeed ? FormatRate(frame.OutputSpeed) : "–";
-        NowRing.Progress = GaugeProgress(frame.OutputSpeed);
-        NowRing.IsIdle = !hasSpeed;
-
-        var showEstimate = hasSpeed && frame.EstimatedShare > 0.0005;
-        NowEstimateText.IsVisible = showEstimate;
-        if (showEstimate)
-        {
-            NowEstimateText.Text = $"≈ {frame.EstimatedShare * 100:0}% 估算";
-        }
-
-        NowStatusText.Text = generating ? "生成中" : frame.ToolAgents > 0 ? "工具中" : "空闲";
-        SetNowStatusVisual(hasSpeed || generating);
-
-        NowActiveTitleText.Text = generating
-            ? $"{frame.GeneratingAgents} 个会话正在输出"
-            : frame.ToolAgents > 0
-                ? $"{frame.ToolAgents} 个会话在调用工具"
-                : "现在没有会话在输出";
-
-        var activeNames = frame.Sources
-            .Where(source => source.OutputSpeed > 0.05 || source.GeneratingAgents > 0 || source.ToolAgents > 0)
-            .Select(source => LiveSourceName(source.SourceId))
-            .ToArray();
-        if (_liveError is not null)
-        {
-            NowActiveDetailText.Text = $"读取失败：{_liveError}";
-        }
-        else if (activeNames.Length > 0)
-        {
-            NowActiveDetailText.Text = string.Join(" · ", activeNames);
-        }
-        else if (_liveRead is not null &&
-                 _liveRead.Sources.Where(source => source.Enabled).All(source => !source.RootExists))
-        {
-            NowActiveDetailText.Text = "未找到所开启来源的会话目录";
-        }
-        else
-        {
-            NowActiveDetailText.Text = $"只读本机会话（{settings.EnabledLiveSources.Count} 个来源）";
-        }
-
-        if (frame.PeakToday is { } peak && peak > 0.05)
-        {
-            NowPeakText.Text = frame.PeakAtMs is { } peakAtMs
-                ? $"今日峰值 {FormatRate(peak)} tok/s · {DateTimeOffset.FromUnixTimeMilliseconds(peakAtMs).LocalDateTime:HH:mm}"
-                : $"今日峰值 {FormatRate(peak)} tok/s";
-        }
-        else
-        {
-            NowPeakText.Text = "今日峰值 —";
-        }
-
-        if (frame.RequestsToday > 0)
-        {
-            var average = frame.AverageToday is { } averageToday ? $"{FormatRate(averageToday)} tok/s" : "–";
-            NowTodayText.Text =
-                $"今日 输出 {FormatCount(frame.OutputTokensToday)} · 请求 {frame.RequestsToday:N0} · 平均 {average}";
-        }
-        else
-        {
-            NowTodayText.Text = "今日暂无会话记录";
-        }
-
-        NowChartStartLabel.Text = ChartRangeLabel();
-        RenderNowChart();
-        RenderNowSources();
-    }
-
-    private void ShowNowLoadingOrIdle()
-    {
-        // 只把频繁变化的数值重置为静止状态；文字由调用方设置。
-        NowRing.IsIdle = true;
-        NowEstimateText.IsVisible = false;
     }
 
     private void SetNowStatusVisual(bool active)
@@ -1202,155 +1083,12 @@ public partial class MainWindow : Window
     private static double GaugeProgress(double speed) =>
         speed <= 0.05 ? 0 : Math.Clamp(1 - Math.Exp(-speed / 200d), 0, 1);
 
-    private static string LiveSourceName(string sourceId) => LiveSources.DisplayName(sourceId);
-
     private string ChartRangeLabel() => _liveChartSeconds switch
     {
         60 => "1 分钟前",
         300 => "5 分钟前",
         _ => "2 分钟前"
     };
-
-    private void RenderNowChart()
-    {
-        var frame = _liveFrame;
-        if (frame is null || frame.MeasuredOutputBuckets.Count == 0)
-        {
-            NowSparkline.Measured = Array.Empty<double>();
-            NowSparkline.Estimated = Array.Empty<double>();
-            return;
-        }
-
-        var count = Math.Min(_liveChartSeconds,
-            Math.Min(frame.MeasuredOutputBuckets.Count, frame.EstimatedOutputBuckets.Count));
-        if (count <= 0)
-        {
-            NowSparkline.Measured = Array.Empty<double>();
-            NowSparkline.Estimated = Array.Empty<double>();
-            return;
-        }
-
-        var measured = new double[count];
-        var estimated = new double[count];
-        var offset = frame.MeasuredOutputBuckets.Count - count;
-        for (var index = 0; index < count; index++)
-        {
-            measured[index] = frame.MeasuredOutputBuckets[offset + index];
-            estimated[index] = frame.EstimatedOutputBuckets[offset + index];
-        }
-
-        NowSparkline.Measured = measured;
-        NowSparkline.Estimated = estimated;
-    }
-
-    private void RenderNowSources()
-    {
-        NowSourcesPanel.Children.Clear();
-        var settings = App.Settings;
-        var enabled = settings.EnabledLiveSources
-            .Select(id => (Id: id, Name: LiveSources.DisplayName(id), BrushKey: LiveSources.BrushKey(id)))
-            .ToList();
-        // 没有数据的来源不占位置：列表只显示今天有请求 / 输出，或此刻正在生成 / 用工具的来源。
-        var sources = enabled
-            .Where(source => HasNowSourceData(_liveFrame?.Sources.FirstOrDefault(item =>
-                string.Equals(item.SourceId, source.Id, StringComparison.OrdinalIgnoreCase))))
-            .ToList();
-
-        if (enabled.Count == 0)
-        {
-            NowSourcesPanel.Children.Add(new TextBlock
-            {
-                Text = "在设置 → 来源里开启任意一个本机会话来源",
-                FontSize = 11,
-                Foreground = Brush("AppMutedBrush"),
-                Margin = new Thickness(0, 5, 0, 4)
-            });
-            return;
-        }
-
-        if (_liveFrame is null)
-        {
-            return;
-        }
-
-        if (sources.Count == 0)
-        {
-            NowSourcesPanel.Children.Add(new TextBlock
-            {
-                Text = "今天还没有本机会话记录",
-                FontSize = 11,
-                Foreground = Brush("AppMutedBrush"),
-                Margin = new Thickness(0, 5, 0, 4)
-            });
-            return;
-        }
-
-        foreach (var source in sources)
-        {
-            var sourceFrame = _liveFrame?.Sources.FirstOrDefault(item =>
-                string.Equals(item.SourceId, source.Id, StringComparison.OrdinalIgnoreCase));
-            var speed = sourceFrame?.OutputSpeed ?? 0;
-            var today = sourceFrame?.OutputTokensToday ?? 0;
-
-            var grid = new Grid { Height = 22 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(12)));
-            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
-            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(82)));
-            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(92)));
-
-            grid.Children.Add(new Ellipse
-            {
-                Width = 6,
-                Height = 6,
-                Fill = Brush(source.BrushKey),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-
-            var name = new TextBlock
-            {
-                Text = source.Name,
-                FontSize = 12,
-                Foreground = Brush("AppTextBrush"),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            Grid.SetColumn(name, 1);
-            grid.Children.Add(name);
-
-            var speedText = new TextBlock
-            {
-                Text = speed > 0.05 ? $"{FormatRate(speed)} tok/s" : "–",
-                FontSize = 11,
-                TextAlignment = TextAlignment.Right,
-                Foreground = Brush(speed > 0.05 ? "AppTextBrush" : "AppSubtleBrush"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(speedText, 2);
-            grid.Children.Add(speedText);
-
-            var todayText = new TextBlock
-            {
-                Text = today > 0 ? FormatCount(today) : "–",
-                FontSize = 11,
-                TextAlignment = TextAlignment.Right,
-                Foreground = Brush(today > 0 ? "AppMutedBrush" : "AppSubtleBrush"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(todayText, 3);
-            grid.Children.Add(todayText);
-            ToolTip.SetTip(grid, today > 0
-                ? $"今日输出 {FormatCount(today)} · 请求 {sourceFrame?.RequestsToday ?? 0:N0}"
-                : "今天还没有这条来源的会话记录");
-
-            NowSourcesPanel.Children.Add(grid);
-        }
-    }
-
-    private static bool HasNowSourceData(LiveSourceFrame? frame) =>
-        frame is not null
-        && (frame.OutputTokensToday > 0 || frame.InputTokensToday > 0 || frame.RequestsToday > 0
-            || frame.OutputSpeed > 0.05 || frame.GeneratingAgents > 0 || frame.ToolAgents > 0);
 
     private void NowChartButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -1363,8 +1101,7 @@ public partial class MainWindow : Window
         SetActive(NowChart1mButton, _liveChartSeconds == 60);
         SetActive(NowChart2mButton, _liveChartSeconds == 120);
         SetActive(NowChart5mButton, _liveChartSeconds == 300);
-        NowChartStartLabel.Text = ChartRangeLabel();
-        RenderNowChart();
+        RenderNow();
     }
 
     private void HistoryButton_Click(object? sender, RoutedEventArgs e)

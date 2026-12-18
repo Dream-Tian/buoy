@@ -10,7 +10,7 @@ public enum LiveAgentPhase
 
 /// <summary>一条模型回应的最终使用量。时间均为 Unix 毫秒（UTC）。</summary>
 /// <param name="Key">跨文件去重用的稳定键；同一键只应出现一次。</param>
-/// <param name="SourceId"><c>codex</c> 或 <c>dsh</c>。</param>
+/// <param name="SourceId">来源标识，见 <see cref="LiveSources.All"/>。</param>
 /// <param name="AgentId">Reader 内部的会话文件身份，仅作关联，不用于显示。</param>
 /// <param name="StartMs">请求开始时间；日志没有记录时为 null。</param>
 /// <param name="InputTokens">总输入（Codex 已含缓存，DSH 为 inputTokens + cacheRead + cacheWrite）。</param>
@@ -76,7 +76,7 @@ public sealed record LiveSourceStatus(
     int AgentCount,
     long MalformedLines);
 
-/// <summary>一段 1 秒桶序列（tokens/s，oldest→newest）；字段含义见 <see cref="LiveSpeedFrame"/>。</summary>
+/// <summary>支持的本机会话来源。</summary>
 public static class LiveSources
 {
     public const string Codex = "codex";
@@ -172,51 +172,60 @@ public static class LiveTime
     }
 }
 
-/// <summary>实时速度引擎在某一时刻输出的一帧。数组长度恒为 300。</summary>
-/// <param name="OutputSpeed">3 秒窗口内的输出速度（tok/s），含估算部分。</param>
-/// <param name="EstimatedShare">估算贡献占 (实测 + 估算) 的比例，0..1；无速度时为 0。</param>
-/// <param name="AverageToday">今日实测回应的 Σoutput/Σduration；没有实测回应时为 null。</param>
-/// <param name="PeakToday">今日逐秒实测桶的 3 秒滑动平均峰值，与运行期观察到的 live 峰值取大；没有时为 null。</param>
-/// <param name="PeakAtMs">峰值时间（窗口最后一秒的结束时刻，或观察到的 live 峰值时刻）。</param>
-/// <param name="BucketStartMs">最老一个 1 秒桶的起点（整秒 UNIX 毫秒）；最后一桶是 nowMs 所在秒。</param>
-/// <param name="MeasuredOutputBuckets">实测部分按响应区间均摊到每 1 秒桶后的 tokens/s（桶长 1 秒，数值上等于 token 数）。</param>
-/// <param name="EstimatedOutputBuckets">进行中估算（含未收尾回应估算）按时间摊入的 tokens/s。</param>
-/// <param name="Sources">固定按 <see cref="LiveSources.All"/> 顺序给出 codex、dsh 两项。</param>
-public sealed record LiveSpeedFrame(
-    long NowMs,
-    long TodayStartMs,
-    double OutputSpeed,
-    double EstimatedShare,
-    long OutputTokensToday,
-    long InputTokensToday,
-    long RequestsToday,
-    double? AverageToday,
-    double? PeakToday,
-    long? PeakAtMs,
-    int GeneratingAgents,
-    int ToolAgents,
-    bool IsGenerating,
-    long BucketStartMs,
-    IReadOnlyList<double> MeasuredOutputBuckets,
-    IReadOnlyList<double> EstimatedOutputBuckets,
-    IReadOnlyList<LiveSourceFrame> Sources);
-
-/// <summary>单个来源的实时值、今日汇总与 300 秒桶；字段含义与 <see cref="LiveSpeedFrame"/> 相同。</summary>
-public sealed record LiveSourceFrame(
-    string SourceId,
-    double OutputSpeed,
-    double EstimatedShare,
-    long OutputTokensToday,
-    long InputTokensToday,
-    long RequestsToday,
-    double? AverageToday,
-    double? PeakToday,
-    long? PeakAtMs,
-    int GeneratingAgents,
-    int ToolAgents,
-    long BucketStartMs,
-    IReadOnlyList<double> MeasuredOutputBuckets,
-    IReadOnlyList<double> EstimatedOutputBuckets)
+/// <summary>总览、来源和会话使用完全相同的测速口径。数组从旧到新，每桶一秒。</summary>
+public record LiveMeterFrame
 {
+    /// <summary>最近 3 秒合计输出 tok/s，含估算。输入单独按使用量记录时间统计。</summary>
+    public double OutputSpeed { get; init; }
+    public double EstimatedShare { get; init; }
+    public long InputTokensLastMinute { get; init; }
+    public long OutputTokensToday { get; init; }
+    public long InputTokensToday { get; init; }
+    public long RequestsToday { get; init; }
+    /// <summary>全程均速 = 实测总输出 / 请求总耗时，包含首字等待。</summary>
+    public double? AverageToday { get; init; }
+    /// <summary>仅含有可靠首段输出时间的样本，按生成时长加权。</summary>
+    public double? GenerationAverageToday { get; init; }
+    public int GenerationSamplesToday { get; init; }
+    /// <summary>仅由今日已完成的实测响应计算，时间为最佳 3 秒窗口的右端点。</summary>
+    public double? PeakToday { get; init; }
+    public long? PeakAtMs { get; init; }
+    public int GeneratingAgents { get; init; }
+    public int ToolAgents { get; init; }
+    public int WaitingAgents { get; init; }
     public bool IsGenerating => GeneratingAgents > 0;
+    public long BucketStartMs { get; init; }
+    public IReadOnlyList<double> MeasuredOutputBuckets { get; init; } = [];
+    public IReadOnlyList<double> EstimatedOutputBuckets { get; init; } = [];
 }
+
+public sealed record LiveSpeedFrame : LiveMeterFrame
+{
+    public long NowMs { get; }
+    public long TodayStartMs { get; }
+    public IReadOnlyList<LiveSourceFrame> Sources { get; }
+
+    internal LiveSpeedFrame(LiveMeterFrame meter, long nowMs, long todayStartMs,
+        IReadOnlyList<LiveSourceFrame> sources) : base(meter) =>
+        (NowMs, TodayStartMs, Sources) = (nowMs, todayStartMs, sources);
+}
+
+public sealed record LiveSourceFrame : LiveMeterFrame
+{
+    public string SourceId { get; }
+    public IReadOnlyList<LiveSessionFrame> Sessions { get; }
+
+    internal LiveSourceFrame(LiveMeterFrame meter, string sourceId,
+        IReadOnlyList<LiveSessionFrame> sessions) : base(meter) =>
+        (SourceId, Sessions) = (sourceId, sessions);
+}
+
+public sealed record LiveSessionFrame : LiveMeterFrame
+{
+    public LiveAgent Agent { get; }
+    internal LiveSessionFrame(LiveMeterFrame meter, LiveAgent agent) : base(meter) => Agent = agent;
+    public LiveSessionKey Key => new(Agent.SourceId, Agent.Id, Agent.SessionId);
+}
+
+/// <summary>同一日志文件中的不同会话、主会话和子会话各自独立。内部标识不得直接用于展示。</summary>
+public readonly record struct LiveSessionKey(string SourceId, string AgentId, string? SessionId);

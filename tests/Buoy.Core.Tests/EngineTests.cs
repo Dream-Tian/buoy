@@ -149,50 +149,190 @@ public sealed class EngineTests
         Close(100, frame.MeasuredOutputBuckets.Sum());
     }
 
-    [Fact]
-    public void Fallback_uses_same_model_then_same_source_when_agent_has_no_recent()
+    [Theory]
+    [InlineData("codex", "other", "s1", "model-a")]
+    [InlineData("codex", "other", "s1", "other-model")]
+    [InlineData("codex", "agent-a", "other", "model-a")]
+    [InlineData("dsh", "agent-a", "s1", "model-a")]
+    [InlineData("codex", "agent-a", "s1", "model-b")]
+    [InlineData("codex", "agent-a", "s1", null)]
+    public void Estimates_do_not_borrow_other_agents_sessions_sources_or_models(
+        string source, string agent, string session, string? model)
     {
-        var engine = new LiveSpeedEngine();
-        var otherModelSameSource = new[]
+        var responses = Enumerable.Range(0, 11).Select(i =>
         {
-            Response("o1", Now - 21_000, Now - 20_000, 10, agent: "other", model: "shared-model"),
-            Response("o2", Now - 20_000, Now - 19_000, 20, agent: "other", model: "shared-model")
-        };
-        var newAgent = Agent(id: "new", inFlightStart: Now - 2_000, lastLine: Now, model: "shared-model");
-
-        // 自己的近期为 0 条 → 同模型近 30 分钟最多 10 条：30 / 2s = 15 tok/s。
-        var frame = engine.Compute(otherModelSameSource, new[] { newAgent }, Now, Today);
-        Close(10, frame.OutputSpeed); // 15 × 2s ÷ 3s
-        Close(1, frame.EstimatedShare);
-        Close(30, frame.MeasuredOutputBuckets.Sum());
-
-        // 模型不同 → 回退到同来源近 30 分钟（仍是 15 tok/s）。
-        var otherResponse = new[]
-        {
-            Response("o1", Now - 21_000, Now - 20_000, 10, agent: "other", model: "other-model"),
-            Response("o2", Now - 20_000, Now - 19_000, 20, agent: "other", model: "other-model")
-        };
-        var frameSource = engine.Compute(otherResponse, new[] { newAgent }, Now, Today);
-        Close(10, frameSource.OutputSpeed);
+            var end = Now - 30_000 + i * 1_000;
+            return Response($"r{i}", end - 1_000, end, i + 1, source, agent, model, session: session);
+        }).ToArray();
+        var frame = new LiveSpeedEngine().Compute(responses, [Agent(inFlightStart: Now - 3_000)], Now, Today);
+        Close(0, frame.OutputSpeed);
+        Close(0, frame.EstimatedShare);
+        Close(0, frame.EstimatedOutputBuckets.Sum());
+        Close(66, frame.MeasuredOutputBuckets.Sum());
+        Assert.True(frame.IsGenerating);
     }
 
     [Fact]
-    public void Fallback_uses_the_ten_newest_responses_within_thirty_minutes()
+    public void References_skip_newer_samples_from_a_different_model_and_expire_after_ten_minutes()
     {
         var engine = new LiveSpeedEngine();
-        var responses = new List<LiveResponse>();
-        for (var i = 0; i < 11; i++)
+        var responses = new[]
         {
-            var end = Now - 30_000 + i * 1_000;
-            responses.Add(Response($"r{i}", end - 1_000, end, i + 1, agent: "other", model: "shared-model"));
+            Response("r1", Now - 601_000, Now - 600_000, 60),
+            Response("r2", Now - 11_000, Now - 10_000, 500, model: "model-b")
+        };
+        var agent = Agent(inFlightStart: Now - 3_000);
+        Close(60, engine.Compute(responses, [agent], Now, Today).OutputSpeed);
+        Close(0, engine.Compute(responses, [agent], Now + 1, Today).OutputSpeed);
+    }
+
+    [Fact]
+    public void In_flight_sessions_with_the_same_id_in_different_sources_use_only_their_own_references()
+    {
+        var a = Response("a", Now - 12_000, Now - 10_000, 120);
+        var b = a with { SourceId = "dsh", OutputTokens = 80 };
+        var codex = Agent(inFlightStart: Now - 4_000);
+        var dsh = codex with { SourceId = "dsh" };
+        var engine = new LiveSpeedEngine();
+        var frame = engine.Compute([a, b], [codex, codex, dsh], Now, Today);
+        Assert.Equal(2, frame.GeneratingAgents);
+        Close(60, frame.Sources[0].OutputSpeed);
+        Close(40, frame.Sources[1].OutputSpeed);
+        Close(100, frame.OutputSpeed);
+        Close(200.0 / 3, frame.PeakToday);
+        var stalled = engine.Compute([a, b], [codex, dsh with { LastLineMs = Now + 30_000 }], Now + 30_000, Today);
+        Close(40, stalled.OutputSpeed);
+        Close(0, stalled.Sources[0].EstimatedOutputBuckets.Sum());
+        Assert.Equal(1, stalled.WaitingAgents);
+        Assert.Equal(1, stalled.GeneratingAgents);
+    }
+
+    [Fact]
+    public void An_unknown_model_cannot_supply_a_reference_even_to_the_same_session()
+    {
+        var sample = Response("sample", Now - 6_000, Now - 4_000, 120, model: null);
+        var partial = Response("partial", Now - 2_000, Now - 1_000, 1000, model: null, final: false);
+        var frame = new LiveSpeedEngine().Compute([sample, partial], [Agent(inFlightStart: Now - 1_000, model: null)], Now, Today);
+        Close(0, frame.OutputSpeed);
+        Close(0, frame.EstimatedOutputBuckets.Sum());
+        Close(60, frame.AverageToday);
+        Close(40, frame.PeakToday);
+        Assert.Equal(1120, frame.OutputTokensToday);
+    }
+
+    [Fact]
+    public void Parallel_sources_sessions_and_subagents_have_independent_meters()
+    {
+        var a = Response("same", Now - 3_000, Now, 180, input: 1200);
+        var b = a with { Key = "b", AgentId = "child", OutputTokens = 120, InputTokens = 800 };
+        var c = a with { SourceId = "dsh", OutputTokens = 30, InputTokens = 450 };
+        var parent = Agent(phase: LiveAgentPhase.Idle);
+        var child = Agent("child", phase: LiveAgentPhase.Idle) with { IsSubagent = true };
+        var frame = new LiveSpeedEngine().Compute([b, c, a, b], [parent, child, child], Now, Today);
+        Close(110, frame.OutputSpeed);
+        Close(110, frame.PeakToday);
+        Close(330.0 / 9.0, frame.AverageToday);
+        Assert.Equal(2450, frame.InputTokensLastMinute);
+        var codex = frame.Sources[0];
+        Close(100, codex.OutputSpeed);
+        Close(50, codex.AverageToday);
+        Assert.Equal(2000, codex.InputTokensLastMinute);
+        Assert.Equal(2, codex.Sessions.Count);
+        var sub = codex.Sessions.Single(s => s.Agent.IsSubagent);
+        Close(40, sub.OutputSpeed);
+        Close(40, sub.PeakToday);
+        Close(120, sub.MeasuredOutputBuckets.Sum());
+        Assert.Equal(800, sub.InputTokensLastMinute);
+        Close(60, codex.Sessions.Single(s => !s.Agent.IsSubagent).OutputSpeed);
+        Close(10, Assert.Single(frame.Sources[1].Sessions).OutputSpeed);
+    }
+
+    [Fact]
+    public void Input_TPM_is_a_rolling_minute_of_usage_not_an_output_or_daily_total()
+    {
+        var engine = new LiveSpeedEngine();
+        var now = Today + 10_000;
+        var recent = Response("recent", end: now, input: 500, cached: 400);
+        var responses = new[]
+        {
+            Response("old", end: now - 60_000, input: 999),
+            Response("previousDay", end: now - 59_999, input: 100),
+            recent, recent, Response("future", end: now + 1, input: 50)
+        };
+        var frame = engine.Compute(responses, [], now, Today);
+        Assert.Equal(600, frame.InputTokensLastMinute);
+        Assert.Equal(500, frame.InputTokensToday);
+        Close(0, frame.OutputSpeed);
+        Assert.Equal(550, engine.Compute(responses, [], now + 1, Today).InputTokensLastMinute);
+        Assert.Equal(0, engine.Compute(responses, [], now + 60_001, Today).InputTokensLastMinute);
+    }
+
+    [Fact]
+    public void Silent_agent_estimates_fade_then_wait_and_never_raise_the_measured_peak()
+    {
+        var engine = new LiveSpeedEngine();
+        var response = Response(start: Now - 11_000, end: Now - 10_000, output: 60);
+        var agent = Agent(inFlightStart: Now - 8_000);
+        foreach (var (seconds, expected) in new[] { (0, 60), (10, 60), (20, 30), (30, 0), (120, 0), (301, 0) })
+        {
+            var frame = engine.Compute([response], [agent], Now + seconds * 1000, Today);
+            Close(expected, frame.OutputSpeed);
+            Close(20, frame.PeakToday);
+            Close(20, frame.Sources[0].PeakToday);
+            Close(20, Assert.Single(frame.Sources[0].Sessions).PeakToday);
+            Assert.Equal(seconds < 30, frame.IsGenerating);
+            Assert.Equal(seconds is >= 30 and <= 300 ? 1 : 0, frame.WaitingAgents);
+            if (seconds >= 30) Close(0, frame.EstimatedOutputBuckets.Sum());
         }
+        var completed = Response("done", Now - 8_000, Now + 120_000, 1280);
+        var done = engine.Compute([response, completed], [], Now + 120_000, Today);
+        Close(10, done.OutputSpeed);
+        Close(0, done.EstimatedShare);
+        Close(20, done.PeakToday);
+        Close(new LiveSpeedEngine().Compute([response, completed], [], Now + 120_000, Today).PeakToday, done.PeakToday);
+    }
 
-        var newAgent = Agent(id: "new", inFlightStart: Now - 1_000, lastLine: Now, model: "shared-model");
-        var frame = engine.Compute(responses, new[] { newAgent }, Now, Today);
+    [Fact]
+    public void Generation_average_uses_only_plausible_first_content_times_and_weights_by_duration()
+    {
+        var engine = new LiveSpeedEngine();
+        var r = Response(start: Now - 10_000, output: 200, firstContent: Now - 2_000);
+        var frame = engine.Compute([r], [], Now, Today);
+        Close(20, frame.AverageToday);
+        Close(100, frame.GenerationAverageToday);
+        var next = engine.Compute([r, r with { Key = "b", FirstContentMs = Now - 1000, OutputTokens = 40 },
+            r with { Key = "c", FirstContentMs = null }, r with { Key = "d", FirstContentMs = Now - 11_000 },
+            r with { Key = "e", FirstContentMs = Now - 100 }, r with { Key = "f", Final = false },
+            r with { Key = "g", FirstContentMs = Now + 1 }], [], Now, Today);
+        Assert.Equal(2, next.GenerationSamplesToday);
+        Close(80, next.GenerationAverageToday);
+        Close(80, next.Sources[0].GenerationAverageToday);
+        Close(80, Assert.Single(next.Sources[0].Sessions).GenerationAverageToday);
+        Assert.Null(engine.Compute([r with { FirstContentMs = Now }], [], Now, Today).GenerationAverageToday);
+    }
 
-        // 最近 10 条是 i=1..10：Σoutput=65，Σduration=10s → 6.5 tok/s；1s 估算 → 6.5/3。
-        Close(65.0 / 10.0 / 3.0, frame.OutputSpeed);
-        Close(1, frame.EstimatedShare);
+    [Fact]
+    public void Peak_uses_precise_window_edges_and_overlapping_measurements()
+    {
+        var a = Response("a", Now - 3_500, Now - 500, 300);
+        var b = Response("b", Now - 1_500, Now - 500, 90, source: "dsh");
+        var frame = new LiveSpeedEngine().Compute([a, b], [], Now, Today);
+        Close(130, frame.PeakToday);
+        Assert.Equal(Now - 500, frame.PeakAtMs);
+        Close(100, frame.Sources[0].PeakToday);
+        Close(30, frame.Sources[1].PeakToday);
+    }
+
+    [Fact]
+    public void Midnight_clips_the_peak_but_keeps_the_full_live_window_and_request_average()
+    {
+        var r = Response("r", Today - 2_000, Today + 1_000, 300);
+        var frame = new LiveSpeedEngine().Compute([r], [], Today + 1_000, Today);
+        Close(100, frame.OutputSpeed);
+        Close(100, frame.AverageToday);
+        Close(100.0 / 3, frame.PeakToday);
+        Assert.Equal(Today + 1_000, frame.PeakAtMs);
+        Assert.Equal(300, frame.OutputTokensToday);
     }
 
     [Fact]
@@ -320,20 +460,24 @@ public sealed class EngineTests
     }
 
     [Fact]
-    public void New_day_resets_the_observed_live_peak_but_same_day_keeps_it()
+    public void Day_cache_tracks_corrections_removed_sources_and_day_boundaries()
     {
         var engine = new LiveSpeedEngine();
         var response = Response(start: Now - 3_000, end: Now, output: 300);
         var first = engine.Compute(new[] { response }, Array.Empty<LiveAgent>(), Now, Today);
         Close(100, first.PeakToday);
 
-        // 同一日再算一次，即使输入为空（真实调用里是快照变化），此前观察到的峰值仍应保留。
-        var sameDay = engine.Compute(Array.Empty<LiveResponse>(), Array.Empty<LiveAgent>(), Now + 1_000, Today);
+        var snapshot = new[] { response };
+        var sameDay = engine.Compute(snapshot, [], Now + 1_000, Today);
         Close(100, sameDay.PeakToday);
+        snapshot[0] = response with { OutputTokens = 45 };
+        Close(15, engine.Compute(snapshot, [], Now + 2_000, Today).PeakToday);
+        Assert.Null(engine.Compute([], [], Now + 3_000, Today).PeakToday);
+        Close(15, engine.Compute(snapshot, [], Now + 4_000, Today).PeakToday);
 
         // 新日界线开始：旧日期的峰值不应泄漏。
         var nextDayStart = Today + 24 * 60 * 60_000;
-        var nextDay = engine.Compute(Array.Empty<LiveResponse>(), Array.Empty<LiveAgent>(), nextDayStart + 1_000, nextDayStart);
+        var nextDay = engine.Compute(snapshot, [], nextDayStart + 1_000, nextDayStart);
         Assert.Null(nextDay.AverageToday);
         Assert.Null(nextDay.PeakToday);
         Assert.Null(nextDay.PeakAtMs);

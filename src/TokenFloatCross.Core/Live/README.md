@@ -25,8 +25,7 @@ var frame = engine.Compute(result.Responses, result.Agents, nowMs, LiveTime.Loca
 `ClearAndRefreshAsync` 都有同样的两个重载。
 
 - `RefreshAsync` 在 thread pool 上做文件 I/O，内部用信号量串行化；同一时刻保留一个未完成的调用即可（UI 0.5 s 定时器）。
-- `Compute` 同步、无 I/O；同一个 `LiveSpeedEngine` 不要并发调用。它只保存「今日运行期 live 峰值」，
-  切换 `todayStartMs` 自动重置，也可调用 `Reset()`。
+- `Compute` 同步计算，不读文件。同一实例按顺序调用。响应快照未变化时复用今日统计，仍按当前时钟更新曲线、输入 TPM 和进行中的估算。跨日、响应修正、时钟回拨或未来记录到达时会重新计算。调用 `Reset()` 可清除缓存。
 - 用 `LiveTime.LocalDayStartMs(nowMs)` 算本地零点；不要用 `DateTimeOffset.Now.Offset` 拼零点（DST 日可能差一小时）。
 - 返回的 `IReadOnlyList` 都是一次性快照（数组）。
 
@@ -72,21 +71,15 @@ public sealed class LiveSpeedEngine {
     public void Reset();
 }
 
-public sealed record LiveSpeedFrame(
-    long NowMs, long TodayStartMs, double OutputSpeed, double EstimatedShare,
-    long OutputTokensToday, long InputTokensToday, long RequestsToday,
-    double? AverageToday, double? PeakToday, long? PeakAtMs,
-    int GeneratingAgents, int ToolAgents, bool IsGenerating, long BucketStartMs,
-    IReadOnlyList<double> MeasuredOutputBuckets, IReadOnlyList<double> EstimatedOutputBuckets,
-    IReadOnlyList<LiveSourceFrame> Sources);
-
-public sealed record LiveSourceFrame(
-    string SourceId, double OutputSpeed, double EstimatedShare,
-    long OutputTokensToday, long InputTokensToday, long RequestsToday,
-    double? AverageToday, double? PeakToday, long? PeakAtMs,
-    int GeneratingAgents, int ToolAgents, long BucketStartMs,
-    IReadOnlyList<double> MeasuredOutputBuckets, IReadOnlyList<double> EstimatedOutputBuckets);
 ```
+
+以下三层均继承 `LiveMeterFrame`，共用同一组速度、用量与曲线字段。
+
+| 层级 | 类型 | 附加字段 |
+| --- | --- | --- |
+| 总览 | `LiveSpeedFrame` | `NowMs`、`TodayStartMs`、`Sources` |
+| 来源 | `LiveSourceFrame` | `SourceId`、`Sessions` |
+| 会话 | `LiveSessionFrame` | `Agent`、`Key`（来源、文件身份、会话 ID） |
 
 - `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`。
   `LiveSourceInfo`（`LiveSources.Catalog`）带显示名、固定画刷键和设置页的目录提示。没有数据的来源也要给零值，
@@ -94,10 +87,11 @@ public sealed record LiveSourceFrame(
 - `BucketStartMs` 是 300 个 1 秒桶中最老一桶的起点（整秒 Unix ms），最后一个是 `nowMs / 1000` 所在的秒。
   桶值单位是 **tokens / 秒**（桶长 1 秒，所以数值上等于该秒的 token 数），`oldest → newest`。
 - `OutputSpeed = (measured + estimated) tokens / 3s`；`EstimatedShare` ∈ [0,1]；无速度时为 0。
-- `IsGenerating` = `GeneratingAgents > 0`。`ToolAgents` 是有活动工具调用的会话；两者都受 300 秒 stale 规则约束。
-- `AverageToday = Σoutput / Σduration(measured, 今天)`，没有实测为 `null`。
-- `PeakToday = max(今日逐秒实测桶的 3 秒滑动平均, 运行期观察到的 live 峰值)`；`PeakAtMs` 取窗口末秒的结束时刻或
-  观察到 live 峰值的 now。没有实测且没有 live 峰值为 `null`。
+- `InputTokensLastMinute` 为 `(nowMs - 60000, nowMs]` 内按 `EndMs` 记录的输入量（含缓存）。按分钟滚动，可跨午夜。日志可能到请求结束才给出用量，因此不能推断输入处理耗时。
+- `IsGenerating` 由 `GeneratingAgents > 0` 判定，静默满 30 秒的生成会话转入 `WaitingAgents`。工具调用单独计入 `ToolAgents`。最后一行超过 300 秒后视为空闲。
+- `AverageToday` 是今日有效实测总输出除以请求总耗时，含首字等待。并行时请求时长逐条累加，表盘则按同一时间窗累加各会话的输出。
+- `GenerationAverageToday` 只统计首段时间位于请求内且距结束至少 500 ms 的实测响应，用这些响应的总输出除以首段至完成的总时长。`GenerationSamplesToday` 为有效样本数。缺少样本时均速为 `null`。
+- `PeakToday` 只用今日完成的实测响应，按毫秒时间戳求日内任意 3 秒窗口的最大平均输出。跨日请求只计午夜后的重叠部分。`PeakAtMs` 是最佳窗口结束时刻。估算不会抬高峰值。
 - `RequestsToday` 统计 `EndMs >= todayStart` 的去重响应数量（包括无有效区间的）；`OutputTokensToday` / `InputTokensToday`
   同样按 EndMs 归日。Input 已包含缓存（Codex `input_tokens`；DSH `inputTokens + cacheRead + cacheWrite`；
   Claude `input + cacheCreation + cacheRead`；Gemini `input + tool`；OpenCode `input + cache.read + cache.write` 等，
@@ -110,12 +104,9 @@ public sealed record LiveSourceFrame(
 - 有效测速区间：`StartMs != null && EndMs >= StartMs && EndMs - StartMs <= 15min`；
   不足 500ms 时把起点移到 `EndMs - 500ms` 再算。无效区间的响应用量照算，但不参与速度。
 - measured：`Final && 有效区间`；`Final == false` 的未收尾 usage 只按参考速度估计并计入估算。
-- 单条实测速度 = `OutputTokens / 有效时长秒`，包含首字等待；近期参考速度不取每条速度的平均，而是
-  `Σoutput / Σduration`：该 Agent 近 10 分钟最多 3 条实测；没有就同模型近 30 分钟最多 10 条，再同来源近 30 分钟最多 10 条。
-- 3 秒窗口 `[now-3000, now]`：实测按区间重叠比例摊入；进行中（`Phase == Generating`，`InFlightStartMs != null`，
-  `now - LastLineMs <= 300s`）的 Agent 从 `max(InFlightStartMs, 该 Agent 最新 EndMs)` 起按参考速度估算，避免重复。
-- 今日峰值是逐秒实测桶（覆盖整天）的 3 桶滑动平均最大值，再与运行期实测的 live 峰值取大。
-- Engine 也会按 `Key` 去重（保留先出现的），即使 Reader 已经全局去重。
+- 单条实测速度为输出除以有效时长，包含首字等待。参考速度用同来源、同会话、同模型最近 10 分钟最多 3 条实测的总输出除以总时长。模型未知或没有样本时不估算。
+- 3 秒窗口按响应区间与窗口重叠的时长计入。进行中会话从 `max(InFlightStartMs, 本会话最新 EndMs)` 起估算，避免重复。无新日志 10 秒后线性衰减，满 30 秒停止估算。完成后由实测值替换。
+- 引擎在来源内按 `Key` 去重，保留先出现的记录。不同来源的会话互不借用参考速度。
 
 ## 来源与解析器
 

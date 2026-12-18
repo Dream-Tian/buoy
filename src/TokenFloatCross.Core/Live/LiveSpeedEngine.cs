@@ -1,722 +1,316 @@
 namespace Buoy.Live;
 
 /// <summary>
-/// Buoy 的实时速度引擎（参考 Agent Speed METRICS 3.3 / 6.2 / 6.3 / 6.5 / 6.6 的 Buoy 子集）。
-/// 只做纯计算，不读文件、不依赖 UI；调用方每次显式传 nowMs / todayStartMs。
+/// 单线程使用。按来源和会话隔离参考样本；只在快照、日界线或可见响应发生变化时重建今日统计。
 /// </summary>
-/// <remarks>
-/// 线程约定：一个实例不应被多个线程同时调用 <see cref="Compute"/> 或 <see cref="Reset"/>。
-/// 类内只保留「今日运行期观察到的 live 峰值」；其余都从传入的快照重算，因此重放同一输入是确定性的。
-/// </remarks>
 public sealed class LiveSpeedEngine
 {
     public const long WindowMs = 3_000;
     public const int HistorySeconds = 300;
     public const long RecentWindowMs = 10 * 60_000;
-    public const long FallbackWindowMs = 30 * 60_000;
-    public const long StaleMs = 300_000;
+    public const long FallbackWindowMs = 30 * 60_000; // Reader 跨午夜保留的日志范围
     public const long MaxIntervalMs = 15 * 60_000;
     public const long MinDurationMs = 500;
     public const int RecentCount = 3;
-    public const int FallbackCount = 10;
+    public const long FadeAfterMs = 10_000;
+    public const long WaitAfterMs = 30_000;
 
-    private static readonly string[] SourceIds = LiveSources.All.ToArray();
-    private static readonly Dictionary<string, int> SourceIndexById =
-        SourceIds.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index, StringComparer.Ordinal);
-    private static readonly int SourceCount = SourceIds.Length;
+    private Snapshot? _snapshot;
 
-    private long _peakDayStartMs = long.MinValue;
-    private double? _livePeakOutput;
-    private long? _livePeakAtMs;
-    private readonly double?[] _sourceLivePeakOutput = new double?[SourceCount];
-    private readonly long?[] _sourceLivePeakAtMs = new long?[SourceCount];
+    public void Reset() => _snapshot = null;
 
-    /// <summary>丢掉运行期的今日峰值（切换日界线时也会自动重置）。</summary>
-    public void Reset()
-    {
-        _peakDayStartMs = long.MinValue;
-        _livePeakOutput = null;
-        _livePeakAtMs = null;
-        Array.Clear(_sourceLivePeakOutput);
-        Array.Clear(_sourceLivePeakAtMs);
-    }
-
-    /// <summary>
-    /// 根据当前的响应快照与 agent 状态算出一帧。传入的列表可为任意顺序；同 Key 重复项只取第一个。
-    /// </summary>
-    public LiveSpeedFrame Compute(
-        IReadOnlyList<LiveResponse> responses,
-        IReadOnlyList<LiveAgent> agents,
-        long nowMs,
-        long todayStartMs)
+    public LiveSpeedFrame Compute(IReadOnlyList<LiveResponse> responses, IReadOnlyList<LiveAgent> agents,
+        long nowMs, long todayStartMs)
     {
         ArgumentNullException.ThrowIfNull(responses);
         ArgumentNullException.ThrowIfNull(agents);
 
-        if (_peakDayStartMs != todayStartMs)
-        {
-            Reset();
-            _peakDayStartMs = todayStartMs;
-        }
+        if (_snapshot is null || !_snapshot.Matches(responses, nowMs, todayStartMs))
+            _snapshot = new Snapshot(responses, nowMs, todayStartMs);
 
-        // 1) 去重并按时间过滤：Key 先到先得；已结束时间晚于 nowMs 的响应本轮还不算。
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        var eligible = new List<LiveResponse>(responses.Count);
-        foreach (var response in responses)
-        {
-            if (string.IsNullOrEmpty(response.Key) || !seenKeys.Add(response.Key))
-            {
-                continue;
-            }
-
-            if (response.EndMs > nowMs)
-            {
-                continue;
-            }
-
-            eligible.Add(response);
-        }
-
-        var latestEndByAgent = new Dictionary<string, long>(StringComparer.Ordinal);
-        var todayResponses = new List<LiveResponse>();
-        foreach (var response in eligible)
-        {
-            if (response.EndMs >= todayStartMs)
-            {
-                todayResponses.Add(response);
-            }
-
-            if (!latestEndByAgent.TryGetValue(response.AgentId, out var latest) || response.EndMs > latest)
-            {
-                latestEndByAgent[response.AgentId] = response.EndMs;
-            }
-        }
-
-        // 2) 有效区间与 measured / unfinalized 分类。
-        var measured = new List<SpeedSample>();
-        var unmeasured = new List<SpeedSample>();
-        foreach (var response in eligible)
-        {
-            if (!TryGetSpeedInterval(response, out var effectiveStartMs, out var durationMs))
-            {
-                continue;
-            }
-
-            var sample = new SpeedSample(response, effectiveStartMs, durationMs);
-            if (response.Final)
-            {
-                measured.Add(sample);
-            }
-            else
-            {
-                unmeasured.Add(sample);
-            }
-        }
-
-        // 新的在前；同 EndMs 按 Key 排序，保证“最近 N 条”的选取稳定。
-        measured.Sort(static (a, b) =>
-        {
-            var byEnd = b.Response.EndMs.CompareTo(a.Response.EndMs);
-            return byEnd != 0 ? byEnd : string.CompareOrdinal(a.Response.Key, b.Response.Key);
-        });
-
-        // 3) 近期参考速度：先每 agent 近 10 分钟最多 3 条；再用同模型/同来源回退。
-        var recentByAgent = BuildRecentSpeeds(measured, nowMs);
-
-        // 4) 3 秒窗口的实测贡献 + 历史桶（总、各来源）。
-        var windowStart = nowMs - WindowMs;
-        var windowSeconds = WindowMs / 1000.0;
-        var lastSecond = FloorDiv(nowMs, 1000);
-        var firstSecond = lastSecond - HistorySeconds + 1;
-        var bucketStartMs = firstSecond * 1000;
-
-        var measuredBuckets = new double[HistorySeconds];
-        var estimatedBuckets = new double[HistorySeconds];
-        var sourceMeasuredBuckets = CreateSourceArrays();
-        var sourceEstimatedBuckets = CreateSourceArrays();
-
-        double measuredTokens = 0;
-        double estimatedTokens = 0;
-        var sourceMeasuredTokens = new double[SourceCount];
-        var sourceEstimatedTokens = new double[SourceCount];
-
-        foreach (var sample in measured)
-        {
-            var overlap = Overlap(windowStart, nowMs, sample.EffectiveStartMs, sample.EffectiveEndMs);
-            var sourceIndex = SourceIndex(sample.Response.SourceId);
-            if (overlap > 0)
-            {
-                var output = NonNegative(sample.Response.OutputTokens);
-                var share = (double)overlap / sample.DurationMs;
-                var tokens = output * share;
-                measuredTokens += tokens;
-                if (sourceIndex >= 0)
-                {
-                    sourceMeasuredTokens[sourceIndex] += tokens;
-                }
-            }
-
-            AddIntervalToBuckets(
-                sample.Response.OutputTokens,
-                sample.EffectiveStartMs,
-                sample.EffectiveEndMs,
-                sample.DurationMs,
-                firstSecond,
-                lastSecond,
-                measuredBuckets,
-                sourceIndex >= 0 ? sourceMeasuredBuckets[sourceIndex] : null);
-        }
-
-        var estimates = new List<EstimateRange>();
-
-        // 未收尾但有有效区间的 usage：时间是真的，token 数不是最终值，按参考速度估计（参考 6.3）。
-        foreach (var sample in unmeasured)
-        {
-            var reference = LookupReferenceSpeed(sample.Response.AgentId, sample.Response.Model, sample.Response.SourceId,
-                recentByAgent, measured, nowMs);
-            if (reference is not { } speed)
-            {
-                continue;
-            }
-
-            var overlap = Overlap(windowStart, nowMs, sample.EffectiveStartMs, sample.EffectiveEndMs);
-            if (overlap <= 0)
-            {
-                continue;
-            }
-
-            var tokens = speed * overlap / 1000.0;
-            estimatedTokens += tokens;
-            var sourceIndex = SourceIndex(sample.Response.SourceId);
-            if (sourceIndex >= 0)
-            {
-                sourceEstimatedTokens[sourceIndex] += tokens;
-            }
-
-            estimates.Add(new EstimateRange(sample.EffectiveStartMs, sample.EffectiveEndMs, speed, sample.Response.SourceId));
-        }
-
-        // 5) 正在生成中的 agent：用近期实测/回退速度估算，并从「自身最近 endMs」之后开始，
-        //    避免与该 agent 仍在流式写入的回应重复计数（参考 6.3）。
-        var seenAgents = new HashSet<string>(StringComparer.Ordinal);
-        int generating = 0;
-        int tools = 0;
-        var generatingBySource = new int[SourceCount];
-        var toolsBySource = new int[SourceCount];
+        var total = new Meter(nowMs);
+        var sources = new Dictionary<string, Meter>();
+        var sessions = new Dictionary<string, List<LiveSessionFrame>>();
+        var seen = new HashSet<LiveSessionKey>();
         foreach (var agent in agents)
         {
-            if (!seenAgents.Add(agent.Id))
-            {
-                continue;
-            }
-
-            var effectivePhase = agent.EffectivePhase(nowMs);
-            if (effectivePhase == LiveAgentPhase.Idle)
-            {
-                continue;
-            }
-
-            var sourceIndex = SourceIndex(agent.SourceId);
-            if (effectivePhase == LiveAgentPhase.Tools)
-            {
-                tools++;
-                if (sourceIndex >= 0)
-                {
-                    toolsBySource[sourceIndex]++;
-                }
-
-                continue;
-            }
-
-            generating++;
-            if (sourceIndex >= 0)
-            {
-                generatingBySource[sourceIndex]++;
-            }
-
-            if (agent.InFlightStartMs is not { } inFlightStartMs || agent.LastLineMs is not { } lastLineMs
-                || nowMs - lastLineMs > StaleMs)
-            {
-                continue;
-            }
-
-            var reference = LookupReferenceSpeed(agent.Id, agent.Model, agent.SourceId, recentByAgent, measured, nowMs);
-            if (reference is not { } speed)
-            {
-                continue;
-            }
-
-            var estimateStart = inFlightStartMs;
-            if (latestEndByAgent.TryGetValue(agent.Id, out var latestEnd) && latestEnd > estimateStart)
-            {
-                estimateStart = latestEnd;
-            }
-
-            if (estimateStart > nowMs)
-            {
-                continue;
-            }
-
-            var overlap = Overlap(windowStart, nowMs, estimateStart, nowMs);
-            if (overlap > 0)
-            {
-                var tokens = speed * overlap / 1000.0;
-                estimatedTokens += tokens;
-                if (sourceIndex >= 0)
-                {
-                    sourceEstimatedTokens[sourceIndex] += tokens;
-                }
-            }
-
-            estimates.Add(new EstimateRange(estimateStart, nowMs, speed, agent.SourceId));
+            var id = LiveSources.Normalize(agent.SourceId);
+            var key = new LiveSessionKey(id, agent.Id, agent.SessionId);
+            if (!seen.Add(key)) continue;
+            var data = _snapshot.Sessions.GetValueOrDefault(key);
+            if (data is null && !agent.IsActive(nowMs)) continue;
+            AddSession(agent.SourceId == id ? agent : agent with { SourceId = id }, data);
         }
 
-        // 估算段摊入历史桶（总与来源）；以估算起点到 now 的区间为准。
-        foreach (var estimate in estimates)
+        // 已完成的会话可能没有对应的实时状态，仍要能查看它的用量和曲线。
+        foreach (var (key, data) in _snapshot.Sessions)
         {
-            var sourceIndex = SourceIndex(estimate.SourceId);
-            AddEstimateToBuckets(
-                estimate,
-                firstSecond,
-                lastSecond,
-                estimatedBuckets,
-                sourceIndex >= 0 ? sourceEstimatedBuckets[sourceIndex] : null);
+            if (seen.Contains(key)) continue;
+            var last = data.Responses[0];
+            AddSession(new LiveAgent(key.AgentId, key.SourceId, key.SessionId, last.Model,
+                LiveAgentPhase.Idle, null, last.EndMs, null, false), data);
         }
 
-        var totalTokens = measuredTokens + estimatedTokens;
-        var outputSpeed = totalTokens / windowSeconds;
-        var estimatedShare = totalTokens > 0 ? estimatedTokens / totalTokens : 0;
+        var frames = LiveSources.All.Select(id => new LiveSourceFrame(
+            (sources.GetValueOrDefault(id) ?? new Meter(nowMs)).Build(_snapshot.Sources.GetValueOrDefault(id)),
+            id, sessions.GetValueOrDefault(id) ?? [])).ToArray();
+        return new LiveSpeedFrame(total.Build(_snapshot.Total), nowMs, todayStartMs, frames);
 
-        var sourceFrames = new List<LiveSourceFrame>(SourceIds.Length);
-        for (var i = 0; i < SourceIds.Length; i++)
+        void AddSession(LiveAgent agent, SessionData? data)
         {
-            var sourceTotal = sourceMeasuredTokens[i] + sourceEstimatedTokens[i];
-            var sourceSpeed = sourceTotal / windowSeconds;
-            var sourceShare = sourceTotal > 0 ? sourceEstimatedTokens[i] / sourceTotal : 0;
-            sourceFrames.Add(BuildSourceFrame(i, sourceSpeed, sourceShare, todayResponses, measured, firstSecond, lastSecond,
-                sourceMeasuredBuckets[i], sourceEstimatedBuckets[i], generatingBySource[i], toolsBySource[i], nowMs));
-        }
-
-        // 6) 今日汇总（按来源与总体）：所有响应（包括无效区间、未收尾）都计入用量和请求数。
-        long outputToday = 0, inputToday = 0, requestsToday = 0;
-        var sourceOutputToday = new long[SourceCount];
-        var sourceInputToday = new long[SourceCount];
-        var sourceRequestsToday = new long[SourceCount];
-        foreach (var response in todayResponses)
-        {
-            var output = NonNegative(response.OutputTokens);
-            var input = NonNegative(response.InputTokens);
-            outputToday += output;
-            inputToday += input;
-            requestsToday++;
-            var sourceIndex = SourceIndex(response.SourceId);
-            if (sourceIndex >= 0)
+            var id = agent.SourceId;
+            var meter = new Meter(nowMs);
+            meter.Read(agent, data?.Responses ?? []);
+            if (!sources.TryGetValue(id, out var source))
             {
-                sourceOutputToday[sourceIndex] += output;
-                sourceInputToday[sourceIndex] += input;
-                sourceRequestsToday[sourceIndex]++;
+                sources[id] = source = new Meter(nowMs);
+                sessions[id] = [];
             }
-        }
 
-        // measured 的今日平均与逐秒桶峰值（只统计今天结束的实测回应）。
-        var measuredToday = measured.Where(s => s.Response.EndMs >= todayStartMs).ToList();
-        var averageToday = measuredToday.Count > 0
-            ? measuredToday.Sum(s => (double)NonNegative(s.Response.OutputTokens))
-              / measuredToday.Sum(s => s.DurationMs / 1000.0)
-            : (double?)null;
-
-        var dayFirstSecond = FloorDiv(todayStartMs, 1000);
-        var dayLength = lastSecond >= dayFirstSecond ? checked((int)(lastSecond - dayFirstSecond + 1)) : 0;
-        var dayBuckets = ComputeDayPeaksRaw(measuredToday, dayFirstSecond, dayLength);
-        var totalMeasuredPeak = ComputeDayPeak(dayBuckets.Total, dayFirstSecond);
-        var sourceMeasuredPeaks = new (double Peak, long? At)[SourceCount];
-        if (dayLength > 0)
-        {
-            for (var i = 0; i < SourceCount; i++)
-            {
-                sourceMeasuredPeaks[i] = ComputeDayPeak(dayBuckets.Sources[i], dayFirstSecond);
-            }
-        }
-
-        // 7) 观察到的 live 峰值（运行期才有，重启后从实测桶里取）。用它补足「3 秒窗口之前看不到的今日峰值」。
-        if (outputSpeed > 0 && (_livePeakOutput is null || outputSpeed > _livePeakOutput.Value))
-        {
-            _livePeakOutput = outputSpeed;
-            _livePeakAtMs = nowMs;
-        }
-
-        for (var i = 0; i < SourceIds.Length; i++)
-        {
-            var sourceSpeed = sourceFrames[i].OutputSpeed;
-            if (sourceSpeed > 0 && (_sourceLivePeakOutput[i] is null || sourceSpeed > _sourceLivePeakOutput[i]!.Value))
-            {
-                _sourceLivePeakOutput[i] = sourceSpeed;
-                _sourceLivePeakAtMs[i] = nowMs;
-            }
-        }
-
-        var (peakToday, peakAtMs) = CombinePeak(
-            measuredToday.Count > 0 ? totalMeasuredPeak.Peak : null,
-            totalMeasuredPeak.At,
-            _livePeakOutput,
-            _livePeakAtMs);
-
-        var finalSources = new List<LiveSourceFrame>(SourceIds.Length);
-        for (var i = 0; i < SourceIds.Length; i++)
-        {
-            var frame = sourceFrames[i];
-            var hasMeasured = measuredToday.Any(s => SourceIndex(s.Response.SourceId) == i);
-            var measuredPeak = hasMeasured
-                ? sourceMeasuredPeaks[i].Peak
-                : (double?)null;
-            var sourcePeak = CombinePeak(measuredPeak, sourceMeasuredPeaks[i].At,
-                _sourceLivePeakOutput[i], _sourceLivePeakAtMs[i]);
-
-            finalSources.Add(frame with
-            {
-                OutputTokensToday = sourceOutputToday[i],
-                InputTokensToday = sourceInputToday[i],
-                RequestsToday = sourceRequestsToday[i],
-                AverageToday = BuildAverage(measuredToday, i),
-                PeakToday = sourcePeak.Peak,
-                PeakAtMs = sourcePeak.At,
-                MeasuredOutputBuckets = sourceMeasuredBuckets[i],
-                EstimatedOutputBuckets = sourceEstimatedBuckets[i],
-                GeneratingAgents = generatingBySource[i],
-                ToolAgents = toolsBySource[i],
-                BucketStartMs = bucketStartMs
-            });
-        }
-
-        return new LiveSpeedFrame(
-            nowMs,
-            todayStartMs,
-            outputSpeed,
-            estimatedShare,
-            outputToday,
-            inputToday,
-            requestsToday,
-            averageToday,
-            peakToday,
-            peakAtMs,
-            generating,
-            tools,
-            generating > 0,
-            bucketStartMs,
-            measuredBuckets,
-            estimatedBuckets,
-            finalSources);
-
-        LiveSourceFrame BuildSourceFrame(
-            int sourceIndex,
-            double sourceSpeed,
-            double sourceShare,
-            List<LiveResponse> today,
-            List<SpeedSample> measuredSamples,
-            long firstSecond,
-            long lastSecond,
-            double[] sourceMeasured,
-            double[] sourceEstimated,
-            int sourceGenerating,
-            int sourceTools,
-            long now)
-        {
-            return new LiveSourceFrame(
-                SourceIds[sourceIndex],
-                sourceSpeed,
-                sourceShare,
-                0,
-                0,
-                0,
-                null,
-                null,
-                null,
-                sourceGenerating,
-                sourceTools,
-                0,
-                sourceMeasured,
-                sourceEstimated);
+            sessions[id].Add(new LiveSessionFrame(meter.Build(data?.Day), agent));
+            source.Merge(meter);
+            total.Merge(meter);
         }
     }
 
-    private (double? Peak, long? At) CombinePeak(double? bucketPeak, long? bucketAt, double? livePeak, long? liveAt)
+    private sealed record SessionData(LiveResponse[] Responses, LiveMeterFrame Day);
+
+    private sealed class Snapshot
     {
-        if (bucketPeak is null && livePeak is null)
-        {
-            return (null, null);
-        }
+        private readonly LiveResponse[] _responses;
+        private readonly long _dayStart, _builtAt;
+        private readonly long _nextEnd = long.MaxValue;
+        public LiveMeterFrame Total { get; }
+        public Dictionary<string, LiveMeterFrame> Sources { get; }
+        public Dictionary<LiveSessionKey, SessionData> Sessions { get; } = new();
 
-        if (livePeak is { } live && (bucketPeak is null || live > bucketPeak.Value))
-        {
-            return (live, liveAt);
-        }
+        public bool Matches(IReadOnlyList<LiveResponse> responses, long now, long dayStart) =>
+            _dayStart == dayStart && now >= _builtAt && now < _nextEnd
+            && _responses.Length == responses.Count && _responses.SequenceEqual(responses);
 
-        return (bucketPeak, bucketAt);
-    }
-
-    private static double? BuildAverage(List<SpeedSample> measuredToday, int sourceIndex)
-    {
-        double output = 0;
-        double seconds = 0;
-        var count = 0;
-        foreach (var sample in measuredToday)
+        public Snapshot(IReadOnlyList<LiveResponse> responses, long now, long dayStart)
         {
-            if (SourceIndex(sample.Response.SourceId) != sourceIndex)
+            _builtAt = now;
+            _dayStart = dayStart;
+            _responses = responses.ToArray();
+            var seen = new HashSet<(string Source, string Key)>();
+            var grouped = new Dictionary<LiveSessionKey, List<LiveResponse>>();
+            foreach (var r in _responses)
             {
-                continue;
-            }
-
-            output += NonNegative(sample.Response.OutputTokens);
-            seconds += sample.DurationMs / 1000.0;
-            count++;
-        }
-
-        return count > 0 && seconds > 0 ? output / seconds : null;
-    }
-
-    /// <summary>返回总体与每个来源的逐秒桶；数组长度是今天的秒数。</summary>
-    private static (double[] Total, double[][] Sources) ComputeDayPeaksRaw(
-        List<SpeedSample> measuredToday, long dayFirstSecond, int dayLength)
-    {
-        var total = new double[dayLength];
-        var arrays = new double[SourceCount][];
-        for (var i = 0; i < SourceCount; i++)
-        {
-            arrays[i] = new double[dayLength];
-        }
-
-        foreach (var sample in measuredToday)
-        {
-            var from = Math.Max(dayFirstSecond, FloorDiv(sample.EffectiveStartMs, 1000));
-            var to = Math.Min(dayFirstSecond + dayLength - 1, FloorDiv(sample.Response.EndMs, 1000));
-            if (to < from)
-            {
-                continue;
-            }
-
-            var output = NonNegative(sample.Response.OutputTokens);
-            var sourceIndex = SourceIndex(sample.Response.SourceId);
-            for (var second = from; second <= to; second++)
-            {
-                var overlap = Overlap(sample.EffectiveStartMs, sample.Response.EndMs, second * 1000, second * 1000 + 1000);
-                if (overlap <= 0)
+                var source = LiveSources.Normalize(r.SourceId);
+                if (string.IsNullOrEmpty(r.Key) || !seen.Add((source, r.Key))) continue;
+                if (r.EndMs > now)
                 {
+                    _nextEnd = Math.Min(_nextEnd, r.EndMs);
                     continue;
                 }
 
-                var value = output * (double)overlap / sample.DurationMs;
-                var index = checked((int)(second - dayFirstSecond));
-                total[index] += value;
-                if (sourceIndex >= 0)
+                var key = new LiveSessionKey(source, r.AgentId, r.SessionId);
+                if (!grouped.TryGetValue(key, out var list)) grouped[key] = list = [];
+                list.Add(r);
+            }
+
+            var total = new DayStats();
+            var sources = new Dictionary<string, DayStats>();
+            foreach (var (key, list) in grouped)
+            {
+                if (!sources.TryGetValue(key.SourceId, out var source))
+                    sources[key.SourceId] = source = new DayStats();
+                var session = new DayStats();
+                var ordered = list.OrderByDescending(r => r.EndMs).ThenBy(r => r.Key, StringComparer.Ordinal).ToArray();
+                foreach (var r in ordered)
                 {
-                    arrays[sourceIndex][index] += value;
+                    if (r.EndMs < dayStart) break;
+                    session.Add(r, dayStart);
+                    source.Add(r, dayStart);
+                    total.Add(r, dayStart);
                 }
+                Sessions.Add(key, new SessionData(ordered, session.Build()));
             }
-        }
-
-        return (total, arrays);
-    }
-
-    private static (double Peak, long? At) ComputeDayPeak(double[] buckets, long dayFirstSecond)
-    {
-        double best = 0;
-        long? bestAt = null;
-        double previous1 = 0, previous2 = 0;
-        for (var i = 0; i < buckets.Length; i++)
-        {
-            var value = Math.Max(0, buckets[i]);
-            var average = (previous2 + previous1 + value) / 3.0;
-            if (average > best)
-            {
-                best = average;
-                bestAt = (dayFirstSecond + i + 1) * 1000;
-            }
-
-            previous2 = previous1;
-            previous1 = value;
-        }
-
-        return (best, bestAt);
-    }
-
-    private readonly record struct SpeedSample(LiveResponse Response, long EffectiveStartMs, long DurationMs)
-    {
-        public long EffectiveEndMs => Response.EndMs;
-    }
-
-    private readonly record struct EstimateRange(long StartMs, long EndMs, double Speed, string SourceId);
-
-    private static double[][] CreateSourceArrays()
-    {
-        var arrays = new double[SourceCount][];
-        for (var i = 0; i < SourceCount; i++)
-        {
-            arrays[i] = new double[HistorySeconds];
-        }
-
-        return arrays;
-    }
-
-    private static void AddIntervalToBuckets(
-        long outputTokens,
-        long startMs,
-        long endMs,
-        long durationMs,
-        long firstSecond,
-        long lastSecond,
-        double[] totalBuckets,
-        double[]? sourceBuckets)
-    {
-        var output = NonNegative(outputTokens);
-        var from = Math.Max(firstSecond, FloorDiv(startMs, 1000));
-        var to = Math.Min(lastSecond, FloorDiv(endMs, 1000));
-        if (to < from)
-        {
-            return;
-        }
-
-        for (var second = from; second <= to; second++)
-        {
-            var overlap = Overlap(startMs, endMs, second * 1000, second * 1000 + 1000);
-            if (overlap <= 0)
-            {
-                continue;
-            }
-
-            var value = output * (double)overlap / durationMs;
-            var index = checked((int)(second - firstSecond));
-            totalBuckets[index] += value;
-            if (sourceBuckets is not null)
-            {
-                sourceBuckets[index] += value;
-            }
+            Sources = sources.ToDictionary(pair => pair.Key, pair => pair.Value.Build());
+            Total = total.Build();
         }
     }
 
-    private static void AddEstimateToBuckets(
-        EstimateRange estimate,
-        long firstSecond,
-        long lastSecond,
-        double[] totalBuckets,
-        double[]? sourceBuckets)
+    private sealed class DayStats
     {
-        var from = Math.Max(firstSecond, FloorDiv(estimate.StartMs, 1000));
-        var to = Math.Min(lastSecond, FloorDiv(estimate.EndMs, 1000));
-        if (to < from)
+        private long _input, _output, _requests;
+        private double _measured, _duration, _generated, _generationDuration;
+        private int _generationSamples;
+        private readonly Dictionary<long, double> _slopeChanges = new();
+        private long _lastEnd = long.MinValue;
+
+        public void Add(LiveResponse r, long dayStart)
         {
-            return;
+            var output = NonNegative(r.OutputTokens);
+            _output = LiveJson.AddSaturating(_output, output);
+            _input = LiveJson.AddSaturating(_input, NonNegative(r.InputTokens));
+            _requests++;
+            if (!r.Final || !TryGetSpeedInterval(r, out var start, out var duration)) return;
+
+            _measured += output;
+            _duration += duration;
+            // 日志可能只在结束时补记首段，不能把这种时间戳当作真实生成区间。
+            if (r.FirstContentMs is { } first && first >= r.StartMs && first <= r.EndMs - MinDurationMs)
+            {
+                _generated += output;
+                _generationDuration += r.EndMs - first;
+                _generationSamples++;
+            }
+
+            if (output == 0) return;
+            _lastEnd = Math.Max(_lastEnd, r.EndMs);
+            var rate = (double)output / duration;
+            start = Math.Max(start, dayStart);
+            // 滑窗内 token 数是分段线性函数。仅在区间端点进入或离开窗口时改变斜率，
+            // 可精确覆盖跨整秒的峰值，也无需给每个会话分配一整天的秒桶。
+            Change(start, rate);
+            Change(r.EndMs, -rate);
+            Change(start + WindowMs, -rate);
+            Change(r.EndMs + WindowMs, rate);
         }
 
-        for (var second = from; second <= to; second++)
+        private void Change(long at, double delta) =>
+            _slopeChanges[at] = _slopeChanges.GetValueOrDefault(at) + delta;
+
+        public LiveMeterFrame Build()
         {
-            var overlap = Overlap(estimate.StartMs, estimate.EndMs, second * 1000, second * 1000 + 1000);
-            if (overlap <= 0)
+            double slope = 0, tokens = 0, best = 0;
+            long previous = 0;
+            long? peakAt = null;
+            foreach (var (time, delta) in _slopeChanges.OrderBy(item => item.Key))
             {
-                continue;
+                if (time > _lastEnd) break;
+                tokens += slope * (time - previous);
+                // 消除速率相抵后的浮点残差，等高峰值取最早时刻。
+                if (tokens > best + 1e-9)
+                {
+                    best = tokens;
+                    peakAt = time;
+                }
+                slope += delta;
+                if (Math.Abs(slope) < 1e-12) slope = 0;
+                previous = time;
             }
 
-            var value = estimate.Speed * overlap / 1000.0;
-            var index = checked((int)(second - firstSecond));
-            totalBuckets[index] += value;
-            if (sourceBuckets is not null)
+            return new LiveMeterFrame
             {
-                sourceBuckets[index] += value;
-            }
+                InputTokensToday = _input, OutputTokensToday = _output, RequestsToday = _requests,
+                AverageToday = _duration > 0 ? _measured * 1000 / _duration : null,
+                GenerationAverageToday = _generationDuration > 0 ? _generated * 1000 / _generationDuration : null,
+                GenerationSamplesToday = _generationSamples,
+                PeakToday = peakAt.HasValue ? best * 1000 / WindowMs : null, PeakAtMs = peakAt
+            };
         }
     }
 
-    private static Dictionary<string, double> BuildRecentSpeeds(List<SpeedSample> measuredNewestFirst, long nowMs)
+    private sealed class Meter(long now)
     {
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        var outputs = new Dictionary<string, double>(StringComparer.Ordinal);
-        var seconds = new Dictionary<string, double>(StringComparer.Ordinal);
-        var cutoff = nowMs - RecentWindowMs;
+        private static readonly IReadOnlyList<double> Empty = Array.AsReadOnly(new double[HistorySeconds]);
+        private readonly long _bucketStart = (FloorDiv(now, 1000) - HistorySeconds + 1) * 1000;
+        private double[]? _measured, _estimated;
+        private double _measuredTokens, _estimatedTokens;
+        private long _input;
+        private int _generating, _tools, _waiting;
 
-        foreach (var sample in measuredNewestFirst)
+        public void Read(LiveAgent agent, LiveResponse[] newestFirst)
         {
-            if (sample.Response.EndMs < cutoff)
+            foreach (var r in newestFirst)
             {
-                break;
+                if (r.EndMs <= _bucketStart) break;
+                if (r.EndMs > now - 60_000)
+                    _input = LiveJson.AddSaturating(_input, NonNegative(r.InputTokens));
+                if (!TryGetSpeedInterval(r, out var start, out var duration)) continue;
+
+                var rate = r.Final ? (double)NonNegative(r.OutputTokens) / duration
+                    : Reference(newestFirst, r.Model, r.EndMs);
+                AddInterval(start, r.EndMs, rate, !r.Final);
             }
 
-            var id = sample.Response.AgentId;
-            var count = counts.GetValueOrDefault(id);
-            if (count >= RecentCount)
+            var phase = agent.EffectivePhase(now);
+            if (phase == LiveAgentPhase.Tools) _tools++;
+            if (phase != LiveAgentPhase.Generating || agent.LastLineMs is not { } last || last > now) return;
+            var silence = now - last;
+            if (silence >= WaitAfterMs)
             {
-                continue;
+                _waiting++;
+                return;
             }
 
-            counts[id] = count + 1;
-            outputs[id] = outputs.GetValueOrDefault(id) + NonNegative(sample.Response.OutputTokens);
-            seconds[id] = seconds.GetValueOrDefault(id) + sample.DurationMs / 1000.0;
+            _generating++;
+            if (agent.InFlightStartMs is not { } pending || pending > now) return;
+            if (newestFirst.Length > 0) pending = Math.Max(pending, newestFirst[0].EndMs);
+            var confidence = Math.Min(1, (double)(WaitAfterMs - silence) / (WaitAfterMs - FadeAfterMs));
+            AddInterval(pending, now, Reference(newestFirst, agent.Model, now) * confidence, true);
         }
 
-        var result = new Dictionary<string, double>(StringComparer.Ordinal);
-        foreach (var (id, count) in counts)
+        // 仅在本会话、同模型内取最近的实测响应。返回 token/ms；缺少证据时不推测。
+        private static double Reference(LiveResponse[] newestFirst, string? model, long at)
         {
-            if (count > 0 && seconds[id] > 0)
-            {
-                result[id] = outputs[id] / seconds[id];
-            }
-        }
-
-        return result;
-    }
-
-    private static double? LookupReferenceSpeed(
-        string agentId,
-        string? model,
-        string sourceId,
-        Dictionary<string, double> recentByAgent,
-        List<SpeedSample> measuredNewestFirst,
-        long nowMs)
-    {
-        if (recentByAgent.TryGetValue(agentId, out var own))
-        {
-            return own;
-        }
-
-        var cutoff = nowMs - FallbackWindowMs;
-
-        if (!string.IsNullOrEmpty(model))
-        {
-            var byModel = SumFallback(measuredNewestFirst, cutoff, sample =>
-                string.Equals(sample.Response.Model, model, StringComparison.Ordinal));
-            if (byModel is not null)
-            {
-                return byModel;
-            }
-        }
-
-        return SumFallback(measuredNewestFirst, cutoff, sample =>
-            string.Equals(sample.Response.SourceId, sourceId, StringComparison.OrdinalIgnoreCase));
-
-        static double? SumFallback(List<SpeedSample> measured, long cutoffMs, Func<SpeedSample, bool> matches)
-        {
-            double output = 0;
-            double seconds = 0;
+            if (string.IsNullOrWhiteSpace(model)) return 0;
+            double tokens = 0, elapsed = 0;
             var count = 0;
-            foreach (var sample in measured)
+            foreach (var r in newestFirst)
             {
-                if (sample.Response.EndMs < cutoffMs)
-                {
-                    break;
-                }
-
-                if (!matches(sample))
-                {
-                    continue;
-                }
-
-                output += NonNegative(sample.Response.OutputTokens);
-                seconds += sample.DurationMs / 1000.0;
-                if (++count >= FallbackCount)
-                {
-                    break;
-                }
+                if (r.EndMs < at - RecentWindowMs) break;
+                if (r.EndMs > at || !r.Final || !string.Equals(model, r.Model, StringComparison.Ordinal)
+                    || !TryGetSpeedInterval(r, out _, out var duration)) continue;
+                tokens += NonNegative(r.OutputTokens);
+                elapsed += duration;
+                if (++count == RecentCount) break;
             }
+            return elapsed > 0 ? tokens / elapsed : 0;
+        }
 
-            return count > 0 && seconds > 0 ? output / seconds : null;
+        private void AddInterval(long start, long end, double rate, bool estimate)
+        {
+            start = Math.Max(_bucketStart, start);
+            if (rate <= 0 || start >= end) return;
+            var tokens = rate * Overlap(start, end, now - WindowMs, now);
+            if (estimate) _estimatedTokens += tokens;
+            else _measuredTokens += tokens;
+            var buckets = estimate ? _estimated ??= new double[HistorySeconds] : _measured ??= new double[HistorySeconds];
+            for (var at = start; at < end;)
+            {
+                var index = (int)((at - _bucketStart) / 1000);
+                var until = Math.Min(end, _bucketStart + (index + 1) * 1000);
+                buckets[index] += rate * (until - at);
+                at = until;
+            }
+        }
+
+        public void Merge(Meter session)
+        {
+            _input = LiveJson.AddSaturating(_input, session._input);
+            _generating += session._generating;
+            _tools += session._tools;
+            _waiting += session._waiting;
+            _measuredTokens += session._measuredTokens;
+            _estimatedTokens += session._estimatedTokens;
+            Add(ref _measured, session._measured);
+            Add(ref _estimated, session._estimated);
+
+            static void Add(ref double[]? target, double[]? values)
+            {
+                if (values is null) return;
+                target ??= new double[HistorySeconds];
+                for (var i = 0; i < values.Length; i++) target[i] += values[i];
+            }
+        }
+
+        public LiveMeterFrame Build(LiveMeterFrame? day)
+        {
+            var tokens = _measuredTokens + _estimatedTokens;
+            return (day ?? new LiveMeterFrame()) with
+            {
+                OutputSpeed = tokens * 1000 / WindowMs,
+                EstimatedShare = tokens > 0 ? _estimatedTokens / tokens : 0,
+                InputTokensLastMinute = _input,
+                GeneratingAgents = _generating, ToolAgents = _tools, WaitingAgents = _waiting,
+                BucketStartMs = _bucketStart,
+                MeasuredOutputBuckets = _measured ?? Empty,
+                EstimatedOutputBuckets = _estimated ?? Empty
+            };
         }
     }
 
@@ -750,7 +344,4 @@ public sealed class LiveSpeedEngine
     }
 
     private static long NonNegative(long value) => Math.Max(0, value);
-
-    private static int SourceIndex(string? sourceId) =>
-        sourceId is not null && SourceIndexById.TryGetValue(sourceId.ToLowerInvariant(), out var index) ? index : -1;
 }
