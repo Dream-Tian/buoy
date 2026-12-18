@@ -57,7 +57,6 @@ public partial class SettingsWindow : Window
         var settings = App.Settings;
         ShellBorder.CornerRadius = new CornerRadius(settings.NormalizedCornerRadius);
         BuildLiveSourceRows();
-        CodexLocalUsageBox.IsChecked = settings.CodexLocalUsageEnabled;
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
         KeepOnTopBox.IsChecked = settings.KeepWindowOnTop;
         MiniModeBox.IsChecked = settings.MiniMode;
@@ -460,13 +459,6 @@ public partial class SettingsWindow : Window
         var enabled = box.IsChecked == true;
         Save(App.Settings.WithLiveSource(id, enabled));
         BuildLiveSourceRows();
-    }
-
-    private void CodexLocalUsageBox_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_loading) return;
-        Save(App.Settings with { CodexLocalUsageEnabled = CodexLocalUsageBox.IsChecked == true });
-        _mainWindow?.ResetCodexLocalUsage();
     }
 
     private void IntervalBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
