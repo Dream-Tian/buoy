@@ -1,4 +1,5 @@
 using Buoy.History;
+using Buoy.Settings;
 
 namespace Buoy.Core.Tests;
 
@@ -34,8 +35,21 @@ public sealed class DailyUsageModelSummaryTests
         Assert.Equal(1_500, first.CostMicroUsd);
         Assert.Equal(1, first.UnpricedRequests);
 
-        Assert.Equal("DSH（DeepSeek Harness） · gpt-a", models[1].QualifiedModel);
+        Assert.Equal("DSH · gpt-a", models[1].QualifiedModel);
         Assert.Equal("Codex · gpt-b", models[2].QualifiedModel);
+    }
+
+    [Fact]
+    public void Saved_DSH_filters_keep_their_selection_after_the_display_name_change()
+    {
+        var selected = CrossSettingsStore.NormalizeModels(["DSH（DeepSeek Harness） · gpt-a", "DSH · gpt-a"]);
+        Assert.Equal("DSH · gpt-a", Assert.Single(selected!));
+        var rows = new[]
+        {
+            Row("2026-12-18", "codex", "gpt-a", requests: 1),
+            Row("2026-12-18", "dsh", "gpt-a", requests: 1)
+        };
+        Assert.Equal("dsh", Assert.Single(DailyUsageReports.FilterByModels(rows, selected)).SourceId);
     }
 
     [Fact]

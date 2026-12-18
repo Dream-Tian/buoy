@@ -710,6 +710,8 @@ public partial class App : Application
         SetBrush("AppRingTrackBrush", dark ? "#2AFFFFFF" : "#1A000000");
         SetBrush("AppLiveStartBrush", dark ? "#63E5D3" : "#0E9384");
         SetBrush("AppLiveEndBrush", dark ? "#7CAFFF" : "#3B71CA");
+        SetBrush("AppCoralBrush", dark ? "#FF9977" : "#C24829");
+        SetBrush("AppOrchidBrush", dark ? "#E48BF2" : "#9833A1");
         SetBrush("AppLiveSoftBrush", dark ? "#2663E5D3" : "#190E9384");
         SetBrush("AppLiveEstimateBrush", dark ? "#A5EFE2" : "#58A99D");
     }

@@ -81,7 +81,7 @@ public sealed class LiveSpeedEngine {
 | 来源 | `LiveSourceFrame` | `SourceId`、`Sessions` |
 | 会话 | `LiveSessionFrame` | `Agent`、`Key`（来源、文件身份、会话 ID） |
 
-- `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`。
+- `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`, `workbuddy`, `workbuddy-ai`, `antigravity`。
   `LiveSourceInfo`（`LiveSources.Catalog`）带显示名、固定画刷键和设置页的目录提示。没有数据的来源也要给零值，
   `AverageToday` / `PeakToday` / `PeakAtMs` 为 `null`。
 - `BucketStartMs` 是 300 个 1 秒桶中最老一桶的起点（整秒 Unix ms），最后一个是 `nowMs / 1000` 所在的秒。
@@ -97,7 +97,7 @@ public sealed class LiveSpeedEngine {
   Claude `input + cacheCreation + cacheRead`；Gemini `input + tool`；OpenCode `input + cache.read + cache.write` 等，
   每家的归一化口径在对应解析器顶部注明）。
 - `AgentId` 是 Reader 内部会话文件身份（完整路径），只用于关联，不要显示。
-- `FirstContentMs` 是首个输出行 / 首 token 的时间；Codex、Claude、CodeBuddy（新版 attempts）等会填，DSH、Gemini 等不记录所以为 `null`。
+- `FirstContentMs` 是首个输出行 / 首 token 的时间；Codex、Claude、CodeBuddy 与 WorkBuddy（新版 attempts）等会填，DSH、Gemini 等不记录所以为 `null`。
 
 ## 测量规则（Agent Speed METRICS 的 Buoy 子集）
 
@@ -125,7 +125,8 @@ public sealed class LiveSpeedEngine {
 | `grok` | `GrokSessionParser` | `updates.jsonl` 的 `turn_completed.usage.modelUsage` 每个模型桶一条回应；`apiDurationMs` 反推起点；子 agent 不重复计。 |
 | `pi` | `PiFamilySessionParser(omp: false)` | session JSONL：`message.timestamp` + `durationMs`；`usage` 条目、compaction / branch summary、toolResult usage 是旁路用量。 |
 | `omp` | `PiFamilySessionParser(omp: true)` | 同 Pi，`duration` / `completedAt`，`model_usage` 旁路调用；`sessions` 根下三层及以上视为子 agent。 |
-| `codebuddy` | `WorkBuddySessionParser` | WorkBuddy 格式的 `providerData.usage` / `rawUsage`；新版 `rawUsage.model_calls` 最后一条给 measured start / first token；同 messageId 的输出项与 `model-usage` 合并。 |
+| `codebuddy`、`workbuddy`、`workbuddy-ai` | `WorkBuddySessionParser` | 三个来源独立计数，读取 `providerData.usage` / `rawUsage`；新版 `rawUsage.model_calls` 最后一条给 measured start / first token；同 messageId 的输出项与 `model-usage` 合并。 |
+| `antigravity` | `AntigravityReader` | 只读每个会话的 SQLite 元数据，从已结束的 `PLANNER_RESPONSE` 提取用量，按响应 ID 跨库去重。模型名取自 `gen_metadata` 或 `executor_metadata`，跳过对话正文。 |
 | `commandcode` | `CommandCodeSessionParser` | format 3 的 session 头 + `message.meta.createdAt` 定区间；无 version 3 头的文件整份忽略。 |
 
 ### upsert 与跨文件去重

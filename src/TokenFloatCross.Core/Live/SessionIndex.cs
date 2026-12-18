@@ -277,7 +277,7 @@ internal sealed partial class SessionIndex : IDisposable
         {
             if (!DailyUsageTime.TryLocalDay(time, out var date)) return null;
             var day = DailyUsageTime.FormatDay(date);
-            if (kind != 2 && string.CompareOrdinal(day, _db._cutoff) < 0) return null;
+            if (string.CompareOrdinal(day, _db._cutoff) < 0) return null;
             var command = _insert;
             if (upsert)
             {

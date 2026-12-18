@@ -91,18 +91,22 @@ public static class LiveSources
     public const string CodeBuddy = "codebuddy";
     public const string Qoder = "qoder";
     public const string CommandCode = "commandcode";
+    public const string WorkBuddy = "workbuddy";
+    public const string WorkBuddyAi = "workbuddy-ai";
+    public const string Antigravity = "antigravity";
 
     /// <summary>固定的来源顺序，UI 可以依赖它。</summary>
     public static IReadOnlyList<string> All { get; } =
     [
-        Codex, Dsh, Claude, Gemini, OpenCode, Kimi, Grok, Pi, Omp, CodeBuddy, Qoder, CommandCode
+        Codex, Dsh, Claude, Gemini, OpenCode, Kimi, Grok, Pi, Omp, CodeBuddy, Qoder, CommandCode,
+        WorkBuddy, WorkBuddyAi, Antigravity
     ];
 
     /// <summary>来源的显示名、固定配色槽和设置页的路径提示。Core 不依赖 UI，只给出资源键。</summary>
     public static IReadOnlyList<LiveSourceInfo> Catalog { get; } =
     [
         new(Codex, "Codex", "AppLiveStartBrush", "~/.codex/sessions、archived_sessions（含 .zst）"),
-        new(Dsh, "DSH（DeepSeek Harness）", "AppVioletBrush", "~/.dsh/sessions"),
+        new(Dsh, "DSH", "AppVioletBrush", "~/.dsh/sessions"),
         new(Claude, "Claude Code", "AppOrangeBrush", "~/.claude/projects（含 Claude Desktop 的 Code 会话）"),
         new(Gemini, "Gemini CLI", "AppBlueBrush", "~/.gemini/tmp/*/chats/*.jsonl"),
         new(OpenCode, "OpenCode", "AppAccentBrush", "~/.local/share/opencode/opencode.db"),
@@ -112,7 +116,10 @@ public static class LiveSources
         new(Omp, "omp", "AppLimeBrush", "~/.omp/agent/sessions（含 profiles）"),
         new(CodeBuddy, "CodeBuddy Code", "AppIndigoBrush", "~/.codebuddy/projects"),
         new(Qoder, "Qoder CLI", "AppTealBrush", "~/.qoder/projects、~/.qoder-cn/projects"),
-        new(CommandCode, "Command Code", "AppBrownBrush", "~/.commandcode/projects")
+        new(CommandCode, "Command Code", "AppBrownBrush", "~/.commandcode/projects"),
+        new(WorkBuddy, "WorkBuddy", "AppCoralBrush", "国内版 · ~/.workbuddy/projects"),
+        new(WorkBuddyAi, "WorkBuddy AI", "AppLiveEndBrush", "国际版 · ~/.workbuddy-ai/projects"),
+        new(Antigravity, "Antigravity", "AppOrchidBrush", "桌面版、IDE 和 CLI · ~/.gemini/antigravity*/conversations")
     ];
 
     public static string DisplayName(string? sourceId)

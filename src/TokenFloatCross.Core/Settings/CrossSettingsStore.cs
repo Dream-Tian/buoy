@@ -355,9 +355,14 @@ public sealed class CrossSettingsStore
             return null;
         }
 
+        // 旧版把来源全称保存在模型筛选中，缩短显示名后仍要保留原来的勾选。
+        const string oldDshPrefix = "DSH（DeepSeek Harness） · ";
         var cleaned = models
             .Where(item => !string.IsNullOrWhiteSpace(item))
             .Select(item => item.Trim())
+            .Select(item => item.StartsWith(oldDshPrefix, StringComparison.Ordinal)
+                ? DailyUsageReports.QualifiedModelName(LiveSources.Dsh, item[oldDshPrefix.Length..])
+                : item)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         return cleaned.Length == 0 ? null : cleaned;

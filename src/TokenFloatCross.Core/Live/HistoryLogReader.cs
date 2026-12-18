@@ -132,9 +132,13 @@ public sealed class HistoryLogReader : IDisposable
         _directories[LiveSources.CommandCode] = new(LiveSources.CommandCode,
             [Under(".commandcode", "projects")], notify, IsCommandCodeTranscript);
 
-        foreach (var item in new[] { WorkBuddyUsageReader.International, WorkBuddyUsageReader.Domestic })
-            _directories[item.HomeFolder] = new(item.HomeFolder,
-                [Path.Combine(userHome, item.HomeFolder, "projects")], notify);
+        _directories[LiveSources.WorkBuddy] = new(LiveSources.WorkBuddy,
+            [Under(WorkBuddyUsageReader.Domestic.HomeFolder, "projects")], notify, IsWorkBuddyTranscript);
+        _directories[LiveSources.WorkBuddyAi] = new(LiveSources.WorkBuddyAi,
+            [Under(WorkBuddyUsageReader.International.HomeFolder, "projects")], notify, IsWorkBuddyTranscript);
+        _directories[LiveSources.Antigravity] = new(LiveSources.Antigravity,
+            [Under(".gemini", "antigravity", "conversations"), Under(".gemini", "antigravity-ide", "conversations"),
+             Under(".gemini", "antigravity-cli", "conversations")], notify);
     }
 
     private static string? ReadJsonString(string path, string property)
@@ -179,6 +183,14 @@ public sealed class HistoryLogReader : IDisposable
             .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
 
     private static bool IsAnyJsonl(string root, string path) => true;
+
+    private static bool IsWorkBuddyTranscript(string root, string path)
+    {
+        var parts = RelativeParts(root, path);
+        // 兼容旧版平铺文件，只取主会话和子代理，排除云端镜像、工作流和工具日志。
+        return parts[0] != "cloud" && !parts.Any(part => part.StartsWith('.'))
+            && (parts.Length is 1 or 2 || parts.Length == 4 && parts[2] == "subagents");
+    }
 
     private static bool IsGeminiTranscript(string root, string path)
     {
@@ -245,10 +257,11 @@ public sealed class HistoryLogReader : IDisposable
         return LiveSources.All.Where(set.Contains).ToArray();
     }
 
-    private static string[] WorkSources(bool international, bool domestic) =>
-        new[] { WorkBuddyUsageReader.International, WorkBuddyUsageReader.Domestic }
-            .Where(s => s == WorkBuddyUsageReader.International ? international : domestic)
-            .Select(s => s.HomeFolder).ToArray();
+    private static IEnumerable<string> WorkSources(bool international, bool domestic)
+    {
+        if (international) yield return LiveSources.WorkBuddyAi;
+        if (domestic) yield return LiveSources.WorkBuddy;
+    }
 
     private LogFile[] Discover(string[] sources, bool force, long sinceTicks, CancellationToken ct) =>
         sources.SelectMany(s => _directories.TryGetValue(s, out var directory)
@@ -389,7 +402,7 @@ public sealed class HistoryLogReader : IDisposable
     public Task<IReadOnlyList<TokenUsageEvent>> ReadWorkBuddyAsync(DateTime since, bool international,
         bool domestic, CancellationToken ct = default) => Run(() =>
     {
-        var batch = Update(WorkSources(international, domestic), ct);
+        var batch = Update(WorkSources(international, domestic).ToArray(), ct);
         return Index.Read<TokenUsageEvent>(2, new DateTimeOffset(since).ToUnixTimeMilliseconds(),
             long.MaxValue, batch.Files);
     }, ct);
@@ -402,7 +415,7 @@ public sealed class HistoryLogReader : IDisposable
     public Task ProcessChangesAsync(IReadOnlyCollection<string> enabledSources, bool international, bool domestic,
         CancellationToken ct = default) => Run(() =>
     {
-        var sources = SelectSources(enabledSources).Concat(WorkSources(international, domestic))
+        var sources = SelectSources(enabledSources).Union(WorkSources(international, domestic))
             .Where(s => _directories.TryGetValue(s, out var directory) && directory.IsDirty).ToArray();
         if (sources.Length > 0) Update(sources, ct);
         return true;

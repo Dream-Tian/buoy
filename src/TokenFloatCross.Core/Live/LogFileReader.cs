@@ -38,6 +38,17 @@ internal sealed class LogFileReader
     internal LogCheckpoint Read(HistoryFileCursor file, long createdTicks, LogCheckpoint? previous,
         SessionIndex index, CancellationToken ct)
     {
+        if (file.SourceId == LiveSources.Antigravity)
+        {
+            var snapshot = AntigravityReader.Read(file.Path, ct);
+            index.RemoveFile(file.Path);
+            using var databaseWriter = index.CreateWriter(file, false);
+            foreach (var response in snapshot.Responses)
+                databaseWriter.AddResponse(response, file.Length);
+            Rebuilt++;
+            return new LogCheckpoint(file, createdTicks, "", 0, 0, 0, null, snapshot.Agent, 0, snapshot.Malformed);
+        }
+
         using var stream = new FileStream(file.Path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
         if (stream.Length < file.Length) throw new EndOfStreamException();
@@ -61,7 +72,17 @@ internal sealed class LogFileReader
         long number = previous?.LineNumber ?? 0;
         long lineEnd = position;
         using var writer = index.CreateWriter(file, resume);
-        ILiveSessionParser? parser = file.SourceId switch
+        // 旧 API 与实时统计复用一次 JSON 解析。旧投影写入 kind=2，不参与日报聚合。
+        var session = Path.GetFileNameWithoutExtension(file.Path);
+        void SaveLegacyUsage(System.Text.Json.JsonElement root)
+        {
+            var source = file.SourceId == LiveSources.WorkBuddyAi
+                ? WorkBuddyUsageReader.International : WorkBuddyUsageReader.Domestic;
+            if (WorkBuddyUsageReader.ParseUsage(root, session, number, source) is { } usage)
+                writer.AddWorkBuddy(usage);
+        }
+
+        ILiveSessionParser parser = file.SourceId switch
         {
             LiveSources.Codex => new CodexSessionParser(file.Path, writer.Claim),
             LiveSources.Dsh => new DshSessionParser(file.Path, writer.Claim),
@@ -72,29 +93,21 @@ internal sealed class LogFileReader
             LiveSources.Grok => new GrokSessionParser(file.Path, writer.Claim),
             LiveSources.Pi => new PiFamilySessionParser(file.Path, writer.Claim, omp: false),
             LiveSources.Omp => new PiFamilySessionParser(file.Path, writer.Claim, omp: true),
-            LiveSources.CodeBuddy => new WorkBuddySessionParser(file.Path, writer.Claim),
+            LiveSources.CodeBuddy => new WorkBuddySessionParser(file.Path, file.SourceId),
+            LiveSources.WorkBuddy or LiveSources.WorkBuddyAi =>
+                new WorkBuddySessionParser(file.Path, file.SourceId) { OnUsage = SaveLegacyUsage },
             LiveSources.CommandCode => new CommandCodeSessionParser(file.Path, writer.Claim),
-            _ => null
+            _ => throw new NotSupportedException(file.SourceId)
         };
-        if (previous?.Parser is { } saved) parser!.RestoreState(saved);
+        if (previous?.Parser is { } saved) parser.RestoreState(saved);
         var quota = parser is CodexSessionParser codex ? new CodexQuotaLineScanner(codex) : null;
         var observations = new List<LiveQuotaObservation>();
-        var workBuddy = file.SourceId == WorkBuddyUsageReader.International.HomeFolder
-            ? WorkBuddyUsageReader.International : WorkBuddyUsageReader.Domestic;
-        var session = Path.GetFileNameWithoutExtension(file.Path);
         var lines = new LiveLineAccumulator();
 
         void HandleLine(ReadOnlySpan<byte> line)
         {
             ct.ThrowIfCancellationRequested();
             number++;
-            if (parser is null)
-            {
-                if (WorkBuddyUsageReader.ParseLine(line, session, number, workBuddy) is { } usage)
-                    writer.AddWorkBuddy(usage);
-                return;
-            }
-
             parser.ApplyLine(line, response => writer.AddResponse(response, lineEnd, parser.UpsertsResponses));
             quota?.Apply(line, observations);
             foreach (var item in observations) writer.AddObservation(item);
@@ -196,6 +209,6 @@ internal sealed class LogFileReader
             throw new IOException("Log changed during indexing");
 
         return new LogCheckpoint(file, createdTicks, fingerprint, position, skip, number,
-            parser?.SaveState(), parser?.Snapshot(), malformed, parser?.MalformedLines ?? 0);
+            parser.SaveState(), parser.Snapshot(), malformed, parser.MalformedLines);
     }
 }

@@ -9,9 +9,9 @@
 
 用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和用量历史索引放在不依赖系统的核心库里。
 
-关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。本机 12 种 coding agent 会话的实时速度与用量历史、Codex 官方登录的 ChatGPT 额度都会读取；还有独立的用量历史窗口和 5h / 7d 额度金额估算。托盘提示、迷你卡片和系统小组件统一使用本地用量历史。
+关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。Buoy 支持 15 种本地会话来源，提供实时速度、用量历史和通过 Codex 官方登录读取的 ChatGPT 额度，还能估算 5h / 7d 额度金额。托盘提示、迷你卡片和系统小组件统一使用本地用量历史。
 
-原来的 Windows 版 TokenFloat 配置会在第一次启动时导入。Antigravity 会话里的逐条 Token 明细仍以那一版为准。
+原来的 Windows 版 TokenFloat 配置会在第一次启动时导入。
 
 ## 目录
 
@@ -59,11 +59,16 @@
 | Grok Build | `~/.grok/sessions`（`$GROK_HOME/sessions`） | `updates.jsonl`；子 agent 用量已含在父会话里，不重复计 |
 | Pi | `~/.pi/agent/sessions`（`$PI_CODING_AGENT_DIR/sessions`） | 也读 `settings.json` 的 `sessionDir` 自定义目录 |
 | omp | `~/.omp/agent/sessions`、`~/.omp/profiles/*/agent/sessions` | 含会话的 artifacts 子目录（子 agent） |
-| CodeBuddy Code | `~/.codebuddy/projects`（`$CODEBUDDY_CONFIG_DIR/projects`） | WorkBuddy 的抄本格式；独立的 WorkBuddy 桌面版不在用量历史内 |
+| CodeBuddy Code | `~/.codebuddy/projects`（`$CODEBUDDY_CONFIG_DIR/projects`） | 使用与 WorkBuddy 相同的日志格式，独立统计 |
 | Qoder CLI | `~/.qoder/projects`、`~/.qoder-cn/projects`（`$QODER_CONFIG_DIR` / `$QODERCN_CONFIG_DIR`） | Claude 格式；Qoder 自带模型默认不写 usage，要设 `QODER_EXPOSE_TOKEN_USAGE=1` 或用自定义模型才计入 token |
 | Command Code | `~/.commandcode/projects` | format 3 的 `.jsonl`；更早的 format 1/2 不计 |
+| WorkBuddy | `~/.workbuddy/projects` | 国内版，统计本机主会话和子代理，排除云端镜像 |
+| WorkBuddy AI | `~/.workbuddy-ai/projects` | 国际版，可独立开关、筛选模型和查看历史 |
+| Antigravity | `~/.gemini/{antigravity,antigravity-ide,antigravity-cli}/conversations` | 桌面版、IDE 和 CLI 的 SQLite 会话合并去重，暂不读取旧版加密的 `.pb` 文件 |
 
-还没纳入这一版：Cursor、GitHub Copilot CLI、Factory Droid、OpenClaw、Hermes Agent、Antigravity、Devin CLI、Qoder IDE、ZCode、OpenBitFun、千问 Go 等。参考项目支持的来源比这里多，后续按同样的「目录发现 + 解析器」方式继续加。
+WorkBuddy 两个版本按消息 ID 合并同一次请求的多条用量记录。旧版日志缺少请求耗时时，会根据用户输入或工具结果的时间估算起点。Antigravity 只统计已结束且带有用量的模型响应，输入包含缓存，输出包含思考 Token。
+
+还没纳入这一版：Cursor、GitHub Copilot CLI、Factory Droid、OpenClaw、Hermes Agent、Devin CLI、Qoder IDE、ZCode、OpenBitFun、千问 Go 等。参考项目支持的来源比这里多，后续按同样的「目录发现 + 解析器」方式继续加。
 
 ## 系统要求
 
@@ -89,7 +94,7 @@ xattr -dr com.apple.quarantine /Applications/Buoy.app
 
 - 主窗口默认打开「现在」，显示实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值。表盘右侧的「今日用量」显示所选范围的输入、输出和请求数。「配额」页显示 ChatGPT 的 5h / 7d 官方百分比与金额估算。两个页签右侧的「历史」按钮可打开独立的用量历史窗口。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
-- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、关于五页；「来源」页管 12 个本机会话来源（默认全开），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
+- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、关于五页；「来源」页管 15 个本机会话来源（默认全开），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
 - 「系统小组件范围」决定 WidgetKit 小组件看的是今日、本周、本月，还是最近 7 天 / 30 天。
 
 ## macOS 系统小组件

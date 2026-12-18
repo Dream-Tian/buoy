@@ -2114,6 +2114,7 @@
         }
       ],
       "aliases": [
+        "gemini-3.8-flash-n",
         "gemini 3.8 flash (low)",
         "gemini 3.8 flash (medium)",
         "gemini 3.8 flash (high)",
@@ -5285,6 +5286,10 @@
     },
     {
       "model": "gemini-3.8-flash-low",
+      "expect": "gemini-3.8-flash"
+    },
+    {
+      "model": "gemini-3.8-flash-n",
       "expect": "gemini-3.8-flash"
     },
     {

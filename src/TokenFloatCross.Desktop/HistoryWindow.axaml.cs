@@ -128,7 +128,7 @@ public partial class HistoryWindow : Window
         {
             _sourceItems.Add(new ComboBoxItem
             {
-                Content = item.Id == LiveSources.Dsh ? "DSH" : item.DisplayName,
+                Content = item.DisplayName,
                 Tag = item.Id
             });
         }

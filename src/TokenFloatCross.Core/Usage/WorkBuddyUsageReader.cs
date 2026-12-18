@@ -26,72 +26,58 @@ public static class WorkBuddyUsageReader
     public static IReadOnlyList<TokenUsageEvent> ReadRecent(DateTime since, bool international, bool domestic) =>
         Reader.Value.ReadWorkBuddyAsync(since, international, domestic).GetAwaiter().GetResult();
 
-    internal static TokenUsageEvent? ParseLine(ReadOnlySpan<byte> line, string session, long lineNumber, Source source)
+    internal static TokenUsageEvent? ParseUsage(JsonElement root, string session, long lineNumber, Source source)
     {
-        if (line.Length < 40 || line.IndexOf("\"usage\""u8) < 0)
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("providerData", out var provider) ||
+            provider.ValueKind != JsonValueKind.Object ||
+            !provider.TryGetProperty("usage", out var usage) ||
+            usage.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        try
-        {
-            using var document = JsonDocument.Parse(line.ToArray());
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object ||
-                !root.TryGetProperty("providerData", out var provider) ||
-                provider.ValueKind != JsonValueKind.Object ||
-                !provider.TryGetProperty("usage", out var usage) ||
-                usage.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            var input = ReadLong(usage, "inputTokens");
-            var output = ReadLong(usage, "outputTokens");
-            if (input <= 0 && output <= 0)
-            {
-                return null;
-            }
-
-            if (!root.TryGetProperty("timestamp", out var stampElement) ||
-                stampElement.ValueKind != JsonValueKind.Number ||
-                !stampElement.TryGetInt64(out var stamp) ||
-                stamp <= 0)
-            {
-                return null;
-            }
-
-            var model = provider.TryGetProperty("model", out var modelElement) && modelElement.ValueKind == JsonValueKind.String
-                ? modelElement.GetString()
-                : null;
-            if (string.IsNullOrWhiteSpace(model))
-            {
-                model = "unknown";
-            }
-
-            // 用 messageId 当身份，同一条消息在多种事件里重复出现时只算一次。
-            // 前缀用来源文件夹名，两个来源之间不会互相去重。
-            var messageId = provider.TryGetProperty("messageId", out var idElement) && idElement.ValueKind == JsonValueKind.String
-                ? idElement.GetString()
-                : null;
-            var identity = string.IsNullOrWhiteSpace(messageId)
-                ? $"{source.HomeFolder}:{session}:{lineNumber}"
-                : $"{source.HomeFolder}:{messageId}";
-
-            return new TokenUsageEvent(
-                identity,
-                source.Provider,
-                DateTimeOffset.FromUnixTimeMilliseconds(stamp).ToLocalTime(),
-                input,
-                output,
-                model,
-                Quota: 0,
-                RequestCount: Math.Max(1, ReadLong(usage, "requests")));
-        }
-        catch (JsonException)
+        var input = ReadLong(usage, "inputTokens");
+        var output = ReadLong(usage, "outputTokens");
+        if (input <= 0 && output <= 0)
         {
             return null;
         }
+
+        if (!root.TryGetProperty("timestamp", out var stampElement) ||
+            stampElement.ValueKind != JsonValueKind.Number ||
+            !stampElement.TryGetInt64(out var stamp) ||
+            stamp is <= 0 or > 253402300799999L)
+        {
+            return null;
+        }
+
+        var model = provider.TryGetProperty("model", out var modelElement) && modelElement.ValueKind == JsonValueKind.String
+            ? modelElement.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            model = "unknown";
+        }
+
+        // 用 messageId 当身份，同一条消息在多种事件里重复出现时只算一次。
+        // 前缀用来源文件夹名，两个来源之间不会互相去重。
+        var messageId = provider.TryGetProperty("messageId", out var idElement) && idElement.ValueKind == JsonValueKind.String
+            ? idElement.GetString()
+            : null;
+        var identity = string.IsNullOrWhiteSpace(messageId)
+            ? $"{source.HomeFolder}:{session}:{lineNumber}"
+            : $"{source.HomeFolder}:{messageId}";
+
+        return new TokenUsageEvent(
+            identity,
+            source.Provider,
+            DateTimeOffset.FromUnixTimeMilliseconds(stamp).ToLocalTime(),
+            input,
+            output,
+            model,
+            Quota: 0,
+            RequestCount: Math.Max(1, ReadLong(usage, "requests")));
     }
 
     private static long ReadLong(JsonElement element, string name) =>

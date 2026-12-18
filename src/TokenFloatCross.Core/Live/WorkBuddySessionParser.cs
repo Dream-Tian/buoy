@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Buoy.Live;
 
 /// <summary>
-/// CodeBuddy Code 的 WorkBuddy 格式抄本状态机（Agent Speed METRICS 4.9 / 4.20 的 Buoy 子集）。
+/// WorkBuddy、WorkBuddy AI 和 CodeBuddy Code 共用的会话状态机。
 /// usage 在 providerData.usage / rawUsage 里；新版 rawUsage.model_calls 的最后一次尝试给出实测起点。
 /// 同一 messageId 的输出项与 model-usage 行按字段取最大值合并成一条回应。
 /// </summary>
@@ -28,15 +28,17 @@ internal sealed class WorkBuddySessionParser : ILiveSessionParser
     private long? _inFlightStartMs;
     private long? _lastLineMs;
 
-    public WorkBuddySessionParser(string agentId, Func<string, bool> claimKey, string sourceId = LiveSources.CodeBuddy)
+    public WorkBuddySessionParser(string agentId, string sourceId)
     {
         _agentId = agentId;
         _sourceId = sourceId;
         _pathIsSubagent = LiveJson.HasDirectoryComponent(agentId, "subagents");
+        _isSubagent = _pathIsSubagent;
     }
 
     public long MalformedLines { get; private set; }
     public bool UpsertsResponses => true;
+    public Action<JsonElement>? OnUsage { get; init; }
 
     public void Reset()
     {
@@ -119,6 +121,7 @@ internal sealed class WorkBuddySessionParser : ILiveSessionParser
 
             try
             {
+                OnUsage?.Invoke(root);
                 ApplyRoot(root, emit);
             }
             catch (InvalidOperationException)
@@ -177,7 +180,7 @@ internal sealed class WorkBuddySessionParser : ILiveSessionParser
             return;
         }
 
-        if (type is "message" or "function_call" or "reasoning" or "model-usage")
+        if ((type == "message" && role == "assistant") || type is "function_call" or "reasoning" or "model-usage")
         {
             ApplyOutput(root, type, provider, ts, emit);
         }
@@ -192,7 +195,7 @@ internal sealed class WorkBuddySessionParser : ILiveSessionParser
         var messageId = provider.ValueKind == JsonValueKind.Object ? LiveJson.String(provider, "messageId") : null;
         var fallbackId = LiveJson.String(root, "id");
         if (messageId is null && fallbackId is null) return;
-        var key = "codebuddy:" + (messageId ?? fallbackId);
+        var key = _sourceId + ":" + (messageId ?? fallbackId);
 
         var model = ResolveModel(provider);
         var tokens = ReadTokens(provider);

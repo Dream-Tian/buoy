@@ -69,7 +69,7 @@ var result = await history.RefreshAsync(
 | 字段 | 含义 |
 | --- | --- |
 | `day` | 本地日 `yyyy-MM-dd`，按响应 `EndMs` 归属 |
-| `source` | `LiveSources` 的 12 个来源 id：`codex` / `dsh` / `claude` / `gemini` / `opencode` / `kimi` / `grok` / `pi` / `omp` / `codebuddy` / `qoder` / `commandcode` |
+| `source` | `LiveSources` 的 15 个来源 id：`codex` / `dsh` / `claude` / `gemini` / `opencode` / `kimi` / `grok` / `pi` / `omp` / `codebuddy` / `qoder` / `commandcode` / `workbuddy` / `workbuddy-ai` / `antigravity` |
 | `model` | 日志给出的模型名；空串表示日志没给（`DailyUsageAggregator.UnknownModel`） |
 | `requests` | 响应条数 |
 | `input_tokens` | 输入 token 合计，含缓存读取与写入 |
@@ -163,13 +163,15 @@ var result = await history.RefreshAsync(
   或删除的日志缺乏逐请求身份，无法确定全部重叠关系，因此保留原始备份。
 - 多个文件中相同请求由首个已入库记录贡献一次。日志被删除后贡献仍在，文件改写会在事务
   内替换该路径的记录。刷新只重新聚合受影响的日期。实时页、额度估算和 WorkBuddy 查询
-  只展示启用且当前存在的来源文件。WorkBuddy 不计入本机会话的每日汇总。
+  只展示启用且当前存在的来源文件。两个 WorkBuddy 版本分别计入日报，兼容接口的事件不重复汇总。
+- Antigravity 的每个会话库各有一个断点。主文件或 WAL 变化时，只替换这个会话的贡献。
+  数据库繁忙时保留旧的汇总，下一轮再尝试读取。
 - OpenCode 不是逐行追加的文件：`HistoryLogReader.SyncOpenCode` 每次在 `opencode.db` / `-wal` 签名变化时
   重放 SQLite，再通过 `SessionIndex.ReplaceSourceEvents` 整体替换它的旧事件；其它来源的断点与增量读取不变。
 - SQLite 成功提交后再原子替换兼容 JSON。两步之间退出或写 JSON 失败时，
   下次刷新可从数据库恢复。不要在应用运行时单独替换 JSON 来恢复数据库。
 - 保留期限按本地日裁剪本机会话事件、观测和日报。放宽期限时，仍在磁盘上的会话
-  从头索引。清空并回填在同一事务中完成。两者均不修改原始日志、迁移备份和 WorkBuddy。
+  从头索引。清空并回填在同一事务中完成。两者均不修改原始日志和迁移备份。
 
 ## 测试
 

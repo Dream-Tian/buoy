@@ -11,15 +11,15 @@ internal sealed partial class SessionIndex
 
     internal void ClearHistory()
     {
-        var liveSources = string.Join(",", LiveSources.All.Select((_, index) => "$" + index));
-        Execute($"""
-            DELETE FROM events WHERE kind IN (0,1);
-            DELETE FROM files WHERE json_extract(checkpoint,'$.File.source') IN ({liveSources});
+        // WorkBuddy 现已纳入用量历史，兼容接口缓存的同一份用量也遵守清空和保留期限。
+        Execute("""
+            DELETE FROM events;
+            DELETE FROM files;
             DELETE FROM dirty;
             DELETE FROM legacy;
             DELETE FROM matched;
             DELETE FROM daily;
-            """, LiveSources.All.Cast<object>().ToArray());
+            """);
         Set("legacy_files", "[]");
         Set("imported_at", "0");
         Set("snapshot", JsonSerializer.Serialize(DailyUsageSnapshot.Empty()));
@@ -35,14 +35,12 @@ internal sealed partial class SessionIndex
         {
             // 放宽期限，仍存在的文件下次打开时才重建。已删除文件剩余的有效贡献继续保留。
             _checkpoints = null;
-            var liveSources = string.Join(",", LiveSources.All.Select((_, index) => "$" + index));
-            Execute($"DELETE FROM files WHERE json_extract(checkpoint,'$.File.source') IN ({liveSources})",
-                LiveSources.All.Cast<object>().ToArray());
+            Execute("DELETE FROM files");
         }
         else
         {
             Execute("""
-                DELETE FROM events WHERE kind<>2 AND day<$0;
+                DELETE FROM events WHERE day<$0;
                 DELETE FROM daily WHERE day<$0;
                 DELETE FROM dirty WHERE day<$0;
                 DELETE FROM matched WHERE day<$0;
