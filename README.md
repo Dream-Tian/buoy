@@ -94,9 +94,16 @@ xattr -dr com.apple.quarantine /Applications/Buoy.app
 
 ## macOS 系统小组件
 
-打包 macOS 应用时会编译 `macos-widget/` 下的 WidgetKit 扩展，使用本地用量历史显示所选时间段的 Token、请求数、RPM/TPM、TOP 1–3 模型及各自占比与 API 等价费用。安装后在桌面进入编辑模式，把 `Buoy 用量` 添加到桌面。系统会调度小组件刷新，更新间隔不保证固定。
+在 macOS 14 或更高版本的桌面进入「编辑小组件」，搜索 Buoy。两种组件都有小号和中号，支持浅色、深色与系统着色。
 
-扩展是沙盒进程，默认读不到主程序的文件，所以数据主要走本机回环接口：主程序启动后在 `127.0.0.1:47821/usage.json` 提供最新快照，扩展在时间线请求时拉取；主程序每次刷新还会通过 WidgetKit 让时间线尽快重载。接口只监听本机，不对外网开放。主程序没开时，扩展读 `~/Library/Application Support/Buoy/widget-snapshot.json`（靠扩展里那条 `temporary-exception` 文件读取权限），显示最后一次的数据。
+- **Buoy 用量**显示所选时段的 Token 总数、请求数和 API 等价费用。今日视图会显示模型占比，中号还列出输入、输出、平均 RPM/TPM 及最多三个模型的费用。跨多天时用柱状图显示每日总量。启用模型筛选时，标题前会出现筛选图标。部分请求未定价时费用标为 `≥`，全部未定价时显示 `—`。
+- **Buoy ChatGPT 配额**显示 Codex 官方登录各窗口的**剩余**百分比和重置时间。未收到使用率或窗口已过期时，百分比显示 `—`。
+
+读取离线快照时，标题旁会标明「缓存」。点小组件可打开 Buoy 并重新取数。主程序会分别通知用量和配额组件更新，连续的用量变化合并到约一分钟一次。切换统计时段、筛选模型或手动刷新时会立即请求更新，实际显示时间由 WidgetKit 调度。开启「仅窗口可见时刷新」后，隐藏主窗口会暂停定时取数。
+
+主程序在本机回环地址 `127.0.0.1:47821/usage.json` 提供最新快照。接口不可用时，扩展通过只读的 `temporary-exception` 权限读取 `~/Library/Application Support/Buoy/widget-snapshot.json`。快照也不可用时会提示打开 Buoy。
+
+在 macOS 运行 `scripts/check-widget.sh` 可检查刷新策略、C# 和 Swift 的快照兼容性，以及缓存和配额边界。浅色、深色和异常状态预览保存在 `artifacts/preview/widgets.png` 和 `artifacts/preview/widget-states.png`。新版主程序运行时，附加 `--live` 还会验证本机接口。
 
 打包脚本会自动使用钥匙串里的 `Apple Development` 证书签名。WidgetKit 扩展不接受 ad-hoc 签名（会被 AMFI 拒绝并崩溃），所以必须先在 Xcode 里登录 Apple ID 生成开发证书；脚本也支持显式指定身份：
 

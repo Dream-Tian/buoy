@@ -188,13 +188,24 @@ public partial class App : Application
     }
 
     /// <summary>刷新每日汇总并落盘；失败向上抛，由调用方决定提示还是忽略。</summary>
-    public static Task<DailyUsageRefreshResult> RefreshUsageHistoryAsync(bool force = false)
+    public static async Task<DailyUsageRefreshResult> RefreshUsageHistoryAsync(bool force = false, bool reloadWidget = true)
     {
         var settings = Settings;
-        return UsageHistory.RefreshAsync(
+        var result = await UsageHistory.RefreshAsync(
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays,
             force);
+        SyncHistorySummary(result, reloadWidget);
+        return result;
+    }
+
+    private static void SyncHistorySummary(DailyUsageRefreshResult result, bool reloadWidget)
+    {
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main }
+            && (reloadWidget || !Settings.RefreshOnlyWhenVisible || main.IsVisible))
+        {
+            main.ApplyUpdatedHistory(result.Snapshot, reloadWidget);
+        }
     }
 
     /// <summary>后台回填 / 定时刷新用：失败只写 Trace，不能从定时器里抛出去。</summary>
@@ -202,7 +213,7 @@ public partial class App : Application
     {
         try
         {
-            await RefreshUsageHistoryAsync();
+            await RefreshUsageHistoryAsync(reloadWidget: false);
         }
         catch (Exception exception)
         {
@@ -211,12 +222,14 @@ public partial class App : Application
     }
 
     /// <summary>「清空历史」：只删除汇总并清内存，然后在同一把锁里按现有日志重新回填。</summary>
-    public static Task<DailyUsageRefreshResult> ClearUsageHistoryAsync()
+    public static async Task<DailyUsageRefreshResult> ClearUsageHistoryAsync()
     {
         var settings = Settings;
-        return UsageHistory.ClearAndRefreshAsync(
+        var result = await UsageHistory.ClearAndRefreshAsync(
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays);
+        SyncHistorySummary(result, true);
+        return result;
     }
 
     /// <summary>
@@ -348,10 +361,14 @@ public partial class App : Application
 
         var quota = uri is not null && uri.Contains("quota", StringComparison.OrdinalIgnoreCase);
         ShowMain();
-        if (quota && Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
             && desktop.MainWindow is MainWindow window)
         {
-            window.ShowPage("Quota");
+            if (quota) window.ShowPage("Quota");
+            if (uri?.Contains("from=widget", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                _ = window.RefreshFromWidgetAsync();
+            }
         }
     }
 

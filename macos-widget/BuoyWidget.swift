@@ -2,17 +2,18 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
-private let snapshotURL = URL(string: "http://127.0.0.1:47821/usage.json")!
+// MARK: - 主程序快照
 
-struct UsageModel: Codable {
+struct UsageModel: Decodable {
     let model: String
     let tokens: Int64
     let requests: Int64
     let share: Double
     let costUsd: Double
+    var unpricedRequests: Int64? = nil
 }
 
-struct UsageSnapshot: Codable {
+struct UsageSnapshot: Decodable {
     let totalTokens: Int64
     let requestCount: Int64
     let averageRpm: Double
@@ -23,712 +24,592 @@ struct UsageSnapshot: Codable {
     let topModels: [UsageModel]
     let costUsd: Double
     let rangeLabel: String?
-    var chatgptQuota: ChatGptQuotaSnapshot? = nil
-    var trendTokens: [Double]? = nil
+    var chatgptQuota: ChatGptQuotaSnapshot?
+    var trendTokens: [Double]?
+    // 旧版落盘快照没有这些字段，升级后仍可离线查看。
+    var inputTokens: Int64?
+    var outputTokens: Int64?
+    var unpricedRequests: Int64?
+    var isFiltered: Bool?
 
     var rangeText: String { rangeLabel ?? "今日" }
 
-    static let empty = UsageSnapshot(
-        totalTokens: 0,
-        requestCount: 0,
-        averageRpm: 0,
-        averageTpm: 0,
-        updatedAtUnixSeconds: 0,
-        isConfigured: false,
-        hasError: false,
-        topModels: [],
-        costUsd: 0,
-        rangeLabel: nil
-    )
+    static func preview(at date: Date) -> UsageSnapshot {
+        let now = Int64(date.timeIntervalSince1970)
+        return UsageSnapshot(
+            totalTokens: 12_840_000, requestCount: 1_246, averageRpm: 1.47, averageTpm: 15_106,
+            updatedAtUnixSeconds: now, isConfigured: true, hasError: false,
+            topModels: [
+                UsageModel(model: "Codex · gpt-5.2", tokens: 7_447_200, requests: 628, share: 0.58, costUsd: 9.12),
+                UsageModel(model: "Claude · sonnet-4.5", tokens: 3_723_600, requests: 414, share: 0.29, costUsd: 6.78),
+                UsageModel(model: "DSH · deepseek-v3", tokens: 1_669_200, requests: 204, share: 0.13, costUsd: 1.44)
+            ],
+            costUsd: 17.34, rangeLabel: "今日",
+            chatgptQuota: ChatGptQuotaSnapshot(
+                message: "", planName: "Plus",
+                primaryWindow: ChatGptWindowSnapshot(usedPercent: 32, windowSeconds: 18_000, resetAtUnixSeconds: now + 4_500),
+                secondaryWindow: ChatGptWindowSnapshot(usedPercent: 83, windowSeconds: 604_800, resetAtUnixSeconds: now + 192_000)),
+            inputTokens: 12_128_800, outputTokens: 711_200)
+    }
 }
 
-struct ChatGptWindowSnapshot: Codable {
+struct ChatGptWindowSnapshot: Decodable {
     let usedPercent: Double?
     let windowSeconds: Int64?
     let resetAtUnixSeconds: Int64?
+
+    var label: String {
+        guard let duration = windowSeconds, duration > 0 else { return "当前" }
+        if duration == 604_800 { return "每周" }
+        if duration.isMultiple(of: 86_400) { return "\(duration / 86_400) 天" }
+        if duration.isMultiple(of: 3_600) { return "\(duration / 3_600) 小时" }
+        return "\(max(1, duration / 60)) 分钟"
+    }
+
+    func remaining(at date: Date) -> Double? {
+        if let resetAtUnixSeconds, Double(resetAtUnixSeconds) <= date.timeIntervalSince1970 { return nil }
+        guard let usedPercent else { return nil }
+        return (100 - min(100, max(0, usedPercent))) / 100
+    }
+
+    func resetText(at date: Date) -> String {
+        guard let resetAtUnixSeconds else { return "重置时间未知" }
+        let reset = Date(timeIntervalSince1970: Double(resetAtUnixSeconds))
+        guard reset > date else { return "等待更新" }
+        let format = Calendar.current.isDate(reset, inSameDayAs: date) ? "HH:mm" : "M/d HH:mm"
+        return WidgetText.date(reset, format) + " 重置"
+    }
 }
 
-struct ChatGptQuotaSnapshot: Codable {
+struct ChatGptQuotaSnapshot: Decodable {
     let message: String
     let planName: String?
     let primaryWindow: ChatGptWindowSnapshot?
     let secondaryWindow: ChatGptWindowSnapshot?
-    let updatedAtUnixSeconds: Int64
+
+    var windows: [ChatGptWindowSnapshot] { [primaryWindow, secondaryWindow].compactMap { $0 } }
 }
 
-struct UsageEntry: TimelineEntry {
+// MARK: - 时间线
+
+struct BuoyEntry: TimelineEntry {
     let date: Date
-    let snapshot: UsageSnapshot
-    var fromCache: Bool = false
+    let snapshot: UsageSnapshot?
+    var fromCache = false
 }
 
-struct UsageProvider: TimelineProvider {
-    func placeholder(in context: Context) -> UsageEntry {
-        UsageEntry(date: Date(), snapshot: UsageSnapshot(
-            totalTokens: 128_400,
-            requestCount: 42,
-            averageRpm: 3.2,
-            averageTpm: 9_860,
-            updatedAtUnixSeconds: Int64(Date().timeIntervalSince1970),
-            isConfigured: true,
-            hasError: false,
-            topModels: [
-                UsageModel(model: "claude-sonnet-4-5", tokens: 53_748, requests: 18, share: 0.42, costUsd: 5.12),
-                UsageModel(model: "gpt-5-codex", tokens: 39_804, requests: 14, share: 0.31, costUsd: 3.78),
-                UsageModel(model: "deepseek-v3.2", tokens: 34_848, requests: 10, share: 0.27, costUsd: 3.44)
-            ],
-            costUsd: 12.34,
-            rangeLabel: "今日"
-        ))
+struct BuoyProvider: TimelineProvider {
+    func placeholder(in context: Context) -> BuoyEntry {
+        let now = Date()
+        return BuoyEntry(date: now, snapshot: .preview(at: now))
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (UsageEntry) -> Void) {
-        loadBuoySnapshot { snapshot, fromCache in
-            completion(UsageEntry(date: Date(), snapshot: snapshot, fromCache: fromCache))
+    func getSnapshot(in context: Context, completion: @escaping (BuoyEntry) -> Void) {
+        if context.isPreview {
+            completion(placeholder(in: context))
+        } else {
+            load(completion)
         }
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
-        loadBuoySnapshot { snapshot, fromCache in
-            let now = Date()
-            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
-            completion(Timeline(entries: [UsageEntry(date: now, snapshot: snapshot, fromCache: fromCache)], policy: .after(nextRefresh)))
+    func getTimeline(in context: Context, completion: @escaping (Timeline<BuoyEntry>) -> Void) {
+        load { entry in
+            // 即使系统推迟下一次取数，跨日也不能把昨天标为今日，已过期的窗口不能显示旧额度。
+            let midnight = Calendar.current.dateInterval(of: .day, for: entry.date)?.end
+            let resets = entry.snapshot?.chatgptQuota?.windows.compactMap(\.resetAtUnixSeconds) ?? []
+            var dates = Set(resets.map { Date(timeIntervalSince1970: Double($0)) })
+            if let midnight { dates.insert(midnight) }
+            let refresh = entry.date.addingTimeInterval(entry.snapshot == nil ? 300 : 900)
+            let changes = dates.filter { $0 > entry.date && $0 <= refresh }
+            let entries = [entry] + changes.sorted().map {
+                BuoyEntry(date: $0, snapshot: entry.snapshot, fromCache: entry.fromCache)
+            }
+            completion(Timeline(entries: entries, policy: .after(refresh)))
         }
     }
 
-}
+    private func load(_ completion: @escaping (BuoyEntry) -> Void) {
+        let url = URL(string: "http://127.0.0.1:47821/usage.json")!
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            let live = (response as? HTTPURLResponse)?.statusCode == 200 ? data : nil
+            let entry = Self.entry(live: live, cache: cachedData())
+            DispatchQueue.main.async { completion(entry) }
+        }.resume()
+    }
 
-private let snapshotFileURL = URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Application Support/Buoy/widget-snapshot.json")
-
-/// 从主程序在本机起的只读接口取数；主程序没开时退回上次落盘的快照。
-private func loadBuoySnapshot(completion: @escaping (UsageSnapshot, Bool) -> Void) {
-    var request = URLRequest(url: snapshotURL)
-    request.timeoutInterval = 2
-    request.cachePolicy = .reloadIgnoringLocalCacheData
-    URLSession.shared.dataTask(with: request) { data, response, _ in
-        if let data, let live = try? JSONDecoder().decode(UsageSnapshot.self, from: data) {
-            DispatchQueue.main.async { completion(live, false) }
-            return
+    static func entry(live: Data?, cache: @autoclosure () -> Data?) -> BuoyEntry {
+        let decoder = JSONDecoder()
+        if let live, let snapshot = try? decoder.decode(UsageSnapshot.self, from: live) {
+            return BuoyEntry(date: Date(), snapshot: snapshot)
         }
-
-        let cached = loadCachedBuoySnapshot()
-        DispatchQueue.main.async { completion(cached, true) }
-    }.resume()
-}
-
-private func loadCachedBuoySnapshot() -> UsageSnapshot {
-    do {
-        let data = try Data(contentsOf: snapshotFileURL)
-        return try JSONDecoder().decode(UsageSnapshot.self, from: data)
-    } catch {
-        NSLog("Buoy widget could not read the cached snapshot: %@", String(describing: error))
-        return .empty
+        let saved = cache().flatMap { try? decoder.decode(UsageSnapshot.self, from: $0) }
+        return BuoyEntry(date: Date(), snapshot: saved, fromCache: saved != nil)
     }
 }
 
-/// 所有组件共用的圆角卡片底：浅色填充 + 发丝边框，贴着系统材质形成“贴纸”质感。
-extension View {
-    func widgetCard() -> some View {
-        self
-            .padding(.horizontal, 16)
+private func cachedData() -> Data? {
+    // 沙盒的 homeDirectoryForCurrentUser 指向扩展容器，主程序在用户的实际主目录写文件。
+    guard let home = getpwuid(getuid())?.pointee.pw_dir else { return nil }
+    let file = URL(fileURLWithPath: String(cString: home))
+        .appendingPathComponent("Library/Application Support/Buoy/widget-snapshot.json")
+    return try? Data(contentsOf: file)
+}
+
+// MARK: - 共用样式和格式
+
+private extension Color {
+    static let buoy = Color(red: 0.0, green: 0.63, blue: 0.56)
+}
+
+enum WidgetText {
+    static func date(_ date: Date, _ format: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = format
+        return formatter.string(from: date)
+    }
+
+    static func compact(_ value: Double) -> String {
+        let unit: (Double, String) = value >= 100_000_000 ? (100_000_000, "亿") :
+            value >= 10_000 ? (10_000, "万") : (1, "")
+        let number = value / unit.0
+        let decimals = unit.0 == 1 && number >= 100 ? 0 : 2
+        return number.formatted(.number.grouping(.never).precision(.fractionLength(0...decimals))) + unit.1
+    }
+
+    static func cost(_ amount: Double, requests: Int64, unpriced: Int64?) -> String {
+        if let unpriced, unpriced > 0 && unpriced >= requests { return "—" }
+        let prefix = (unpriced ?? 0) > 0 ? "≥$" : "$"
+        let digits = amount >= 1_000 ? 0 : amount == 0 || amount >= 1 ? 2 : amount >= 0.01 ? 3 : 4
+        return prefix + amount.formatted(.number.precision(.fractionLength(digits)))
+    }
+
+    static func percent(_ fraction: Double?) -> String {
+        guard let fraction else { return "—" }
+        let value = max(0, min(1, fraction)) * 100
+        if value > 0 && value < 1 { return "<1%" }
+        if value < 100 && value > 99 { return ">99%" }
+        return "\(Int(value.rounded()))%"
+    }
+}
+
+struct WidgetSurface<Content: View>: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var scheme
+
+    var size: WidgetFamily? = nil
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content((size ?? family) == .systemMedium)
+            .font(.system(size: 12, weight: .medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 15)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-            )
-            .padding(4)
+            .containerBackground(for: .widget) {
+                WidgetBackground(dark: scheme == .dark)
+            }
     }
 }
+
+struct WidgetBackground: View {
+    let dark: Bool
+
+    var body: some View {
+        LinearGradient(
+            colors: dark
+                ? [Color(red: 0.09, green: 0.18, blue: 0.19), Color(red: 0.10, green: 0.11, blue: 0.13)]
+                : [Color(red: 0.90, green: 0.98, blue: 0.96), .white],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+private struct WidgetHeader: View {
+    let symbol: String
+    let title: String
+    let status: String?
+    var filtered = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : symbol)
+                .foregroundStyle(Color.buoy)
+                .widgetAccentable()
+                .accessibilityLabel(filtered ? "已筛选" : "")
+            Text(title).font(.system(size: 12, weight: .semibold))
+                .minimumScaleFactor(0.7)
+            if let status {
+                Text(status)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .layoutPriority(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Notice: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 16, weight: .semibold))
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+private struct Meter: View {
+    let fraction: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule().fill(.primary.opacity(0.1))
+            Capsule().fill(color)
+                .frame(width: proxy.size.width * max(0, min(1, fraction)))
+                .widgetAccentable()
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 用量
 
 struct UsageWidgetView: View {
-    let entry: UsageEntry
-    @Environment(\.widgetFamily) private var family
+    let entry: BuoyEntry
+    let medium: Bool
 
-    var body: some View {
-        Group {
-            if family == .systemMedium {
-                medium
-            } else {
-                small
-            }
+    private var title: String {
+        guard let snapshot = entry.snapshot else { return "Buoy 用量" }
+        if snapshot.updatedAtUnixSeconds > 0,
+           !Calendar.current.isDate(Date(timeIntervalSince1970: Double(snapshot.updatedAtUnixSeconds)), inSameDayAs: entry.date) {
+            return "历史 Token"
         }
-        .widgetCard()
+        let range = medium ? snapshot.rangeText :
+            snapshot.rangeText.replacingOccurrences(of: "最近 ", with: "近").replacingOccurrences(of: " 天", with: "天")
+        return "\(range) Token"
     }
 
-    private var small: some View {
-        VStack(spacing: 10) {
-            VStack(spacing: 2) {
-                Text(valueText)
-                    .font(.system(size: 33, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                Text(captionText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            HStack(alignment: .top, spacing: 14) {
-                centeredMetric("请求", formatCount(entry.snapshot.requestCount))
-                centeredMetric("RPM", formatRate(entry.snapshot.averageRpm))
-                centeredMetric("TPM", formatRate(entry.snapshot.averageTpm))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-    }
-
-    private func centeredMetric(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var medium: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(valueText)
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                Text(captionText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-
-                Spacer(minLength: 6)
-
-                if let trend = entry.snapshot.trendTokens, trend.contains(where: { $0 > 0 }) {
-                    UsageSparkline(values: trend)
-                        .frame(height: 32)
-                } else if entry.snapshot.isConfigured {
-                    Text("暂无走势")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
-                        .frame(height: 32, alignment: .center)
-                        .frame(maxWidth: .infinity)
-                }
-                Text(modelSummaryText)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-
-            VStack(alignment: .trailing, spacing: 7) {
-                inlineMetric("请求", formatCount(entry.snapshot.requestCount))
-                inlineMetric("RPM", formatRate(entry.snapshot.averageRpm))
-                inlineMetric("TPM", formatRate(entry.snapshot.averageTpm))
-                Spacer(minLength: 6)
-                if let top = entry.snapshot.topModels.first {
-                    Text(top.model)
-                        .font(.system(size: 10, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(modelDetail(top))
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private func inlineMetric(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(value)
-                .font(.system(size: 13, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-            Text(title)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var modelSummaryText: String {
-        let count = entry.snapshot.topModels.count
-        let models = count == 0 ? "暂无模型" : "共 \(count) 个模型"
-        let text = "\(models) · \(entry.snapshot.rangeText)费用 \(formatCost(entry.snapshot.costUsd))"
-        guard entry.fromCache else { return text }
-        let time = QuotaText.time(entry.snapshot.updatedAtUnixSeconds)
-        return time.isEmpty ? "\(text) · 缓存" : "\(text) · 缓存 \(time)"
-    }
-
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var valueText: String {
-        entry.snapshot.isConfigured ? formatCount(entry.snapshot.totalTokens) : "--"
-    }
-
-    private var captionText: String {
-        if entry.snapshot.hasError { return "刷新失败" }
-        if entry.snapshot.updatedAtUnixSeconds == 0 { return "打开 Buoy 同步数据" }
-        if !entry.snapshot.isConfigured { return "在 Buoy 里启用数据来源" }
-        let base = "\(entry.snapshot.rangeText) TOKEN"
-        guard entry.fromCache, family != .systemMedium else { return base }
-        return "\(base) · 缓存"
-    }
-
-    private func percent(_ share: Double) -> String {
-        "\(Int((share * 100).rounded()))%"
-    }
-
-    private func modelDetail(_ model: UsageModel) -> String {
-        model.costUsd > 0
-            ? "\(percent(model.share)) · \(formatCost(model.costUsd))"
-            : percent(model.share)
-    }
-
-    private func formatCost(_ value: Double) -> String {
-        if value >= 1_000 { return String(format: "$%.0f", value) }
-        if value >= 1 { return String(format: "$%.2f", value) }
-        if value >= 0.01 { return String(format: "$%.3f", value) }
-        return String(format: "$%.4f", value)
-    }
-
-    private func formatCount(_ value: Int64) -> String {
-        if value >= 100_000_000 {
-            return String(format: "%.2f亿", Double(value) / 100_000_000)
-        }
-        if value >= 10_000 {
-            return String(format: "%.2f万", Double(value) / 10_000)
-        }
-        return value.formatted(.number)
-    }
-
-    private func formatRate(_ value: Double) -> String {
-        if value >= 10_000 {
-            return String(format: "%.1f万", value / 10_000)
-        }
-        if value >= 100 {
-            return String(format: "%.0f", value)
-        }
-        return String(format: "%.2f", value)
-            .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
-    }
-}
-
-enum QuotaText {
-    static func percent(_ fraction: Double) -> String {
-        "\(Int((max(0, min(1, fraction)) * 100).rounded()))%"
-    }
-
-    static func time(_ seconds: Int64?) -> String {
-        guard let seconds, seconds > 0 else { return "" }
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.dateStyle = .none
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
-    }
-
-    static func reset(_ seconds: Int64?) -> String {
-        let short = countdownShort(seconds)
-        return short.isEmpty ? "" : short + " 后重置"
-    }
-
-    /// 倒计时短格式：<1h “34m”、<24h “5h12m”、更长给日期 “11/20”。
-    static func countdownShort(_ seconds: Int64?) -> String {
-        guard let seconds else { return "" }
-        let remain = seconds - Int64(Date().timeIntervalSince1970)
-        guard remain > 0 else { return "" }
-        if remain < 3600 { return "\(max(1, remain / 60))m" }
-        if remain < 86_400 { return "\(remain / 3600)h\(remain % 3600 / 60)m" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM/dd"
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
-    }
-
-    /// 长窗口（周/月）的重置显示日期，短窗口显示倒计时。
-    static func resetAdaptive(_ seconds: Int64?, windowSeconds: Int64?) -> String {
-        guard let seconds else { return "" }
-        if windowSeconds ?? 0 >= 172_800 {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "MM/dd"
-            return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds))) + " 重置"
-        }
-        return reset(seconds)
-    }
-}
-
-struct RingMeter: View {
-    let fraction: Double
-    var lineWidth: CGFloat = 4
-
-    private var ringColor: Color {
-        if fraction > 0.5 { return .green }
-        if fraction > 0.2 { return .orange }
-        return .red
+    private var status: String? {
+        guard let data = entry.snapshot, data.updatedAtUnixSeconds > 0 else { return nil }
+        if data.hasError { return "刷新失败" }
+        return entry.fromCache ? "缓存" : nil
     }
 
     var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.primary.opacity(0.09), lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0, to: max(0.02, min(1, fraction)))
-                .stroke(ringColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-    }
-}
-
-struct QuotaRing: View {
-    let fraction: Double
-    var size: CGFloat = 44
-    var lineWidth: CGFloat = 5
-    var fontSize: CGFloat = 11
-
-    var body: some View {
-        ZStack {
-            RingMeter(fraction: fraction, lineWidth: lineWidth)
-            Text(QuotaText.percent(fraction))
-                .font(.system(size: fontSize, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-/// 五段式电量条：每段 20%，跟圆环组件形成区分。
-struct SegmentedBar: View {
-    let fraction: Double
-    var segmentCount: Int = 5
-    var height: CGFloat = 7
-
-    private var fillColor: Color {
-        if fraction > 0.5 { return .green }
-        if fraction > 0.2 { return .orange }
-        return .red
-    }
-
-    var body: some View {
-        let value = max(0, min(1, fraction))
-        let filled = value > 0.95 ? segmentCount : Int((value * Double(segmentCount)).rounded(.down))
-        HStack(spacing: 3) {
-            ForEach(0..<segmentCount, id: \.self) { index in
-                Capsule()
-                    .fill(index < filled ? fillColor : Color.primary.opacity(0.12))
-            }
-        }
-        .frame(height: height)
-    }
-}
-
-/// 今日每小时 Token 的面积迷你图，用在用量组件的 medium 尺寸。
-struct UsageSparkline: View {
-    let values: [Double]
-    var color: Color = .blue
-
-    var body: some View {
-        GeometryReader { geo in
-            let peak = Swift.max(values.max() ?? 1, 1)
-            let step = geo.size.width / CGFloat(Swift.max(values.count - 1, 1))
-            let points = values.enumerated().map { index, value in
-                CGPoint(
-                    x: CGFloat(index) * step,
-                    y: geo.size.height * (1 - CGFloat(value / peak) * 0.92))
-            }
-            if let first = points.first, points.count > 1 {
-                let area = Path { path in
-                    path.move(to: CGPoint(x: first.x, y: geo.size.height))
-                    points.forEach { path.addLine(to: $0) }
-                    path.addLine(to: CGPoint(x: points[points.count - 1].x, y: geo.size.height))
-                    path.closeSubpath()
-                }
-                let line = Path { path in
-                    path.move(to: points[0])
-                    points.dropFirst().forEach { path.addLine(to: $0) }
-                }
-                ZStack {
-                    area.fill(color.opacity(0.2))
-                    line.stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                }
-            }
-        }
-    }
-}
-
-struct ChatGptEntry: TimelineEntry {
-    let date: Date
-    let snapshot: UsageSnapshot
-    var fromCache: Bool = false
-}
-
-struct ChatGptProvider: TimelineProvider {
-    func placeholder(in context: Context) -> ChatGptEntry {
-        ChatGptEntry(date: Date(), snapshot: .chatGptPreview)
-    }
-
-    func getSnapshot(in context: Context, completion: @escaping (ChatGptEntry) -> Void) {
-        loadBuoySnapshot { snapshot, fromCache in
-            completion(ChatGptEntry(date: Date(), snapshot: snapshot, fromCache: fromCache))
-        }
-    }
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<ChatGptEntry>) -> Void) {
-        loadBuoySnapshot { snapshot, fromCache in
-            let now = Date()
-            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
-            completion(Timeline(entries: [ChatGptEntry(date: now, snapshot: snapshot, fromCache: fromCache)], policy: .after(nextRefresh)))
-        }
-    }
-}
-
-extension UsageSnapshot {
-    static let chatGptPreview = UsageSnapshot(
-        totalTokens: 0,
-        requestCount: 0,
-        averageRpm: 0,
-        averageTpm: 0,
-        updatedAtUnixSeconds: Int64(Date().timeIntervalSince1970),
-        isConfigured: true,
-        hasError: false,
-        topModels: [],
-        costUsd: 0,
-        rangeLabel: "今日",
-        chatgptQuota: ChatGptQuotaSnapshot(
-            message: "",
-            planName: "Plus",
-            primaryWindow: ChatGptWindowSnapshot(usedPercent: 32, windowSeconds: 18000, resetAtUnixSeconds: Int64(Date().timeIntervalSince1970) + 4500),
-            secondaryWindow: ChatGptWindowSnapshot(usedPercent: 61, windowSeconds: 604800, resetAtUnixSeconds: Int64(Date().timeIntervalSince1970) + 86400),
-            updatedAtUnixSeconds: Int64(Date().timeIntervalSince1970)))
-}
-
-private struct ChatGptWindowSlot: Identifiable {
-    let window: ChatGptWindowSnapshot
-    let label: String
-    let reset: String
-
-    var id: String { label }
-}
-
-/// 官方 ChatGPT 登录的额度：wham/usage 的 5 小时窗口和每周窗口，按剩余比例显示。
-struct ChatGptWidgetView: View {
-    let entry: ChatGptEntry
-    @Environment(\.widgetFamily) private var family
-
-    private var quota: ChatGptQuotaSnapshot? { entry.snapshot.chatgptQuota }
-
-    private var windows: [ChatGptWindowSlot] {
-        guard let quota else { return [] }
-        return [quota.primaryWindow, quota.secondaryWindow].compactMap { window in
-            guard let window else { return nil }
-            return ChatGptWindowSlot(
-                window: window,
-                label: windowLabel(window.windowSeconds),
-                reset: QuotaText.resetAdaptive(window.resetAtUnixSeconds, windowSeconds: window.windowSeconds))
-        }
-    }
-
-    private func windowLabel(_ seconds: Int64?) -> String {
-        if let seconds, seconds >= 2_160_000 { return "30 天" }
-        if let seconds, seconds >= 172_800 { return "每周" }
-        if let seconds, seconds >= 3_600 { return "5 小时" }
-        return "当前"
-    }
-
-    /// wham/usage 给的是已用百分比，小组件按剩余比例展示。
-    private func remainingFraction(_ window: ChatGptWindowSnapshot?) -> Double {
-        let used = max(0, min(100, window?.usedPercent ?? 0))
-        return (100 - used) / 100
-    }
-
-    var body: some View {
-        Group {
-            if family == .systemMedium {
-                medium
-            } else {
-                small
-            }
-        }
-        .widgetCard()
-    }
-
-    private var small: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("ChatGPT")
-                    .font(.system(size: 10, weight: .semibold))
-                Spacer(minLength: 4)
-                Text(quota?.planName ?? "官方登录")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-
-            Spacer(minLength: 8)
-
-            if windows.isEmpty {
-                Text(statusText)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                Spacer(minLength: 0)
+            WidgetHeader(symbol: "chart.bar.fill", title: title, status: status,
+                         filtered: entry.snapshot?.isFiltered == true)
+            if let data = entry.snapshot {
+                if data.hasError && data.updatedAtUnixSeconds == 0 {
+                    Notice(title: "刷新失败", detail: "打开 Buoy，重新读取用量历史。")
+                } else if !data.isConfigured {
+                    Notice(title: "未启用来源", detail: "打开 Buoy，在设置中选择数据来源。")
+                } else if data.requestCount == 0 && data.totalTokens == 0 {
+                    Notice(title: "暂无请求", detail: data.isFiltered == true ? "当前筛选没有匹配的记录。" : "有新用量后会自动显示。")
+                } else if medium {
+                    wide(data)
+                } else {
+                    compact(data)
+                }
             } else {
-                // 单环：取更紧（剩余更少）的窗口。
-                VStack(spacing: 6) {
-                    QuotaRing(fraction: remainingFraction(tightestWindow), size: 52, lineWidth: 6, fontSize: 13)
-                    Text(tightestWindow.map { windowLabel($0.windowSeconds) } ?? "")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-
-                Spacer(minLength: 4)
-
-                if !footerText.isEmpty {
-                    Text(footerText)
-                        .font(.system(size: 8))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                }
+                Notice(title: "等待同步", detail: "打开 Buoy，读取本机用量历史。")
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var medium: some View {
+    private func total(_ data: UsageSnapshot) -> some View {
+        Text(data.totalTokens.formatted(.number))
+            .font(.system(size: medium ? 27 : 30, weight: .bold, design: .rounded))
+            .minimumScaleFactor(0.55)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("\(data.totalTokens) Token")
+    }
+
+    private func compact(_ data: UsageSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("ChatGPT 配额")
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer(minLength: 6)
-                Text(headerDetailText)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            Spacer(minLength: 3)
+            total(data)
+            Spacer(minLength: 3)
+            if let trend = data.trendTokens, trend.count > 1 {
+                DailyBars(values: trend).frame(height: 26)
+            } else if let first = data.topModels.first {
+                VStack(spacing: 5) {
+                    HStack(spacing: 4) {
+                        Text(first.model).truncationMode(.middle).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Text(WidgetText.percent(first.share)).layoutPriority(1)
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    Meter(fraction: first.share, color: .buoy).frame(height: 6)
+                }
+                .accessibilityElement(children: .combine)
             }
-
-            Spacer(minLength: 0)
-
-            if windows.isEmpty {
-                Text(statusText)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            Spacer(minLength: 5)
+            HStack(spacing: 6) {
+                metric("请求", data.requestCount.formatted())
                 Spacer(minLength: 0)
-            } else {
-                VStack(spacing: 13) {
-                    ForEach(windows.prefix(2)) { slot in
-                        VStack(spacing: 5) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(slot.label)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                Spacer(minLength: 8)
-                                Text(QuotaText.percent(remainingFraction(slot.window)))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .monospacedDigit()
-                            }
-                            SegmentedBar(fraction: remainingFraction(slot.window), height: 9)
-                            if !slot.reset.isEmpty {
-                                Text(slot.reset)
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            }
-                        }
+                metric("API 费用", cost(data), alignment: .trailing)
+            }
+        }
+    }
+
+    private func wide(_ data: UsageSnapshot) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    total(data)
+                    if let trend = data.trendTokens, trend.count > 1 {
+                        DailyBars(values: trend).frame(height: 31)
+                    } else if let input = data.inputTokens, let output = data.outputTokens {
+                        tokenRow("输入", input)
+                        tokenRow("输出", output)
+                    } else {
+                        Text("输入与输出合计").foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity)
+                if !data.topModels.isEmpty {
+                    ModelList(models: Array(data.topModels.prefix(3)))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                footer(data, compact: false)
+                footer(data, compact: true)
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private func footer(_ data: UsageSnapshot, compact: Bool) -> some View {
+        HStack(spacing: 3) {
+            inlineMetric("请求", compact ? WidgetText.compact(Double(data.requestCount)) : data.requestCount.formatted())
+            Spacer(minLength: 0)
+            inlineMetric("RPM", WidgetText.compact(data.averageRpm))
+            Spacer(minLength: 0)
+            inlineMetric("TPM", WidgetText.compact(data.averageTpm))
+            Spacer(minLength: 0)
+            inlineMetric("费用", cost(data))
+        }
+        .font(.system(size: compact ? 10.5 : 12, weight: .semibold, design: .rounded))
+    }
+
+    private func inlineMetric(_ label: String, _ value: String) -> some View {
+        let caption = Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+        return Text("\(caption) \(value)").minimumScaleFactor(0.72)
+    }
+
+    private func tokenRow(_ label: String, _ tokens: Int64) -> some View {
+        HStack(spacing: 4) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(WidgetText.compact(Double(tokens)))
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func cost(_ data: UsageSnapshot) -> String {
+        WidgetText.cost(data.costUsd, requests: data.requestCount, unpriced: data.unpricedRequests)
+    }
+
+    private func metric(_ label: String, _ value: String, alignment: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 15, weight: .semibold, design: .rounded))
+                .minimumScaleFactor(0.7)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ModelList: View {
+    let models: [UsageModel]
+    private let colors: [Color] = [.buoy, .indigo, .orange]
+
+    var body: some View {
+        VStack(spacing: models.count > 2 ? 4 : 9) {
+            ForEach(models.indices, id: \.self) { index in
+                let model = models[index]
+                VStack(spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(model.model).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Text(WidgetText.percent(model.share)).fontWeight(.semibold).layoutPriority(1)
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    HStack(spacing: 6) {
+                        Meter(fraction: model.share, color: colors[index]).frame(height: 5)
+                        Text(WidgetText.cost(model.costUsd, requests: model.requests, unpriced: model.unpricedRequests))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .layoutPriority(1)
+                    }
+                }
+                .accessibilityElement(children: .combine)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+}
 
-    // 倒计时和图例都取更紧（剩余更少）的一侧。
-    private var tightestWindow: ChatGptWindowSnapshot? {
-        let candidates = [quota?.primaryWindow, quota?.secondaryWindow].compactMap { $0 }
-        return candidates.min { remainingFraction($0) < remainingFraction($1) }
-    }
+private struct DailyBars: View {
+    let values: [Double]
 
-    private var headerDetailText: String {
-        var parts: [String] = []
-        if let plan = quota?.planName, !plan.isEmpty {
-            parts.append(plan)
+    var body: some View {
+        GeometryReader { proxy in
+            let peak = max(1, values.max() ?? 0)
+            HStack(alignment: .bottom, spacing: values.count > 14 ? 1.5 : 3) {
+                ForEach(values.indices, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color.buoy.opacity(index == values.count - 1 ? 1 : 0.56))
+                        .frame(height: max(1, proxy.size.height * max(0, values[index]) / peak))
+                }
+            }
+            .widgetAccentable()
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        if entry.fromCache {
-            parts.append("缓存")
-        }
-        return parts.joined(separator: " · ")
+        .accessibilityLabel("每日 Token 用量")
+        .accessibilityValue(values.map { WidgetText.compact($0) }.joined(separator: "，"))
+    }
+}
+
+// MARK: - ChatGPT 配额
+
+struct ChatGptWidgetView: View {
+    let entry: BuoyEntry
+    let medium: Bool
+    private var quota: ChatGptQuotaSnapshot? { entry.snapshot?.chatgptQuota }
+
+    private var title: String {
+        guard medium else { return "ChatGPT 剩余" }
+        let plan = quota?.planName.flatMap { $0.isEmpty ? nil : " · " + $0 } ?? ""
+        return "ChatGPT 剩余额度" + plan
     }
 
-    private var footerText: String {
-        if entry.fromCache {
-            let time = QuotaText.time(quota?.updatedAtUnixSeconds)
-            return time.isEmpty ? "缓存数据" : "缓存 \(time)"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WidgetHeader(symbol: "gauge.with.dots.needle.67percent", title: title,
+                         status: entry.fromCache ? "缓存" : nil)
+            if let quota, !quota.windows.isEmpty {
+                let windows = quota.windows
+                if medium {
+                    HStack(spacing: 0) {
+                        ForEach(windows.indices, id: \.self) { index in
+                            if index > 0 { Divider().padding(.vertical, 12) }
+                            ring(windows[index]).frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.top, 7)
+                    .frame(maxHeight: .infinity)
+                } else {
+                    ForEach(windows.indices, id: \.self) { index in
+                        Spacer(minLength: 5)
+                        row(windows[index])
+                    }
+                    if windows.count == 1 { Spacer(minLength: 0) }
+                }
+            } else if let quota {
+                Notice(title: "额度暂不可用", detail: quota.message.isEmpty ? "打开 Buoy 重新读取额度。" : quota.message)
+            } else if entry.snapshot == nil {
+                Notice(title: "等待同步", detail: "打开 Buoy，读取 ChatGPT 额度。")
+            } else {
+                Notice(title: "未登录", detail: "请在 Codex 中使用 ChatGPT 账号登录。")
+            }
         }
-        return QuotaText.reset(tightestWindow?.resetAtUnixSeconds)
     }
 
-    private var statusText: String {
-        guard let quota else { return "在 Codex 里登录 ChatGPT 后，Buoy 可读取额度" }
-        return quota.message.isEmpty ? "还没有读到 ChatGPT 额度" : quota.message
+    private func color(_ fraction: Double?) -> Color {
+        guard let fraction else { return .secondary }
+        if fraction <= 0.1 { return .red }
+        return fraction <= 0.3 ? .orange : .buoy
+    }
+
+    private func ring(_ window: ChatGptWindowSnapshot) -> some View {
+        let value = window.remaining(at: entry.date)
+        return VStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(.primary.opacity(0.1), lineWidth: 7)
+                if let value, value > 0 {
+                    Circle().trim(from: 0, to: value)
+                        .stroke(color(value), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .widgetAccentable()
+                }
+                Text(WidgetText.percent(value))
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+            }
+            .padding(4)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxHeight: 72)
+            Text(window.label).font(.system(size: 12, weight: .semibold))
+            Text(window.resetText(at: entry.date)).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func row(_ window: ChatGptWindowSnapshot) -> some View {
+        let value = window.remaining(at: entry.date)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(window.label)
+                Spacer(minLength: 2)
+                Text(WidgetText.percent(value))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+            }
+            Meter(fraction: value ?? 0, color: color(value)).frame(height: 6)
+            Text(window.resetText(at: entry.date)).font(.system(size: 10.5)).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// 保留原有 kind，已放在桌面的组件可直接接收新版时间线。
+struct BuoyUsageWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "BuoyUsageWidget", provider: BuoyProvider()) { entry in
+            WidgetSurface { medium in
+                UsageWidgetView(entry: entry, medium: medium)
+            }
+            .widgetURL(URL(string: entry.snapshot?.isConfigured == false ? "buoy://settings" : "buoy://show?from=widget"))
+        }
+        .configurationDisplayName("Buoy 用量")
+        .description("查看所选时段的 Token、请求、模型和 API 等价费用。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+        .contentMarginsDisabled()
     }
 }
 
 struct BuoyChatGptWidget: Widget {
-    let kind = "BuoyChatGptWidget"
-
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: ChatGptProvider()) { entry in
-            ChatGptWidgetView(entry: entry)
-                .widgetURL(URL(string: "buoy://quota"))
+        StaticConfiguration(kind: "BuoyChatGptWidget", provider: BuoyProvider()) { entry in
+            WidgetSurface { medium in
+                ChatGptWidgetView(entry: entry, medium: medium)
+            }
+            .widgetURL(URL(string: "buoy://quota?from=widget"))
         }
         .configurationDisplayName("Buoy ChatGPT 配额")
-        .description("查看 ChatGPT 官方登录的 5 小时和每周剩余额度。")
+        .description("查看 ChatGPT 各窗口的剩余额度与重置时间。")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
 }
 
-struct BuoyUsageWidget: Widget {
-    let kind = "BuoyUsageWidget"
-
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: UsageProvider()) { entry in
-            UsageWidgetView(entry: entry)
-                .widgetURL(URL(string: "buoy://show"))
-        }
-        .configurationDisplayName("Buoy 用量")
-        .description("查看今日 Token、请求数和速率。")
-        .supportedFamilies([.systemSmall, .systemMedium])
-        .contentMarginsDisabled()
-    }
-}
-
+#if !WIDGET_TESTS
 @main
 @MainActor
 struct BuoyWidgetBundle: WidgetBundle {
@@ -737,3 +618,4 @@ struct BuoyWidgetBundle: WidgetBundle {
         BuoyChatGptWidget()
     }
 }
+#endif

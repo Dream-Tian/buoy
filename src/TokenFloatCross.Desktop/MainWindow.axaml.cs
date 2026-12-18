@@ -431,9 +431,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RefreshButton_Click(object? sender, RoutedEventArgs e) => await RefreshAsync();
+    private async void RefreshButton_Click(object? sender, RoutedEventArgs e) => await RefreshAsync(forceWidgetReload: true);
 
-    private async Task RefreshAsync()
+    // 冷启动由 Opened 负责。已驻留菜单栏时，点小组件可主动重新读数。
+    public Task RefreshFromWidgetAsync() =>
+        _lastRefreshUtc == DateTimeOffset.MinValue ? Task.CompletedTask : RefreshAsync(forceWidgetReload: true);
+
+    private async Task RefreshAsync(bool forceWidgetReload = false)
     {
         var settings = App.Settings;
         SetStatus("正在读取…");
@@ -454,15 +458,7 @@ public partial class MainWindow : Window
                 error = exception.Message;
             }
 
-            _allHistoryRows = snapshot.Rows;
-            ApplyModelFilter();
-            _lastRefreshHadError = error is not null;
-            if (error is null)
-            {
-                _lastSuccessfulRefreshUtc = DateTimeOffset.UtcNow;
-            }
-
-            Render();
+            UpdateHistorySummary(snapshot, error is not null);
             SetStatus(error is not null
                 ? error
                 : _allHistoryRows.Count == 0 && !settings.HasEnabledLiveSource
@@ -479,14 +475,14 @@ public partial class MainWindow : Window
             started.Stop();
             App.LastRefreshDuration = started.Elapsed;
             _lastRefreshUtc = DateTimeOffset.UtcNow;
-            PublishWidgetSnapshot();
+            PublishWidgetSnapshot(force: forceWidgetReload);
             if (IsVisible)
             {
                 RenderMini();
             }
         }
 
-        await ReadQuotaAsync();
+        await ReadQuotaAsync(forceWidgetReload);
     }
 
     /// <summary>
@@ -504,7 +500,7 @@ public partial class MainWindow : Window
     {
         ApplyModelFilter();
         Render();
-        PublishWidgetSnapshot();
+        PublishWidgetSnapshot(force: true);
         RenderMini();
         if (_allHistoryRows.Count > 0)
         {
@@ -528,7 +524,7 @@ public partial class MainWindow : Window
             : text;
     }
 
-    private async Task ReadQuotaAsync()
+    private async Task ReadQuotaAsync(bool forceWidgetReload = false)
     {
         var chatGpt = await ReadChatGptQuotaAsync();
         _chatGptQuotaEstimates = await ReadChatGptQuotaEstimatesAsync(chatGpt);
@@ -595,7 +591,7 @@ public partial class MainWindow : Window
             SetStatus(QuotaStatus.Text);
         }
 
-        PublishWidgetSnapshot();
+        PublishWidgetSnapshot(WidgetKind.Quota, forceWidgetReload);
     }
 
     private static string JoinSummary(ChatGptQuotaSnapshot? chatGpt)
@@ -1093,13 +1089,35 @@ public partial class MainWindow : Window
     /// <summary>
     /// 设置页切换系统小组件时间范围后立即重算并发布。
     /// </summary>
-    public void RefreshWidgetRange() => PublishWidgetSnapshot();
+    public void RefreshWidgetRange() => PublishWidgetSnapshot(force: true);
+
+    // 历史窗口、后台回填和设置里的「立即更新」也能改变日报表。
+    public void ApplyUpdatedHistory(DailyUsageSnapshot snapshot, bool forceWidgetReload)
+    {
+        UpdateHistorySummary(snapshot, false);
+        RenderMini();
+        PublishWidgetSnapshot(force: forceWidgetReload);
+    }
+
+    private void UpdateHistorySummary(DailyUsageSnapshot snapshot, bool failed)
+    {
+        _allHistoryRows = snapshot.Rows;
+        _lastRefreshHadError = failed;
+        if (!failed)
+        {
+            _lastSuccessfulRefreshUtc = DateTimeOffset.UtcNow;
+        }
+        ApplyModelFilter();
+        Render();
+    }
 
     /// <summary>
     /// 系统小组件按设置页选择的时间范围发布数据。
     /// </summary>
-    private void PublishWidgetSnapshot()
+    private void PublishWidgetSnapshot(WidgetKind kind = WidgetKind.Usage, bool force = false)
     {
+        if (!OperatingSystem.IsMacOS()) return;
+
         var now = DateTime.Now;
         var today = DateOnly.FromDateTime(now);
         var range = ResolveWidgetRange(App.Settings.WidgetRange, today);
@@ -1113,7 +1131,8 @@ public partial class MainWindow : Window
                 item.TotalTokens,
                 item.Requests,
                 totals.TotalTokens > 0 ? item.TotalTokens / (double)totals.TotalTokens : 0,
-                item.CostMicroUsd / 1_000_000d))
+                item.CostMicroUsd / 1_000_000d,
+                item.UnpricedRequests))
             .ToArray();
         var elapsedMinutes = Math.Max(1d, (now - range.Start.ToDateTime(TimeOnly.MinValue)).TotalMinutes);
         // 历史只有日粒度：范围不止一天时用每日总量画走势；只有今天一天时不画伪小时曲线。
@@ -1133,7 +1152,11 @@ public partial class MainWindow : Window
             totals.CostMicroUsd / 1_000_000d,
             range.Label,
             _widgetChatGpt,
-            trend));
+            trend,
+            totals.InputTokens,
+            totals.OutputTokens,
+            totals.UnpricedRequests,
+            App.Settings.HasModelFilter), kind, force);
     }
 
     private readonly record struct WidgetRange(DateOnly Start, DateOnly End, string Label);

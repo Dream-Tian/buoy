@@ -222,9 +222,7 @@ public partial class HistoryWindow : Window
             DailyUsageSnapshot snapshot;
             try
             {
-                snapshot = (await App.UsageHistory.RefreshAsync(
-                    App.Settings.EnabledLiveSources,
-                    App.Settings.NormalizedHistoryRetentionDays)).Snapshot;
+                snapshot = (await App.RefreshUsageHistoryAsync(reloadWidget: false)).Snapshot;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

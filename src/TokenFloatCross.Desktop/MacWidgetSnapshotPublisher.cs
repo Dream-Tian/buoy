@@ -8,8 +8,7 @@ namespace Buoy;
 
 /// <summary>
 /// 把最新用量同时发布给原生 WidgetKit 扩展：本机 HTTP 接口提供数据，
-/// 原生桥只负责让 WidgetKit 立刻刷新时间线。
-/// 只打包了 dylib 的 macOS 应用才会启用，直接 dotnet run 不受影响。
+/// 原生桥按组件类型通知 WidgetKit 重载时间线。
 /// </summary>
 internal static class MacWidgetSnapshotPublisher
 {
@@ -26,6 +25,7 @@ internal static class MacWidgetSnapshotPublisher
         "widget-snapshot.json");
 
     private static readonly object Gate = new();
+    private static readonly WidgetReloadPolicy ReloadPolicy = new();
     private static string _latestJson = "{}";
     private static bool _bridgeUnavailable;
     private static bool _serverStarted;
@@ -57,12 +57,12 @@ internal static class MacWidgetSnapshotPublisher
         }
         catch (Exception exception) when (exception is HttpListenerException or InvalidOperationException)
         {
-            // 端口被占用时小组件会显示“未连接”，不影响主程序。
+            // 端口被占用时扩展仍可读取快照文件。
             _serverStarted = false;
         }
     }
 
-    public static void Publish(WidgetUsageSnapshot snapshot)
+    public static void Publish(WidgetUsageSnapshot snapshot, WidgetKind kind, bool force)
     {
         if (!OperatingSystem.IsMacOS())
         {
@@ -98,14 +98,14 @@ internal static class MacWidgetSnapshotPublisher
             // 写缓存失败不影响界面。
         }
 
-        if (_bridgeUnavailable)
+        if (_bridgeUnavailable || !ReloadPolicy.ShouldReload(snapshot, kind, force, DateTimeOffset.UtcNow))
         {
             return;
         }
 
         try
         {
-            PublishJson(json);
+            ReloadWidget(kind == WidgetKind.Usage ? "BuoyUsageWidget" : "BuoyChatGptWidget");
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
@@ -165,8 +165,48 @@ internal static class MacWidgetSnapshotPublisher
         return NativeLibrary.Load(path);
     }
 
-    [DllImport("BuoyWidgetBridge", EntryPoint = "BuoyWidgetPublish", CallingConvention = CallingConvention.Cdecl)]
-    private static extern void PublishJson([MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport("BuoyWidgetBridge", EntryPoint = "BuoyWidgetReload", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void ReloadWidget([MarshalAs(UnmanagedType.LPUTF8Str)] string kind);
+}
+
+internal enum WidgetKind { Usage, Quota }
+
+// 每轮先出用量再出配额。两者独立请求刷新，不能让时间戳和每分钟均值的变化
+// 在每次轮询都耗费 WidgetKit 刷新预算。接口和磁盘始终保留最新值。
+internal sealed class WidgetReloadPolicy
+{
+    private WidgetUsageSnapshot? _usage;
+    private DateTimeOffset _usageReloadAt;
+    private WidgetChatGptQuotaSnapshot? _quota;
+    private bool _quotaLoaded;
+
+    public bool ShouldReload(WidgetUsageSnapshot snapshot, WidgetKind kind, bool force, DateTimeOffset now)
+    {
+        if (kind == WidgetKind.Quota)
+        {
+            var quota = snapshot.ChatGptQuota;
+            var content = quota is null ? null : quota with { UpdatedAtUnixSeconds = 0 };
+            if (!force && _quotaLoaded && _quota == content) return false;
+            _quota = content;
+            _quotaLoaded = true;
+            return true;
+        }
+
+        if (!force && _usage is { } last && last.HasError == snapshot.HasError
+            && last.IsConfigured == snapshot.IsConfigured && last.RangeLabel == snapshot.RangeLabel
+            && last.IsFiltered == snapshot.IsFiltered && _usageReloadAt.LocalDateTime.Date == now.LocalDateTime.Date)
+        {
+            if (now - _usageReloadAt < TimeSpan.FromMinutes(1)) return false;
+            if (last.RequestCount == snapshot.RequestCount && last.TotalTokens == snapshot.TotalTokens
+                && last.InputTokens == snapshot.InputTokens && last.CostUsd == snapshot.CostUsd
+                && last.UnpricedRequests == snapshot.UnpricedRequests && last.TopModels.SequenceEqual(snapshot.TopModels)
+                && (last.TrendTokens ?? []).SequenceEqual(snapshot.TrendTokens ?? [])) return false;
+        }
+
+        _usage = snapshot;
+        _usageReloadAt = now;
+        return true;
+    }
 }
 
 internal sealed record WidgetModelUsage(
@@ -174,7 +214,8 @@ internal sealed record WidgetModelUsage(
     long Tokens,
     long Requests,
     double Share,
-    double CostUsd);
+    double CostUsd,
+    long UnpricedRequests);
 
 internal sealed record WidgetChatGptWindow(
     double? UsedPercent,
@@ -200,5 +241,9 @@ internal sealed record WidgetUsageSnapshot(
     double CostUsd,
     string RangeLabel,
     [property: System.Text.Json.Serialization.JsonPropertyName("chatgptQuota")]
-    WidgetChatGptQuotaSnapshot? ChatGptQuota = null,
-    IReadOnlyList<double>? TrendTokens = null);
+    WidgetChatGptQuotaSnapshot? ChatGptQuota,
+    IReadOnlyList<double>? TrendTokens,
+    long InputTokens,
+    long OutputTokens,
+    long UnpricedRequests,
+    bool IsFiltered);
