@@ -3,23 +3,20 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
-using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using Buoy.NewApi;
+using Buoy.History;
 using Buoy.Platform;
 using Buoy.Live;
 using Buoy.QuotaEstimate;
-using Buoy.Usage;
 
 namespace Buoy;
 
 public partial class MainWindow : Window
 {
-    private readonly NewApiClient _client = new();
     private readonly ChatGptQuotaClient _chatGptClient = new();
     private readonly QuotaEstimator _quotaEstimator = new();
     private IReadOnlyList<QuotaWindowEstimate> _chatGptQuotaEstimates = [];
@@ -47,26 +44,14 @@ public partial class MainWindow : Window
     private const double MiniHeight = 54;
     private bool _lastRefreshHadError;
     private DateTimeOffset? _lastSuccessfulRefreshUtc;
-    private const double TrendPlotLeft = 40;
-    private const double TrendPlotTop = 10;
-    private const double TrendPlotRight = 28;
-    private const double TrendPlotBottom = 28;
 
-    private UsagePeriod _period = UsagePeriod.Today;
     private string _currentPage = "Now";
-    private IReadOnlyList<TokenUsageEvent> _allEvents = [];
-    private IReadOnlyList<TokenUsageEvent> _events = [];
-    private IReadOnlyList<UsageTrendPoint> _trendPoints = [];
-    private double _trendMaximum;
-    private TrendMetric _trendMetric = TrendMetric.Tokens;
-    private TrendChartStyle _trendChartStyle = TrendChartStyle.Bars;
+    private IReadOnlyList<DailyUsageRow> _allHistoryRows = [];
+    private IReadOnlyList<DailyUsageRow> _historyRows = [];
 
     // 窗口收起来以后没人看，数据继续刷（托盘提示和小组件要用），但没必要按 10 秒的节奏打接口。
     private static readonly TimeSpan HiddenRefreshInterval = TimeSpan.FromSeconds(60);
     private DateTimeOffset _lastRefreshUtc = DateTimeOffset.MinValue;
-    // 模型列表、趋势图和迷你走势这些"重活"只在数据或外观真的变了重画。
-    private string? _heavyRenderSignature;
-    private bool _heavyRenderPending = true;
 
     public MainWindow()
     {
@@ -125,7 +110,6 @@ public partial class MainWindow : Window
                 App.SyncActivationPolicySoon();
             }
         };
-        UsageTrendCanvas.SizeChanged += (_, _) => DrawTrend();
         _refreshTimer.Tick += async (_, _) =>
         {
             if (App.Settings.RefreshOnlyWhenVisible && !IsVisible)
@@ -141,7 +125,7 @@ public partial class MainWindow : Window
 
             await RefreshAsync();
         };
-        // 实时速度独立于 NewAPI 的刷新间隔：只在「现在」页可见时每 0.5 秒读一次本机会话。
+        // 实时速度独立于用量历史的刷新间隔：只在「现在」页可见时每 0.5 秒读一次本机会话。
         _liveTimer.Interval = TimeSpan.FromMilliseconds(500);
         _liveTimer.Tick += async (_, _) => await RefreshLiveIfNeededAsync();
         _liveTimer.Start();
@@ -151,8 +135,6 @@ public partial class MainWindow : Window
         {
             _hasBeenShown = true;
             RefreshVibrancy();
-            // 隐藏期间跳过的重绘，在重新显示时补一次。
-            _heavyRenderPending = true;
             RenderNow();
             if (_currentPage == "Now")
             {
@@ -436,49 +418,20 @@ public partial class MainWindow : Window
     /// </summary>
     public void ShowPage(string tag)
     {
-        // 旧入口（外部 URI、快捷方式）仍可能把 Overview / Trend 传进来，统一指到合并后的用量页。
-        if (tag is "Overview" or "Trend")
-        {
-            tag = "Usage";
-        }
-
-        _currentPage = tag;
-        NowPage.IsVisible = tag == "Now";
-        UsagePage.IsVisible = tag == "Usage";
-        ModelPage.IsVisible = tag == "Model";
-        QuotaPage.IsVisible = tag == "Quota";
-        SetActive(NowTab, tag == "Now");
-        SetActive(UsageTab, tag == "Usage");
-        SetActive(ModelTab, tag == "Model");
-        SetActive(QuotaTab, tag == "Quota");
-        // 时段只对「用量」「模型」有意义，不再在配额页留一组没用的按钮。
-        PeriodTrack.IsVisible = tag is "Usage" or "Model";
-        if (tag == "Usage")
-        {
-            DrawTrend();
-        }
-
-        if (tag == "Now")
+        // 旧的用量 / 模型入口不再存在，统一回到「现在」；「配额」保留独立入口。
+        var quota = string.Equals(tag, "Quota", StringComparison.OrdinalIgnoreCase);
+        _currentPage = quota ? "Quota" : "Now";
+        NowPage.IsVisible = !quota;
+        QuotaPage.IsVisible = quota;
+        SetActive(NowTab, !quota);
+        SetActive(QuotaTab, quota);
+        if (!quota)
         {
             _ = RefreshLiveAsync();
         }
     }
 
     private async void RefreshButton_Click(object? sender, RoutedEventArgs e) => await RefreshAsync();
-
-    private void PeriodButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string tag } || !Enum.TryParse(tag, out UsagePeriod period))
-        {
-            return;
-        }
-
-        _period = period;
-        SetActive(TodayButton, period == UsagePeriod.Today);
-        SetActive(WeekButton, period == UsagePeriod.Week);
-        SetActive(MonthButton, period == UsagePeriod.Month);
-        Render();
-    }
 
     private async Task RefreshAsync()
     {
@@ -487,36 +440,21 @@ public partial class MainWindow : Window
         var started = Stopwatch.StartNew();
         try
         {
-            var events = new List<TokenUsageEvent>();
             string? error = null;
-
-            if (settings.IsNewApiActive)
+            var snapshot = await App.UsageHistory.LoadAsync();
+            try
             {
-                try
-                {
-                    events.AddRange(await _client.ReadRecentAsync(new NewApiSettings(
-                        settings.NewApiBaseUrl,
-                        settings.NewApiAccessToken,
-                        settings.NewApiUserId)));
-                }
-                catch (Exception exception)
-                {
-                    error = exception.Message;
-                }
+                snapshot = (await App.UsageHistory.RefreshAsync(
+                    settings.EnabledLiveSources,
+                    settings.NormalizedHistoryRetentionDays)).Snapshot;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // 日志读取失败时沿用已落盘的日报表，至少让托盘、迷你卡片和小组件保持最近一份可用数据。
+                error = exception.Message;
             }
 
-            if (settings.WorkBuddyUsageEnabled || settings.WorkBuddyCnUsageEnabled)
-            {
-                // 会话记录可能有好几 MB，放到后台解析，别卡住界面。
-                // 窗口给到一年：历史会话的文件很久没写过，但里面的用量仍属于「本月」等时段。
-                var since = DateTime.Now.AddDays(-400);
-                events.AddRange(await App.HistoryReader.ReadWorkBuddyAsync(
-                    since,
-                    settings.WorkBuddyUsageEnabled,
-                    settings.WorkBuddyCnUsageEnabled));
-            }
-
-            _allEvents = events;
+            _allHistoryRows = snapshot.Rows;
             ApplyModelFilter();
             _lastRefreshHadError = error is not null;
             if (error is null)
@@ -526,19 +464,15 @@ public partial class MainWindow : Window
 
             Render();
             SetStatus(error is not null
-                ? error.Contains("invalid access token", StringComparison.OrdinalIgnoreCase)
-                    ? "NewAPI 拒绝了当前 Token。请在设置里重新粘贴访问令牌并保存。"
-                    : error
-                : events.Count == 0 && !settings.HasEnabledSource && !settings.HasEnabledLiveSource
+                ? error
+                : _allHistoryRows.Count == 0 && !settings.HasEnabledLiveSource
                     ? "未启用数据来源，点 ⚙ 在「来源」页勾选要统计的来源。"
-                    : DescribeEventCount());
+                    : DescribeHistory());
         }
         catch (Exception exception)
         {
             _lastRefreshHadError = true;
-            SetStatus(exception.Message.Contains("invalid access token", StringComparison.OrdinalIgnoreCase)
-                ? "NewAPI 拒绝了当前 Token。请在设置里重新粘贴访问令牌并保存。"
-                : exception.Message);
+            SetStatus(exception.Message);
         }
         finally
         {
@@ -555,14 +489,15 @@ public partial class MainWindow : Window
         await ReadQuotaAsync();
     }
 
-    /// <summary>设置页里列表展示的时间段标题。</summary>
-    public string SelectedPeriodLabel => PeriodLabel(_period);
-
     /// <summary>
-    /// 当前时段用过的模型，供设置页的筛选列表使用。这里读的是筛选前的全量数据，
+    /// 今日用过的模型，供设置页的筛选列表使用。这里读的是筛选前的全量数据，
     /// 否则勾选一个模型后其他模型就从列表里消失了。
     /// </summary>
-    public IReadOnlyList<ModelUsageSummary> ModelsForSelectedPeriod() => UsageMath.ModelsFor(_allEvents, _period);
+    public IReadOnlyList<DailyUsageModelSummary> ModelsForToday()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        return DailyUsageReports.ModelsFor(_allHistoryRows, today, today);
+    }
 
     /// <summary>设置页改动模型筛选后立即重算，不用等下一次刷新。</summary>
     public void ApplyModelFilterAndRender()
@@ -571,34 +506,23 @@ public partial class MainWindow : Window
         Render();
         PublishWidgetSnapshot();
         RenderMini();
-        if (_allEvents.Count > 0)
+        if (_allHistoryRows.Count > 0)
         {
-            SetStatus(DescribeEventCount());
+            SetStatus(DescribeHistory());
         }
     }
 
     /// <summary>
-    /// 统计只走筛选后的 _events；全量数据留在 _allEvents 里给筛选列表和重新筛选用。
+    /// 统计只走筛选后的 _historyRows；全量数据留在 _allHistoryRows 里给筛选列表和重新筛选用。
     /// </summary>
     private void ApplyModelFilter()
     {
-        var selected = App.Settings.SelectedModels;
-        if (selected.Count == 0)
-        {
-            _events = _allEvents;
-            return;
-        }
-
-        var allowed = new HashSet<string>(selected, StringComparer.Ordinal);
-        _events = _allEvents
-            .Where(item => allowed.Contains(item.QualifiedModel) || allowed.Contains(item.NormalizedModel))
-            .ToArray();
+        _historyRows = DailyUsageReports.FilterByModels(_allHistoryRows, App.Settings.SelectedModels);
     }
 
-    private string DescribeEventCount()
+    private string DescribeHistory()
     {
-        // 两个来源混在一起：NewAPI 是小时汇总，WorkBuddy 是每条模型调用，所以只说「记录」。
-        var text = $"已读取 {_events.Count} 条记录";
+        var text = $"已读取 {_historyRows.Count} 条本地日汇总";
         return App.Settings.HasModelFilter
             ? $"{text} · 已筛选 {App.Settings.SelectedModels.Count} 个模型"
             : text;
@@ -666,7 +590,7 @@ public partial class MainWindow : Window
 
         QuotaPageSummary.Text = JoinSummary(chatGpt);
         QuotaStatus.Text = chatGpt?.Message ?? "已用百分比";
-        if (_events.Count == 0)
+        if (_historyRows.Count == 0)
         {
             SetStatus(QuotaStatus.Text);
         }
@@ -1138,90 +1062,32 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 今日汇总只更新托盘提示；「用量」「模型」页已移除，明细在独立的用量历史窗口。
+    /// </summary>
     private void Render()
     {
-        var rates = UsageMath.RatesFor(_events, _period);
-        TokensText.Text = FormatCount(rates.TotalTokens);
-        RequestsText.Text = rates.RequestCount.ToString("N0");
-        UsageScopeText.Text = App.Settings.HasModelFilter
-            ? $"所选时段 · 筛选 {App.Settings.SelectedModels.Count} 个模型"
-            : "所选时段";
-        // 消耗直接复用模型页的口径：把所选时段各模型的 quota 加起来，有没定价的就标 ≥。
-        var periodModels = UsageMath.ModelsFor(_events, _period);
-        CostText.Text = FormatPeriodCost(
-            periodModels.Sum(item => item.Quota),
-            periodModels.Any(item => item.Quota <= 0 && (item.Requests > 0 || item.TotalTokens > 0)));
-        var today = UsageMath.RatesFor(_events, UsagePeriod.Today);
-        var todayQuota = _events.Where(item => item.Timestamp.LocalDateTime >= DateTime.Today).Sum(item => item.Quota);
-        App.UpdateTrayTip($"今日 {FormatCount(today.TotalTokens)} · {today.RequestCount}次 · 消耗 {FormatUsd(todayQuota / QuotaPerUnit)}");
-
-        // 窗口收起来时上面这些文本更新看不见也不贵，但重建模型行、清空重画两个 Canvas
-        // 会白白堆一批控件和绘图对象，留到重新显示时再补。
-        if (!IsVisible)
-        {
-            _heavyRenderPending = true;
-            return;
-        }
-
-        // 数据/外观都没变就只更新上面几个数字，不重建列表和图表：
-        // 10 秒一次的刷新里大部分情况只是原地刷新同一批内容。
-        var signature = BuildRenderSignature();
-        if (!_heavyRenderPending && string.Equals(signature, _heavyRenderSignature, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _heavyRenderSignature = signature;
-        _heavyRenderPending = false;
-        RenderModels();
-        DrawTrend();
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var totals = DailyUsageReports.Build(_historyRows, today, today).Totals;
+        App.UpdateTrayTip($"今日 {FormatCount(totals.TotalTokens)} · {totals.Requests}次 · 费用 {FormatCost(totals)}");
     }
 
     /// <summary>
-    /// 重绘判重的指纹：数据本身（条数、汇总、最新时间戳）+ 当前时段 + 筛选和外观。
-    /// 平均 RPM/TPM 会随时间漂移，所以只影响上面的文本，不参与这个指纹。
-    /// </summary>
-    private string BuildRenderSignature()
-    {
-        long tokens = 0;
-        long requests = 0;
-        long quota = 0;
-        long latest = 0;
-        foreach (var item in _events)
-        {
-            tokens += item.InputTokens + item.OutputTokens;
-            requests += item.RequestCount;
-            quota += item.Quota;
-            var ticks = item.Timestamp.UtcTicks;
-            if (ticks > latest)
-            {
-                latest = ticks;
-            }
-        }
-
-        return string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"{_period}|{_events.Count}|{tokens}|{requests}|{quota}|{latest}|{string.Join(',', App.Settings.SelectedModels)}|{App.Settings.UseDarkTheme}|{App.Settings.FontStyle}");
-    }
-
-    /// <summary>
-    /// 迷你卡片只留今日 Token 和已知消耗，口径与总览页、托盘提示保持一致。
+    /// 迷你卡片只留今日 Token 和费用（API 等价），口径与托盘提示、用量历史的今日汇总保持一致。
     /// </summary>
     private void RenderMini()
     {
-        if (!App.Settings.HasEnabledSource)
+        if (!App.Settings.HasEnabledLiveSource && _allHistoryRows.Count == 0)
         {
             MiniTokensText.Text = "--";
             MiniCostText.Text = "--";
             return;
         }
 
-        var today = UsageMath.RatesFor(_events, UsagePeriod.Today);
-        var todayQuota = _events
-            .Where(item => item.Timestamp.LocalDateTime >= DateTime.Today)
-            .Sum(item => item.Quota);
-        MiniTokensText.Text = FormatCount(today.TotalTokens);
-        MiniCostText.Text = FormatUsd(todayQuota / QuotaPerUnit);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var totals = DailyUsageReports.Build(_historyRows, today, today).Totals;
+        MiniTokensText.Text = FormatCount(totals.TotalTokens);
+        MiniCostText.Text = FormatCost(totals);
     }
 
     /// <summary>
@@ -1234,551 +1100,72 @@ public partial class MainWindow : Window
     /// </summary>
     private void PublishWidgetSnapshot()
     {
-        var (start, label) = ResolveWidgetRange(App.Settings.WidgetRange);
-        var rates = UsageMath.RatesFor(_events, start);
-        var models = UsageMath.ModelsFor(_events, start);
+        var now = DateTime.Now;
+        var today = DateOnly.FromDateTime(now);
+        var range = ResolveWidgetRange(App.Settings.WidgetRange, today);
+        var report = DailyUsageReports.Build(_historyRows, range.Start, range.End);
+        var totals = report.Totals;
+        var models = DailyUsageReports.ModelsFor(_historyRows, range.Start, range.End);
         var topModels = models
             .Take(3)
             .Select(item => new WidgetModelUsage(
-                item.Model,
+                item.QualifiedModel,
                 item.TotalTokens,
                 item.Requests,
-                rates.TotalTokens > 0 ? item.TotalTokens / (double)rates.TotalTokens : 0,
-                (double)(item.Quota / QuotaPerUnit)))
+                totals.TotalTokens > 0 ? item.TotalTokens / (double)totals.TotalTokens : 0,
+                item.CostMicroUsd / 1_000_000d))
             .ToArray();
-        var quota = _events
-            .Where(item => item.Timestamp.LocalDateTime >= start)
-            .Sum(item => item.Quota);
-
-        // 今日每小时 Token,给系统小组件的 medium 尺寸画走势。
-        var todayTrend = UsageMath.TrendFor(_events, UsagePeriod.Today)
-            .Points
-            .Select(point => (double)point.Tokens)
-            .ToArray();
+        var elapsedMinutes = Math.Max(1d, (now - range.Start.ToDateTime(TimeOnly.MinValue)).TotalMinutes);
+        // 历史只有日粒度：范围不止一天时用每日总量画走势；只有今天一天时不画伪小时曲线。
+        var trend = report.Days.Count > 1
+            ? report.Days.Select(day => (double)day.Totals.TotalTokens).ToArray()
+            : null;
 
         MacWidgetSnapshotPublisher.Publish(new WidgetUsageSnapshot(
-            rates.TotalTokens,
-            rates.RequestCount,
-            rates.AverageRpm,
-            rates.AverageTpm,
+            totals.TotalTokens,
+            totals.Requests,
+            totals.Requests / elapsedMinutes,
+            totals.TotalTokens / elapsedMinutes,
             _lastSuccessfulRefreshUtc?.ToUnixTimeSeconds() ?? 0,
-            App.Settings.HasEnabledSource,
+            App.Settings.HasEnabledLiveSource || _historyRows.Count > 0,
             _lastRefreshHadError,
             topModels,
-            (double)(quota / QuotaPerUnit),
-            label,
+            totals.CostMicroUsd / 1_000_000d,
+            range.Label,
             _widgetChatGpt,
-            todayTrend));
+            trend));
     }
 
-    private static (DateTime Start, string Label) ResolveWidgetRange(string key)
+    private readonly record struct WidgetRange(DateOnly Start, DateOnly End, string Label);
+
+    private static WidgetRange ResolveWidgetRange(string key, DateOnly today)
     {
-        var now = DateTime.Now;
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
         return key switch
         {
-            "week" => (now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7)), "本周"),
-            "month" => (new DateTime(now.Year, now.Month, 1), "本月"),
-            "24h" => (now.AddHours(-24), "最近 24 小时"),
-            "7d" => (now.AddDays(-7), "最近 7 天"),
-            "30d" => (now.AddDays(-30), "最近 30 天"),
-            _ => (now.Date, "今日")
+            "week" => new WidgetRange(monday, today, "本周"),
+            "month" => new WidgetRange(new DateOnly(today.Year, today.Month, 1), today, "本月"),
+            "7d" => new WidgetRange(today.AddDays(-6), today, "最近 7 天"),
+            "30d" => new WidgetRange(today.AddDays(-29), today, "最近 30 天"),
+            _ => new WidgetRange(today, today, "今日")
         };
+    }
+
+    private static string FormatCost(DailyUsageTotals totals)
+    {
+        if (totals.PricedRequests == 0)
+        {
+            return totals.UnpricedRequests > 0 ? "—" : "$0.00";
+        }
+
+        var text = FormatUsd(totals.CostMicroUsd / 1_000_000m);
+        return totals.UnpricedRequests > 0 ? $"≥{text}" : text;
     }
 
     private void SetStatus(string text)
     {
         // 底部状态行已移除；刷新结果留作「刷新」按钮的提示，不占版面。
         ToolTip.SetTip(RefreshButton, text);
-    }
-
-    private void TrendMetricButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string tag } || !Enum.TryParse(tag, out TrendMetric metric))
-        {
-            return;
-        }
-
-        _trendMetric = metric;
-        SetActive(TrendTokensButton, metric == TrendMetric.Tokens);
-        SetActive(TrendRequestsButton, metric == TrendMetric.Requests);
-        SetActive(TrendCostButton, metric == TrendMetric.Cost);
-        DrawTrend();
-    }
-
-    private void TrendStyleButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string tag } || !Enum.TryParse(tag, out TrendChartStyle style))
-        {
-            return;
-        }
-
-        _trendChartStyle = style;
-        SetActive(TrendBarsButton, style == TrendChartStyle.Bars);
-        SetActive(TrendAreaButton, style == TrendChartStyle.Area);
-        DrawTrend();
-    }
-
-    /// <summary>
-    /// 在画布上画坐标轴，再按当前指标画柱状图或面积图。
-    /// </summary>
-    private void DrawTrend()
-    {
-        if (UsageTrendCanvas.Bounds.Width <= 1 || UsageTrendCanvas.Bounds.Height <= 1)
-        {
-            return;
-        }
-
-        var trend = UsageMath.TrendFor(_events, _period);
-        _trendPoints = trend.Points;
-        _trendMaximum = trend.Points.Count == 0 ? 0 : trend.Points.Max(TrendValue);
-        TrendTitleText.Text = trend.Title;
-        TrendTotalText.Text = _trendMetric switch
-        {
-            TrendMetric.Tokens => $"总计 {FormatCount(trend.Points.Sum(point => point.Tokens))}",
-            TrendMetric.Requests => $"总计 {trend.Points.Sum(point => point.Requests):N0}",
-            _ => $"总计 {FormatPeriodCost(trend.Points.Sum(point => point.Quota), trend.Points.Any(point => point.Quota <= 0 && point.Requests > 0))}"
-        };
-        RestoreTrendPeakText();
-        UsageTrendCanvas.Children.Clear();
-
-        var width = UsageTrendCanvas.Bounds.Width;
-        var height = UsageTrendCanvas.Bounds.Height;
-        var plotWidth = Math.Max(1, width - TrendPlotLeft - TrendPlotRight);
-        var plotHeight = Math.Max(1, height - TrendPlotTop - TrendPlotBottom);
-        var plotBottom = TrendPlotTop + plotHeight;
-        var border = Brush("AppBorderBrush");
-        var muted = Brush("AppMutedBrush");
-
-        for (var tick = 0; tick <= 4; tick++)
-        {
-            var y = TrendPlotTop + tick / 4d * plotHeight;
-            UsageTrendCanvas.Children.Add(new Line
-            {
-                StartPoint = new Point(TrendPlotLeft, y),
-                EndPoint = new Point(TrendPlotLeft + plotWidth, y),
-                Stroke = border,
-                StrokeThickness = 1
-            });
-            var axisLabel = new TextBlock
-            {
-                Text = FormatTrendAxis(_trendMaximum * (1 - tick / 4d)),
-                Width = 36,
-                FontSize = 10,
-                TextAlignment = TextAlignment.Right,
-                Foreground = muted
-            };
-            Canvas.SetLeft(axisLabel, 0);
-            Canvas.SetTop(axisLabel, y - 7);
-            UsageTrendCanvas.Children.Add(axisLabel);
-        }
-
-        if (trend.Points.Count == 0 || _trendMaximum <= 0)
-        {
-            return;
-        }
-
-        var labelStride = Math.Max(1, (int)Math.Ceiling(trend.Points.Count / 6d));
-        double lastLabelRight = double.NegativeInfinity;
-        for (var index = 0; index < trend.Points.Count; index++)
-        {
-            if (index % labelStride != 0 && index != trend.Points.Count - 1)
-            {
-                continue;
-            }
-
-            var x = TrendPointX(index, trend.Points.Count, plotWidth);
-            var left = Math.Clamp(x - 20, TrendPlotLeft - 4, width - 40);
-            if (left < lastLabelRight + 4)
-            {
-                continue;
-            }
-
-            var label = new TextBlock
-            {
-                Text = trend.Points[index].Label,
-                Width = 40,
-                FontSize = 10,
-                TextAlignment = TextAlignment.Center,
-                Foreground = muted
-            };
-            Canvas.SetLeft(label, left);
-            Canvas.SetTop(label, plotBottom + 6);
-            UsageTrendCanvas.Children.Add(label);
-            lastLabelRight = left + 40;
-        }
-
-        var series = UsageMath.SeriesFor(_events, _period);
-        var colors = SourceColors(series);
-        RenderTrendLegend(series, colors);
-
-        if (_trendChartStyle == TrendChartStyle.Bars)
-        {
-            var slot = plotWidth / trend.Points.Count;
-            var barWidth = Math.Clamp(slot * 0.64, 3, 54);
-            for (var index = 0; index < trend.Points.Count; index++)
-            {
-                var x = TrendPointX(index, trend.Points.Count, plotWidth);
-                var heights = new double[series.Count];
-                var lastNonZero = -1;
-                for (var source = 0; source < series.Count; source++)
-                {
-                    heights[source] = SeriesValue(series[source], index) / _trendMaximum * plotHeight;
-                    if (heights[source] > 0.5)
-                    {
-                        lastNonZero = source;
-                    }
-                }
-
-                // 每个来源一段，从底往上堆；堆起来的高度就是这一格的总量。
-                var bottom = plotBottom;
-                for (var source = 0; source < series.Count; source++)
-                {
-                    if (heights[source] <= 0)
-                    {
-                        continue;
-                    }
-
-                    var barHeight = Math.Max(0.8, heights[source]);
-                    var bar = new Rectangle
-                    {
-                        Width = barWidth,
-                        Height = barHeight,
-                        RadiusX = source == lastNonZero ? 2 : 0,
-                        RadiusY = source == lastNonZero ? 2 : 0,
-                        Fill = new SolidColorBrush(colors[source])
-                    };
-                    Canvas.SetLeft(bar, x - barWidth / 2);
-                    Canvas.SetTop(bar, bottom - barHeight);
-                    UsageTrendCanvas.Children.Add(bar);
-                    bottom -= barHeight;
-                }
-            }
-
-            return;
-        }
-
-        // 堆叠面积：每个来源画成一条带，最后给总量描一条轮廓线。
-        var cumulative = new double[series.Count, trend.Points.Count];
-        var running = new double[trend.Points.Count];
-        for (var source = 0; source < series.Count; source++)
-        {
-            for (var index = 0; index < trend.Points.Count; index++)
-            {
-                running[index] += SeriesValue(series[source], index) / _trendMaximum * plotHeight;
-                cumulative[source, index] = running[index];
-            }
-        }
-
-        for (var source = 0; source < series.Count; source++)
-        {
-            var band = new Points();
-            for (var index = 0; index < trend.Points.Count; index++)
-            {
-                band.Add(new Point(
-                    TrendPointX(index, trend.Points.Count, plotWidth),
-                    plotBottom - cumulative[source, index]));
-            }
-
-            for (var index = trend.Points.Count - 1; index >= 0; index--)
-            {
-                var below = source == 0 ? 0 : cumulative[source - 1, index];
-                band.Add(new Point(
-                    TrendPointX(index, trend.Points.Count, plotWidth),
-                    plotBottom - below));
-            }
-
-            var color = colors[source];
-            UsageTrendCanvas.Children.Add(new Polygon
-            {
-                Points = band,
-                Fill = new SolidColorBrush(Color.FromArgb(150, color.R, color.G, color.B))
-            });
-        }
-
-        if (series.Count > 0)
-        {
-            var outline = new Points();
-            for (var index = 0; index < trend.Points.Count; index++)
-            {
-                outline.Add(new Point(
-                    TrendPointX(index, trend.Points.Count, plotWidth),
-                    plotBottom - cumulative[series.Count - 1, index]));
-            }
-
-            // 总量单独一条主色轮廓，和三个来源色区分开。
-            UsageTrendCanvas.Children.Add(new Polyline
-            {
-                Points = outline,
-                Stroke = Brush("AppAccentBrush"),
-                StrokeThickness = 2,
-                StrokeJoin = PenLineJoin.Round
-            });
-        }
-    }
-
-    private double SeriesValue(UsageTrendSeries series, int index) =>
-        index < series.Points.Count ? TrendValue(series.Points[index]) : 0;
-
-    /// <summary>
-    /// 趋势页顶部的来源图例。只有一个来源时不显示（颜色没有区分意义）。
-    /// </summary>
-    private void RenderTrendLegend(IReadOnlyList<UsageTrendSeries> series, IReadOnlyList<Color> colors) =>
-        FillLegend(TrendLegend, series, colors, 6, 10);
-
-    /// <summary>
-    /// 把来源配色画成一排「色点 + 名称」。总览页和趋势页共用，只是尺寸不同。
-    /// </summary>
-    private void FillLegend(
-        StackPanel target,
-        IReadOnlyList<UsageTrendSeries> series,
-        IReadOnlyList<Color> colors,
-        double dotSize,
-        double fontSize)
-    {
-        target.Children.Clear();
-        if (series.Count <= 1)
-        {
-            target.IsVisible = false;
-            return;
-        }
-
-        target.IsVisible = true;
-        for (var index = 0; index < series.Count; index++)
-        {
-            var item = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            item.Children.Add(new Ellipse
-            {
-                Width = dotSize,
-                Height = dotSize,
-                Fill = new SolidColorBrush(colors[index]),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            item.Children.Add(new TextBlock
-            {
-                Text = series[index].Provider,
-                FontSize = fontSize,
-                Foreground = Brush("AppMutedBrush"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            target.Children.Add(item);
-        }
-    }
-
-    private void UsageTrendCanvas_PointerMoved(object? sender, PointerEventArgs e)
-    {
-        if (_trendPoints.Count == 0 || UsageTrendCanvas.Bounds.Width <= 1)
-        {
-            return;
-        }
-
-        var position = e.GetPosition(UsageTrendCanvas);
-        var plotWidth = Math.Max(1, UsageTrendCanvas.Bounds.Width - TrendPlotLeft - TrendPlotRight);
-        var relative = Math.Clamp((position.X - TrendPlotLeft) / plotWidth, 0, 0.999999);
-        var index = _trendChartStyle == TrendChartStyle.Bars
-            ? Math.Min((int)(relative * _trendPoints.Count), _trendPoints.Count - 1)
-            : Math.Clamp((int)Math.Round(relative * (_trendPoints.Count - 1)), 0, _trendPoints.Count - 1);
-        var point = _trendPoints[index];
-        TrendPeakText.Text = $"{point.Label} · {FormatCount(point.Tokens)} · {point.Requests}次 · {FormatUsd(point.Quota / QuotaPerUnit)}";
-    }
-
-    private void UsageTrendCanvas_PointerExited(object? sender, PointerEventArgs e) => RestoreTrendPeakText();
-
-    private void RestoreTrendPeakText()
-    {
-        if (_trendMaximum <= 0 || _trendPoints.Count == 0)
-        {
-            TrendPeakText.Text = "暂无记录";
-            return;
-        }
-
-        var peak = _trendPoints.MaxBy(TrendValue)!;
-        TrendPeakText.Text = _trendMetric switch
-        {
-            TrendMetric.Tokens => $"峰 {FormatCount(peak.Tokens)}",
-            TrendMetric.Requests => $"峰 {peak.Requests:N0}",
-            _ => $"峰 {FormatUsd(peak.Quota / QuotaPerUnit)}"
-        };
-    }
-
-    private double TrendValue(UsageTrendPoint point) => _trendMetric switch
-    {
-        TrendMetric.Tokens => point.Tokens,
-        TrendMetric.Requests => point.Requests,
-        _ => (double)(point.Quota / QuotaPerUnit)
-    };
-
-    private double TrendPointX(int index, int count, double plotWidth) =>
-        _trendChartStyle == TrendChartStyle.Bars
-            ? TrendPlotLeft + (index + 0.5) * plotWidth / count
-            : TrendPlotLeft + index * plotWidth / Math.Max(1, count - 1);
-
-    // 来源配色：已知来源固定拿一个槽位，这样关掉某个来源时其他来源的颜色不会跟着变。
-    private static readonly string[] SourceColorKeys =
-    [
-        "AppBlueBrush", "AppVioletBrush", "AppOrangeBrush", "AppAccentBrush"
-    ];
-
-    private static readonly Dictionary<string, int> SourceColorSlots = new(StringComparer.Ordinal)
-    {
-        ["NewAPI"] = 0,
-        ["WorkBuddy AI"] = 1,
-        ["WorkBuddy"] = 2,
-        ["Antigravity"] = 3
-    };
-
-    private Color PaletteColor(int slot)
-    {
-        var key = SourceColorKeys[Math.Abs(slot) % SourceColorKeys.Length];
-        return ((SolidColorBrush)Brush(key)).Color;
-    }
-
-    /// <summary>
-    /// 给每个来源分配颜色：已知来源用固定槽位，其余按顺序补空位。
-    /// </summary>
-    private IReadOnlyList<Color> SourceColors(IReadOnlyList<UsageTrendSeries> series)
-    {
-        var colors = new Color?[series.Count];
-        var used = new HashSet<int>();
-        for (var index = 0; index < series.Count; index++)
-        {
-            if (SourceColorSlots.TryGetValue(series[index].Provider, out var slot))
-            {
-                colors[index] = PaletteColor(slot);
-                used.Add(slot);
-            }
-        }
-
-        var next = 0;
-        for (var index = 0; index < series.Count; index++)
-        {
-            if (colors[index].HasValue)
-            {
-                continue;
-            }
-
-            while (used.Contains(next))
-            {
-                next++;
-            }
-
-            colors[index] = PaletteColor(next);
-            used.Add(next);
-        }
-
-        return colors.Select(color => color ?? PaletteColor(0)).ToArray();
-    }
-
-    private string FormatTrendAxis(double value) => _trendMetric switch
-    {
-        TrendMetric.Tokens => FormatCount((long)Math.Round(value)),
-        TrendMetric.Requests => ((long)Math.Round(value)).ToString("N0"),
-        _ => value >= 100 ? $"${value:0}" : $"${value:0.##}"
-    };
-
-    /// <summary>
-    /// 按 Token 从高到低画出模型行：左侧序号和输入输出占比，右侧次数与消耗占比。
-    /// </summary>
-    private void RenderModels()
-    {
-        var models = UsageMath.ModelsFor(_events, _period);
-        var quotaSum = models.Sum(item => item.Quota);
-        var hasUnpriced = models.Any(item => item.Quota <= 0 && (item.Requests > 0 || item.TotalTokens > 0));
-        ModelPageTitle.Text = $"模型用量 · {PeriodLabel(_period)}";
-        ModelPageSummary.Text = App.Settings.HasModelFilter
-            ? $"筛选 {App.Settings.SelectedModels.Count} 个 · {FormatPeriodCost(quotaSum, hasUnpriced)}"
-            : $"{models.Count} 个模型 · {FormatPeriodCost(quotaSum, hasUnpriced)}";
-        ModelList.Children.Clear();
-        for (var index = 0; index < models.Count; index++)
-        {
-            ModelList.Children.Add(CreateModelRow(index + 1, models[index], quotaSum));
-        }
-
-        if (models.Count == 0)
-        {
-            ModelList.Children.Add(new TextBlock
-            {
-                Text = "当前范围暂无模型记录",
-                FontSize = 11,
-                Foreground = Brush("AppMutedBrush"),
-                Margin = new Thickness(0, 12, 0, 5)
-            });
-        }
-    }
-
-    private Control CreateModelRow(int rank, ModelUsageSummary model, long quotaSum)
-    {
-        var totalTokens = Math.Max(1, model.TotalTokens);
-        var inputPercent = model.InputTokens * 100d / totalTokens;
-        var outputPercent = model.OutputTokens * 100d / totalTokens;
-        var costShare = model.Quota > 0 && quotaSum > 0
-            ? $"{model.Quota * 100m / quotaSum:0.#}%"
-            : "未计价";
-
-        var grid = new Grid { Margin = new Thickness(0, 1) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(26)));
-        grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
-        grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-        grid.Children.Add(new TextBlock
-        {
-            Text = rank.ToString(),
-            FontSize = 13,
-            FontWeight = FontWeight.Normal,
-            Foreground = Brush(rank <= 3 ? "AppOrangeBrush" : "AppSubtleBrush"),
-            VerticalAlignment = VerticalAlignment.Top
-        });
-
-        var modelText = new StackPanel
-        {
-            Margin = new Thickness(4, 0, 8, 0),
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        modelText.Children.Add(new TextBlock
-        {
-            Text = model.Model,
-            FontSize = 12,
-            FontWeight = FontWeight.Normal,
-            Foreground = Brush("AppTextBrush"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 280
-        });
-        modelText.Children.Add(new TextBlock
-        {
-            Text = $"输入 {inputPercent:0.#}% · 输出 {outputPercent:0.#}%",
-            Margin = new Thickness(0, 2, 0, 0),
-            FontSize = 10,
-            Foreground = Brush("AppMutedBrush")
-        });
-        Grid.SetColumn(modelText, 1);
-        grid.Children.Add(modelText);
-
-        var values = new TextBlock
-        {
-            Text = $"{FormatCount(model.TotalTokens)}\n{model.Requests}次 · 消耗 {costShare}",
-            FontSize = 11,
-            Foreground = Brush("AppAccentBrush"),
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(values, 2);
-        grid.Children.Add(values);
-
-        var row = new Border
-        {
-            Padding = new Thickness(4, 1),
-            CornerRadius = new CornerRadius(8),
-            Background = Brushes.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Child = grid
-        };
-        var hover = Brush("AppAccentSoftBrush");
-        row.PointerEntered += (_, _) => row.Background = hover;
-        row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
-        return row;
     }
 
     private IBrush Brush(string key) => (IBrush)this.FindResource(key)!;
@@ -1800,44 +1187,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private const decimal QuotaPerUnit = 500_000m;
-
-    private enum TrendMetric
-    {
-        Tokens,
-        Requests,
-        Cost
-    }
-
     /// <summary>窗口的两种形态：标准窗口、迷你卡片。</summary>
     private enum ShellMode
     {
         Full,
         Mini
-    }
-
-    private enum TrendChartStyle
-    {
-        Bars,
-        Area
-    }
-
-    private static string PeriodLabel(UsagePeriod period) => period switch
-    {
-        UsagePeriod.Today => "今日",
-        UsagePeriod.Week => "本周",
-        _ => "本月"
-    };
-
-    private static string FormatPeriodCost(long quota, bool hasUnpriced)
-    {
-        if (quota <= 0)
-        {
-            return hasUnpriced ? "未计价" : "$0.00";
-        }
-
-        var text = FormatUsd(quota / QuotaPerUnit);
-        return hasUnpriced ? $"≥{text}" : text;
     }
 
     private static string FormatUsd(decimal value) => value switch

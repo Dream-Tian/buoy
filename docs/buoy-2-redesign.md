@@ -7,6 +7,10 @@
 > 2026-12-18 晚些时候：实时来源从首批的 Codex / DSH 扩到 12 个（新增 Claude Code、Gemini CLI、
 > OpenCode、Kimi Code CLI、Grok Build、Pi、omp、CodeBuddy Code、Qoder CLI、Command Code）。
 > 读取口径仍按 Agent Speed 的 METRICS 子集；来源表与取舍见根 README「支持的 agent 来源」。
+> 2026-12-18：主窗口移除「用量」「模型」页签及今日 / 本周 / 本月时段切换，只保留
+> 「现在」「配额」；历史仍是独立窗口。下文四页签和时段切换是当时的设计记录。
+> 2026-12-18 后续：主窗口数据源收敛到本地用量历史；移除 NewAPI 拉取与 WorkBuddy 旧用量路径，
+> 托盘提示、迷你卡片、系统小组件和模型筛选也只读本地用量历史。
 
 **已实现（2026-12-17，视觉方案 A）：** 本期做了**实时速度 + 本机会话数据源 + 主界面排版重做**；
 首批实时来源是 **Codex、DSH**。现有 WorkBuddy、NewAPI、配额统计保留。

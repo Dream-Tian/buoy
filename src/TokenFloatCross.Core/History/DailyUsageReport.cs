@@ -1,3 +1,5 @@
+using Buoy.Live;
+
 namespace Buoy.History;
 
 /// <summary>
@@ -23,8 +25,26 @@ public sealed record DailyUsageTotals(
     /// <summary>已定价的请求数：总请求数减未定价请求数，下限为 0。</summary>
     public long PricedRequests => Math.Max(0, Requests - UnpricedRequests);
 
+    /// <summary>输入（含缓存）+ 输出。</summary>
+    public long TotalTokens => InputTokens + OutputTokens;
+
     /// <summary>Σ measured output ÷ Σ measured ms（tok/s）；<see cref="MeasuredMs"/> 为 0 时为 null。</summary>
     public double? AverageSpeed => MeasuredMs > 0 ? MeasuredOutputTokens * 1000d / MeasuredMs : null;
+}
+
+/// <summary>指定日期范围内某个来源模型的汇总，供模型筛选和小组件排行使用。</summary>
+public sealed record DailyUsageModelSummary(
+    string SourceId,
+    string Model,
+    long Requests,
+    long InputTokens,
+    long OutputTokens,
+    long CostMicroUsd,
+    long UnpricedRequests)
+{
+    public long TotalTokens => InputTokens + OutputTokens;
+
+    public string QualifiedModel => DailyUsageReports.QualifiedModelName(SourceId, Model);
 }
 
 /// <summary>某一天、某个来源的汇总；<see cref="DailyUsageDay.Sources"/> 的元素。</summary>
@@ -188,6 +208,117 @@ public static class DailyUsageReports
 
         var trimmed = sourceId.Trim();
         return string.Equals(trimmed, AllSources, StringComparison.OrdinalIgnoreCase) ? null : trimmed;
+    }
+
+    /// <summary>日志没有模型名时和旧模型筛选列表使用同一个占位名。</summary>
+    public static string NormalizeModelName(string? model) =>
+        string.IsNullOrWhiteSpace(model) ? "未标注模型" : model.Trim();
+
+    /// <summary>来源显示名 + 模型名；同名模型来自不同来源时不会混在一起。</summary>
+    public static string QualifiedModelName(string? sourceId, string? model)
+    {
+        var normalized = NormalizeModelName(model);
+        return string.IsNullOrWhiteSpace(sourceId)
+            ? normalized
+            : $"{LiveSources.DisplayName(sourceId)} · {normalized}";
+    }
+
+    /// <summary>
+    /// 应用设置页保存的模型筛选。兼容带来源前缀的完整名称，也兼容只写模型名的旧筛选。
+    /// 空列表表示不筛选。
+    /// </summary>
+    public static IReadOnlyList<DailyUsageRow> FilterByModels(
+        IReadOnlyList<DailyUsageRow> rows,
+        IReadOnlyCollection<string>? selectedModels)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        if (selectedModels is not { Count: > 0 })
+        {
+            return rows;
+        }
+
+        var selected = new HashSet<string>(selectedModels, StringComparer.Ordinal);
+        return rows.Where(row =>
+        {
+            if (row is null)
+            {
+                return false;
+            }
+
+            var normalized = NormalizeModelName(row.Model);
+            return selected.Contains(QualifiedModelName(row.SourceId, normalized))
+                || selected.Contains(normalized)
+                || selected.Contains(row.Model ?? string.Empty);
+        }).ToArray();
+    }
+
+    /// <summary>
+    /// 把日期范围内的行按「来源 + 模型」汇总。按总 Token 降序、完整模型名升序，结果稳定。
+    /// </summary>
+    public static IReadOnlyList<DailyUsageModelSummary> ModelsFor(
+        IReadOnlyList<DailyUsageRow> rows,
+        DateOnly from,
+        DateOnly toInclusive)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        if (toInclusive < from)
+        {
+            return Array.Empty<DailyUsageModelSummary>();
+        }
+
+        var models = new Dictionary<(string SourceId, string Model), ModelAccumulator>();
+        foreach (var row in rows)
+        {
+            if (row is null || row.Requests <= 0 || !DailyUsageTime.TryParseDay(row.Day, out var day)
+                || day < from || day > toInclusive)
+            {
+                continue;
+            }
+
+            var sourceId = row.SourceId ?? string.Empty;
+            var model = NormalizeModelName(row.Model);
+            var key = (sourceId, model);
+            if (!models.TryGetValue(key, out var accumulator))
+            {
+                accumulator = new ModelAccumulator();
+                models.Add(key, accumulator);
+            }
+
+            accumulator.Add(row);
+        }
+
+        return models
+            .Select(pair => pair.Value.ToSummary(pair.Key.SourceId, pair.Key.Model))
+            .OrderByDescending(item => item.TotalTokens)
+            .ThenBy(item => item.QualifiedModel, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private sealed class ModelAccumulator
+    {
+        private long _requests;
+        private long _inputTokens;
+        private long _outputTokens;
+        private long _costMicroUsd;
+        private long _unpricedRequests;
+
+        public void Add(DailyUsageRow row)
+        {
+            _requests += row.Requests;
+            _inputTokens += row.InputTokens;
+            _outputTokens += row.OutputTokens;
+            _costMicroUsd += row.CostMicroUsd;
+            _unpricedRequests += row.UnpricedRequests;
+        }
+
+        public DailyUsageModelSummary ToSummary(string sourceId, string model) => new(
+            sourceId,
+            model,
+            _requests,
+            _inputTokens,
+            _outputTokens,
+            _costMicroUsd,
+            _unpricedRequests);
     }
 
     private sealed class TotalsAccumulator

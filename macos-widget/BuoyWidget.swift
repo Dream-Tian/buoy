@@ -216,7 +216,7 @@ struct UsageWidgetView: View {
                     UsageSparkline(values: trend)
                         .frame(height: 32)
                 } else if entry.snapshot.isConfigured {
-                    Text("今日暂无走势")
+                    Text("暂无走势")
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)
                         .frame(height: 32, alignment: .center)
@@ -266,7 +266,7 @@ struct UsageWidgetView: View {
     private var modelSummaryText: String {
         let count = entry.snapshot.topModels.count
         let models = count == 0 ? "暂无模型" : "共 \(count) 个模型"
-        let text = "\(models) · \(entry.snapshot.rangeText)消耗 \(formatCost(entry.snapshot.costUsd))"
+        let text = "\(models) · \(entry.snapshot.rangeText)费用 \(formatCost(entry.snapshot.costUsd))"
         guard entry.fromCache else { return text }
         let time = QuotaText.time(entry.snapshot.updatedAtUnixSeconds)
         return time.isEmpty ? "\(text) · 缓存" : "\(text) · 缓存 \(time)"

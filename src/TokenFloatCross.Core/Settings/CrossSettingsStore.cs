@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Buoy.History;
 using Buoy.Live;
@@ -8,10 +6,6 @@ using Buoy.Live;
 namespace Buoy.Settings;
 
 public sealed record CrossAppSettings(
-    string NewApiBaseUrl = "",
-    string NewApiAccessToken = "",
-    int NewApiUserId = 0,
-    bool NewApiUsageEnabled = true,
     bool UseDarkTheme = false,
     int RefreshIntervalSeconds = 30,
     bool RefreshOnlyWhenVisible = false,
@@ -25,8 +19,6 @@ public sealed record CrossAppSettings(
     string WidgetRange = "today",
     IReadOnlyList<string>? ModelFilter = null,
     bool VibrancyEnabled = true,
-    bool WorkBuddyUsageEnabled = true,
-    bool WorkBuddyCnUsageEnabled = true,
     string WindowCorner = "none",
     int WindowCornerRadius = 18,
     double WindowOpacity = 1.0,
@@ -37,20 +29,8 @@ public sealed record CrossAppSettings(
     int HistoryRetentionDays = 0,
     IReadOnlyList<string>? DisabledLiveSources = null)
 {
-    /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
-    public bool IsNewApiConfigured =>
-        !string.IsNullOrWhiteSpace(NewApiBaseUrl) &&
-        !string.IsNullOrWhiteSpace(NewApiAccessToken);
-
-    /// <summary>NewAPI 已配置且勾选启用，刷新时才会去请求。</summary>
-    public bool IsNewApiActive => NewApiUsageEnabled && IsNewApiConfigured;
-
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
-
-    /// <summary>至少有一个要统计的来源，用来区分「空数据」和「没开来源」。</summary>
-    public bool HasEnabledSource =>
-        IsNewApiActive || WorkBuddyUsageEnabled || WorkBuddyCnUsageEnabled;
 
     /// <summary>「现在」页的实时速度是否至少有一个本机会话来源。</summary>
     public bool HasEnabledLiveSource => LiveSources.All.Any(IsLiveSourceEnabled);
@@ -134,12 +114,10 @@ public sealed record CrossAppSettings(
 }
 
 /// <summary>
-/// 把配置放在各系统的本地应用数据目录。Windows 上 Token 用 DPAPI，其他系统先用当前用户文件保存，钥匙串后续再接。
+/// 把配置放在各系统的本地应用数据目录；不保存任何远程服务凭据。
 /// </summary>
 public sealed class CrossSettingsStore
 {
-    private const string ProtectedPrefix = "dpapi:v1:";
-    private static readonly byte[] TokenFloatEntropy = Encoding.UTF8.GetBytes("TokenFloat.NewApiAccessToken.v1");
     private readonly string _path;
 
     public CrossSettingsStore()
@@ -176,18 +154,7 @@ public sealed class CrossSettingsStore
                 return ImportTokenFloatSettings() ?? new CrossAppSettings();
             }
 
-            var settings = FromStored(stored);
-            if (!settings.IsNewApiConfigured)
-            {
-                var imported = ImportTokenFloatSettings();
-                if (imported is { IsNewApiConfigured: true })
-                {
-                    settings = imported with { UseDarkTheme = settings.UseDarkTheme };
-                    Save(settings);
-                }
-            }
-
-            return settings;
+            return FromStored(stored);
         }
         catch (Exception exception) when (exception is IOException or JsonException)
         {
@@ -199,10 +166,6 @@ public sealed class CrossSettingsStore
     {
         var stored = new StoredSettings
         {
-            NewApiBaseUrl = settings.NewApiBaseUrl.Trim(),
-            NewApiAccessTokenProtected = Protect(settings.NewApiAccessToken.Trim()),
-            NewApiUserId = Math.Max(0, settings.NewApiUserId),
-            NewApiUsageEnabled = settings.NewApiUsageEnabled,
             UseDarkTheme = settings.UseDarkTheme,
             RefreshIntervalSeconds = settings.NormalizedRefreshSeconds,
             RefreshOnlyWhenVisible = settings.RefreshOnlyWhenVisible,
@@ -216,8 +179,6 @@ public sealed class CrossSettingsStore
             WidgetRange = NormalizeRange(settings.WidgetRange),
             ModelFilter = NormalizeModels(settings.ModelFilter)?.ToArray(),
             VibrancyEnabled = settings.VibrancyEnabled,
-            WorkBuddyUsageEnabled = settings.WorkBuddyUsageEnabled,
-            WorkBuddyCnUsageEnabled = settings.WorkBuddyCnUsageEnabled,
             WindowCorner = NormalizeWindowCorner(settings.WindowCorner),
             WindowCornerRadius = settings.NormalizedCornerRadius,
             WindowOpacity = settings.NormalizedOpacity,
@@ -241,7 +202,7 @@ public sealed class CrossSettingsStore
     }
 
     /// <summary>
-    /// 读取已安装的 Windows 版 TokenFloat 配置，避免再填一遍地址和 Token。
+    /// 读取已安装的 Windows 版 TokenFloat 配置，沿用窗口和外观偏好。
     /// </summary>
     private static CrossAppSettings? ImportTokenFloatSettings()
     {
@@ -275,108 +236,7 @@ public sealed class CrossSettingsStore
         }
     }
 
-    private static string Protect(string token)
-    {
-        if (string.IsNullOrEmpty(token))
-        {
-            return string.Empty;
-        }
-
-        if (!OperatingSystem.IsWindows())
-        {
-            return OperatingSystem.IsMacOS() ? ProtectMac(token) : "plain:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(token));
-        }
-
-        var protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(token), TokenFloatEntropy, DataProtectionScope.CurrentUser);
-        return ProtectedPrefix + Convert.ToBase64String(protectedBytes);
-    }
-
-    private static string Unprotect(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        if (value.StartsWith("plain:", StringComparison.Ordinal))
-        {
-            return Encoding.UTF8.GetString(Convert.FromBase64String(value["plain:".Length..]));
-        }
-
-        if (value == "keychain:v1" && OperatingSystem.IsMacOS())
-        {
-            return UnprotectMac();
-        }
-
-        if (!OperatingSystem.IsWindows() || !value.StartsWith(ProtectedPrefix, StringComparison.Ordinal))
-        {
-            return string.Empty;
-        }
-
-        try
-        {
-            var bytes = Convert.FromBase64String(value[ProtectedPrefix.Length..]);
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(bytes, TokenFloatEntropy, DataProtectionScope.CurrentUser));
-        }
-        catch (Exception exception) when (exception is CryptographicException or FormatException)
-        {
-            return string.Empty;
-        }
-    }
-
-    private static string ProtectMac(string token)
-    {
-        if (RunSecurity(null, "add-generic-password", "-U", "-s", "Buoy", "-a", Environment.UserName, "-w", token))
-        {
-            return "keychain:v1";
-        }
-
-        return "plain:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(token));
-    }
-
-    private static string UnprotectMac()
-    {
-        var output = RunSecurityOutput("find-generic-password", "-s", "Buoy", "-a", Environment.UserName, "-w");
-        return output?.Trim() ?? string.Empty;
-    }
-
-    private static bool RunSecurity(string? ignored, params string[] arguments) => RunSecurityOutput(arguments) is not null;
-
-    private static string? RunSecurityOutput(params string[] arguments)
-    {
-        try
-        {
-            using var process = new Process();
-            process.StartInfo.FileName = "security";
-            foreach (var argument in arguments)
-            {
-                process.StartInfo.ArgumentList.Add(argument);
-            }
-
-            process.StartInfo.RedirectStandardOutput = true;
-            process.StartInfo.RedirectStandardError = true;
-            process.StartInfo.UseShellExecute = false;
-            process.StartInfo.CreateNoWindow = true;
-            if (!process.Start())
-            {
-                return null;
-            }
-
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit();
-            return process.ExitCode == 0 ? output : null;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            return null;
-        }
-    }
-
     private static CrossAppSettings FromStored(StoredSettings stored) => new(
-        stored.NewApiBaseUrl ?? string.Empty,
-        Unprotect(stored.NewApiAccessTokenProtected),
-        Math.Max(0, stored.NewApiUserId),
-        stored.NewApiUsageEnabled,
         stored.UseDarkTheme,
         stored.RefreshIntervalSeconds is 10 or 30 or 60 or 300 ? stored.RefreshIntervalSeconds : 30,
         stored.RefreshOnlyWhenVisible,
@@ -390,8 +250,6 @@ public sealed class CrossSettingsStore
         NormalizeRange(stored.WidgetRange),
         NormalizeModels(stored.ModelFilter),
         stored.VibrancyEnabled,
-        stored.WorkBuddyUsageEnabled,
-        stored.WorkBuddyCnUsageEnabled,
         NormalizeWindowCorner(stored.WindowCorner),
         Math.Clamp(stored.WindowCornerRadius, 0, 32),
         Math.Clamp(stored.WindowOpacity, 0.3, 1.0),
@@ -420,14 +278,6 @@ public sealed class CrossSettingsStore
 
     private sealed class StoredSettings
     {
-        public string? NewApiBaseUrl { get; set; }
-
-        public string? NewApiAccessTokenProtected { get; set; }
-
-        public int NewApiUserId { get; set; }
-
-        public bool NewApiUsageEnabled { get; set; } = true;
-
         public bool UseDarkTheme { get; set; }
 
         public int RefreshIntervalSeconds { get; set; } = 30;
@@ -453,10 +303,6 @@ public sealed class CrossSettingsStore
         public string[]? ModelFilter { get; set; }
 
         public bool VibrancyEnabled { get; set; } = true;
-
-        public bool WorkBuddyUsageEnabled { get; set; } = true;
-
-        public bool WorkBuddyCnUsageEnabled { get; set; } = true;
 
         public string? WindowCorner { get; set; }
 
@@ -496,7 +342,7 @@ public sealed class CrossSettingsStore
         key is "rounded" or "song" or "source-serif" or "source-sans" or "kai" or "mono" ? key : "system";
 
     public static string NormalizeRange(string? key) =>
-        key is "week" or "month" or "24h" or "7d" or "30d" ? key : "today";
+        key is "week" or "month" or "7d" or "30d" ? key : "today";
 
     public static string NormalizeWindowCorner(string? key) =>
         key is "top-left" or "top-right" or "bottom-left" or "bottom-right" ? key : "none";

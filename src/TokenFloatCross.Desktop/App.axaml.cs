@@ -39,8 +39,7 @@ public partial class App : Application
         try
         {
             var settings = Settings;
-            await HistoryReader.ProcessChangesAsync(settings.EnabledLiveSources,
-                settings.WorkBuddyUsageEnabled, settings.WorkBuddyCnUsageEnabled).ConfigureAwait(false);
+            await HistoryReader.ProcessChangesAsync(settings.EnabledLiveSources, false, false).ConfigureAwait(false);
         }
         catch (Exception e) { Trace.WriteLine($"日志更新失败 {e.Message}"); }
     }
@@ -127,7 +126,7 @@ public partial class App : Application
             if (OperatingSystem.IsWindows())
             {
                 WindowsTrayIcon.Install();
-                WindowsTrayIcon.UpdateTip("今日 0 · 0次 · 消耗 $0.00");
+                WindowsTrayIcon.UpdateTip("今日 0 · 0次 · 费用 $0.00");
                 desktop.Exit += (_, _) => WindowsTrayIcon.Remove();
             }
             else
@@ -141,7 +140,7 @@ public partial class App : Application
                 // 悬停不显示这串文字，别再留一个永远停在 0 的 ToolTip。
                 if (!OperatingSystem.IsMacOS())
                 {
-                    tray.ToolTipText = "今日 0 · 0次 · 消耗 $0.00";
+                    tray.ToolTipText = "今日 0 · 0次 · 费用 $0.00";
                 }
                 var menu = new NativeMenu();
                 var show = new NativeMenuItem("显示");

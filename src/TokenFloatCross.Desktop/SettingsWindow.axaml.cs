@@ -12,15 +12,12 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Buoy.History;
 using Buoy.Live;
-using Buoy.NewApi;
 using Buoy.Settings;
-using Buoy.Usage;
 
 namespace Buoy;
 
 public partial class SettingsWindow : Window
 {
-    private readonly NewApiClient _client = new();
     private readonly MainWindow? _mainWindow;
     private bool _loading = true;
 
@@ -54,12 +51,6 @@ public partial class SettingsWindow : Window
         VersionText.Text = version is null ? "Buoy" : $"当前版本 {version.ToString(3)}";
         var settings = App.Settings;
         ShellBorder.CornerRadius = new CornerRadius(settings.NormalizedCornerRadius);
-        BaseUrlBox.Text = settings.NewApiBaseUrl;
-        TokenBox.Text = settings.NewApiAccessToken;
-        UserIdBox.Text = settings.NewApiUserId > 0 ? settings.NewApiUserId.ToString() : string.Empty;
-        NewApiBox.IsChecked = settings.NewApiUsageEnabled;
-        WorkBuddyBox.IsChecked = settings.WorkBuddyUsageEnabled;
-        WorkBuddyCnBox.IsChecked = settings.WorkBuddyCnUsageEnabled;
         BuildLiveSourceRows();
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
         KeepOnTopBox.IsChecked = settings.KeepWindowOnTop;
@@ -120,7 +111,7 @@ public partial class SettingsWindow : Window
         PageScroll.Offset = default;
         if (tag == "Filter")
         {
-            // 每次进页面都按主窗口当前时段重建，避免时间段切了列表还是旧的。
+            // 每次进页面都按最新数据重建，避免列表还是旧的。
             BuildFilterList();
         }
 
@@ -272,54 +263,6 @@ public partial class SettingsWindow : Window
         }
 
         return 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
-    }
-
-    private async void TestButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (!TryReadNewApi(out var settings))
-        {
-            return;
-        }
-
-        StatusText.Text = "正在测试…";
-        var result = await _client.TestAsync(new NewApiSettings(settings.NewApiBaseUrl, settings.NewApiAccessToken, settings.NewApiUserId));
-        StatusText.Text = result.Message;
-    }
-
-    private void SaveNewApiButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (!TryReadNewApi(out var settings))
-        {
-            return;
-        }
-
-        Save(settings);
-        StatusText.Text = "NewAPI 已保存到本机";
-    }
-
-    private void NewApiBox_Click(object? sender, RoutedEventArgs e)
-    {
-        var enabled = NewApiBox.IsChecked == true;
-        Save(App.Settings with { NewApiUsageEnabled = enabled });
-        StatusText.Text = enabled
-            ? "NewAPI 用量已开启，关闭设置后会刷新"
-            : "NewAPI 用量已关闭，关闭设置后会刷新";
-    }
-
-    private void WorkBuddyBox_Click(object? sender, RoutedEventArgs e)
-    {
-        Save(App.Settings with { WorkBuddyUsageEnabled = WorkBuddyBox.IsChecked == true });
-        StatusText.Text = WorkBuddyBox.IsChecked == true
-            ? "WorkBuddy AI（国际版）用量已开启，关闭设置后会刷新"
-            : "WorkBuddy AI（国际版）用量已关闭，关闭设置后会刷新";
-    }
-
-    private void WorkBuddyCnBox_Click(object? sender, RoutedEventArgs e)
-    {
-        Save(App.Settings with { WorkBuddyCnUsageEnabled = WorkBuddyCnBox.IsChecked == true });
-        StatusText.Text = WorkBuddyCnBox.IsChecked == true
-            ? "WorkBuddy（国内版）用量已开启，关闭设置后会刷新"
-            : "WorkBuddy（国内版）用量已关闭，关闭设置后会刷新";
     }
 
     private readonly Dictionary<string, CheckBox> _liveSourceBoxes = new(StringComparer.Ordinal);
@@ -661,32 +604,32 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// 列表只列主窗口当前时段用过的模型；已勾选但当前时段没用过的也列出来（标注一下），
-    /// 否则换个时段就取消不掉了。
+    /// 列表只列今日用过的模型；已勾选但今天没用过的也列出来（标注一下），
+    /// 否则就取消不掉了。
     /// </summary>
     private void BuildFilterList()
     {
         FilterModelList.Children.Clear();
-        var summaries = _mainWindow?.ModelsForSelectedPeriod() ?? Array.Empty<ModelUsageSummary>();
-        var period = _mainWindow?.SelectedPeriodLabel ?? "今日";
+        var summaries = _mainWindow?.ModelsForToday() ?? Array.Empty<DailyUsageModelSummary>();
         var selected = App.Settings.SelectedModels;
         var selectedSet = new HashSet<string>(selected, StringComparer.Ordinal);
 
         FilterScopeText.Text = summaries.Count == 0
-            ? $"主窗口当前时段（{period}）还没有模型记录，先在主窗口刷新一次。未勾选表示统计全部模型。"
-            : $"列表来自主窗口当前时段（{period}）用过的模型，可单选也可多选。未勾选表示统计全部模型。";
+            ? "今日还没有模型记录，先在主窗口刷新一次。未勾选表示统计全部模型。"
+            : "列表来自今日用过的模型，可单选也可多选。未勾选表示统计全部模型。";
 
         foreach (var item in summaries)
         {
             FilterModelList.Children.Add(CreateFilterRow(
-                item.Model,
+                item.QualifiedModel,
                 $"{FormatTokens(item.TotalTokens)} token",
-                selectedSet.Contains(item.Model)));
+                selectedSet.Contains(item.QualifiedModel)));
         }
 
-        foreach (var model in selected.Where(model => !summaries.Any(item => string.Equals(item.Model, model, StringComparison.Ordinal))))
+        foreach (var model in selected.Where(model => !summaries.Any(item =>
+                     string.Equals(item.QualifiedModel, model, StringComparison.Ordinal))))
         {
-            FilterModelList.Children.Add(CreateFilterRow(model, "当前时段无记录", true));
+            FilterModelList.Children.Add(CreateFilterRow(model, "今日无记录", true));
         }
 
         if (FilterModelList.Children.Count == 0)
@@ -778,7 +721,7 @@ public partial class SettingsWindow : Window
     private void FilterRefresh_Click(object? sender, RoutedEventArgs e)
     {
         BuildFilterList();
-        StatusText.Text = "筛选列表已按主窗口当前时段更新";
+        StatusText.Text = "筛选列表已按今日更新";
     }
 
     /// <summary>
@@ -863,26 +806,6 @@ public partial class SettingsWindow : Window
         {
             return "—";
         }
-    }
-
-    private bool TryReadNewApi(out CrossAppSettings settings)
-    {
-        var userIdText = UserIdBox.Text?.Trim() ?? string.Empty;
-        var userId = 0;
-        if (userIdText.Length > 0 && !int.TryParse(userIdText, out userId))
-        {
-            StatusText.Text = "用户 ID 需要是数字";
-            settings = App.Settings;
-            return false;
-        }
-
-        settings = App.Settings with
-        {
-            NewApiBaseUrl = BaseUrlBox.Text?.Trim() ?? string.Empty,
-            NewApiAccessToken = TokenBox.Text?.Trim() ?? string.Empty,
-            NewApiUserId = Math.Max(0, userId)
-        };
-        return true;
     }
 
     private static void Save(CrossAppSettings settings)
