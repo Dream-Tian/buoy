@@ -27,7 +27,8 @@ public sealed record CrossAppSettings(
     bool CodexLiveEnabled = true,
     bool DshLiveEnabled = true,
     int HistoryRetentionDays = 0,
-    IReadOnlyList<string>? DisabledLiveSources = null)
+    IReadOnlyList<string>? DisabledLiveSources = null,
+    bool GlassInteractionEnabled = true)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -179,6 +180,7 @@ public sealed class CrossSettingsStore
             WidgetRange = NormalizeRange(settings.WidgetRange),
             ModelFilter = NormalizeModels(settings.ModelFilter)?.ToArray(),
             VibrancyEnabled = settings.VibrancyEnabled,
+            GlassInteractionEnabled = settings.GlassInteractionEnabled,
             WindowCorner = NormalizeWindowCorner(settings.WindowCorner),
             WindowCornerRadius = settings.NormalizedCornerRadius,
             WindowOpacity = settings.NormalizedOpacity,
@@ -258,7 +260,8 @@ public sealed class CrossSettingsStore
         stored.CodexLiveEnabled,
         stored.DshLiveEnabled,
         DailyUsageRetention.Normalize(stored.HistoryRetentionDays),
-        NormalizeDisabledLiveSources(stored.DisabledLiveSources));
+        NormalizeDisabledLiveSources(stored.DisabledLiveSources),
+        stored.GlassInteractionEnabled);
 
     private static string[]? NormalizeDisabledLiveSources(IReadOnlyList<string>? ids)
     {
@@ -303,6 +306,8 @@ public sealed class CrossSettingsStore
         public string[]? ModelFilter { get; set; }
 
         public bool VibrancyEnabled { get; set; } = true;
+
+        public bool GlassInteractionEnabled { get; set; } = true;
 
         public string? WindowCorner { get; set; }
 

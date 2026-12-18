@@ -58,6 +58,9 @@ public partial class SettingsWindow : Window
         LaunchAtLoginBox.IsChecked = StartupLaunch.IsEnabled();
         AutoUpdateBox.IsChecked = settings.AutoUpdateCheck;
         VibrancyBox.IsChecked = settings.VibrancyEnabled;
+        GlassInteractionRow.IsVisible = OperatingSystem.IsMacOSVersionAtLeast(27);
+        GlassInteractionRow.IsEnabled = settings.VibrancyEnabled;
+        GlassInteractionBox.IsChecked = settings.GlassInteractionEnabled;
         ManifestBox.Text = settings.ManifestUrl;
         SelectInterval(settings.NormalizedRefreshSeconds);
         SelectFont(settings.FontStyle);
@@ -132,7 +135,6 @@ public partial class SettingsWindow : Window
         App.ApplyTheme(tag == "Dark");
         UpdateThemeButtons(tag == "Dark");
         UpdateColorSwatches();
-        StatusText.Text = tag == "Dark" ? "已切换为深色" : "已切换为浅色";
     }
 
     private void RadiusSlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
@@ -147,7 +149,6 @@ public partial class SettingsWindow : Window
         Save(App.Settings with { WindowCornerRadius = radius });
         _mainWindow?.RefreshStyle();
         ApplyShellStyle();
-        StatusText.Text = $"窗口圆角：{radius}";
     }
 
     private void OpacitySlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
@@ -161,7 +162,6 @@ public partial class SettingsWindow : Window
         OpacityValueText.Text = $"{percent}%";
         Save(App.Settings with { WindowOpacity = percent / 100d });
         _mainWindow?.RefreshStyle();
-        StatusText.Text = $"主窗口不透明度：{percent}%";
     }
 
     private void ColorBox_TextChanged(object? sender, TextChangedEventArgs e)
@@ -171,6 +171,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        ColorError.IsVisible = false;
         var background = BackgroundColorBox.Text?.Trim() ?? string.Empty;
         var text = TextColorBox.Text?.Trim() ?? string.Empty;
         if (string.Equals(background, App.Settings.BackgroundColor, StringComparison.Ordinal) &&
@@ -183,20 +184,21 @@ public partial class SettingsWindow : Window
 
         if (!IsColorOrEmpty(background) || !IsColorOrEmpty(text))
         {
-            StatusText.Text = "颜色格式不对，请用 #RRGGBB；留空表示跟随主题";
+            ColorError.Text = "请使用 #RRGGBB 格式，或留空跟随主题。";
+            ColorError.IsVisible = true;
             return;
         }
 
         if (text.Length > 0 && TooLowContrast(background, text))
         {
-            StatusText.Text = "文字色和背景色太接近，换一个更清楚的颜色";
+            ColorError.Text = "文字色和背景色太接近，请选择对比更明显的颜色。";
+            ColorError.IsVisible = true;
             return;
         }
 
         Save(App.Settings with { BackgroundColor = background, TextColor = text });
         App.ApplyTheme(App.Settings.UseDarkTheme);
         UpdateColorSwatches();
-        StatusText.Text = "颜色已应用";
     }
 
     private void ResetBackgroundColor_Click(object? sender, RoutedEventArgs e) =>
@@ -324,9 +326,6 @@ public partial class SettingsWindow : Window
 
         var enabled = box.IsChecked == true;
         Save(App.Settings.WithLiveSource(id, enabled));
-        StatusText.Text = enabled
-            ? $"{LiveSources.DisplayName(id)} 本机会话已开启，实时速度会在「现在」页显示"
-            : $"{LiveSources.DisplayName(id)} 本机会话已关闭，实时速度不再统计它";
     }
 
     private void IntervalBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -337,13 +336,11 @@ public partial class SettingsWindow : Window
         }
 
         Save(App.Settings with { RefreshIntervalSeconds = seconds });
-        StatusText.Text = $"刷新间隔已设为 {IntervalBox.SelectedItem}";
     }
 
     private void VisibleOnlyBox_Click(object? sender, RoutedEventArgs e)
     {
         Save(App.Settings with { RefreshOnlyWhenVisible = VisibleOnlyBox.IsChecked == true });
-        StatusText.Text = VisibleOnlyBox.IsChecked == true ? "只会在窗口可见时刷新" : "后台也会按间隔刷新";
     }
 
     private void KeepOnTopBox_Click(object? sender, RoutedEventArgs e)
@@ -352,7 +349,6 @@ public partial class SettingsWindow : Window
         Save(App.Settings with { KeepWindowOnTop = enabled });
         Topmost = enabled;
         _mainWindow?.RefreshWindowMode();
-        StatusText.Text = enabled ? "窗口已置于顶层" : "已取消置于顶层";
     }
 
     private void CornerBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -364,19 +360,7 @@ public partial class SettingsWindow : Window
 
         Save(App.Settings with { WindowCorner = key });
         _mainWindow?.RefreshWindowPlacement();
-        StatusText.Text = key == "none"
-            ? "已取消顶角固定，窗口可以自由移动"
-            : $"窗口已固定到{CornerLabel(key)}";
     }
-
-    private static string CornerLabel(string key) => key switch
-    {
-        "top-left" => "左上角",
-        "top-right" => "右上角",
-        "bottom-left" => "左下角",
-        "bottom-right" => "右下角",
-        _ => "角落"
-    };
 
     private void FontBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
@@ -387,7 +371,6 @@ public partial class SettingsWindow : Window
 
         Save(App.Settings with { FontStyle = key });
         App.ApplyFont(key);
-        StatusText.Text = $"字体已切换为 {FontBox.SelectedItem}";
     }
 
     private void WidgetRangeBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -399,7 +382,6 @@ public partial class SettingsWindow : Window
 
         Save(App.Settings with { WidgetRange = key });
         _mainWindow?.RefreshWidgetRange();
-        StatusText.Text = $"系统小组件范围：{WidgetRangeBox.SelectedItem}";
     }
 
     private void LaunchAtLoginBox_Click(object? sender, RoutedEventArgs e)
@@ -409,12 +391,12 @@ public partial class SettingsWindow : Window
         {
             StartupLaunch.SetEnabled(enabled);
             Save(App.Settings with { LaunchAtLogin = StartupLaunch.IsEnabled() });
-            StatusText.Text = enabled ? "已加入登录启动项" : "已取消开机自启";
+            LaunchHint.Text = "登录后自动打开 Buoy";
         }
         catch (Exception exception)
         {
             LaunchAtLoginBox.IsChecked = StartupLaunch.IsEnabled();
-            StatusText.Text = $"开机自启设置失败：{exception.Message}";
+            LaunchHint.Text = $"无法更改开机自启。{exception.Message}";
         }
     }
 
@@ -423,10 +405,6 @@ public partial class SettingsWindow : Window
         var enabled = MiniModeBox.IsChecked == true;
         Save(App.Settings with { MiniMode = enabled });
         _mainWindow?.RefreshWindowMode();
-
-        StatusText.Text = enabled
-            ? "已进入迷你模式，双击卡片回到标准窗口。"
-            : "已切回标准窗口。";
     }
 
     private void OpenFolderButton_Click(object? sender, RoutedEventArgs e)
@@ -448,131 +426,98 @@ public partial class SettingsWindow : Window
 
         days = DailyUsageRetention.Normalize(days);
         Save(App.Settings with { HistoryRetentionDays = days });
-        StatusText.Text = days == 0
-            ? "历史保留期限：永久，正在更新每日汇总…"
-            : $"历史保留期限：最近 {days} 天，正在更新每日汇总…";
-        _ = ApplyHistoryRetentionAsync();
+        _ = UpdateHistoryAsync();
     }
 
-    private async Task ApplyHistoryRetentionAsync()
-    {
-        try
-        {
-            await App.RefreshUsageHistoryAsync();
-            _mainWindow?.ReloadHistoryWindow();
-            RefreshAboutPage();
-            var current = App.Settings.NormalizedHistoryRetentionDays;
-            StatusText.Text = current == 0
-                ? "历史保留期限：永久，已更新每日汇总"
-                : $"历史保留期限：最近 {current} 天，已更新每日汇总";
-        }
-        catch (Exception exception)
-        {
-            StatusText.Text = $"按新的保留期限更新失败：{exception.Message}";
-        }
-    }
+    private async void RefreshHistoryButton_Click(object? sender, RoutedEventArgs e) =>
+        await UpdateHistoryAsync();
 
-    private async void RefreshHistoryButton_Click(object? sender, RoutedEventArgs e)
-    {
-        RefreshHistoryButton.IsEnabled = false;
-        StatusText.Text = "正在检查会话日志并更新每日汇总…";
-        try
-        {
-            var result = await App.RefreshUsageHistoryAsync();
-            StatusText.Text = result.ScannedLogs
-                ? $"已更新每日汇总：{result.Rows.Count:N0} 条 · 检查了 {result.FilesScanned:N0} 个日志文件"
-                : $"日志没有变化，沿用 {result.Rows.Count:N0} 条每日汇总";
-            _mainWindow?.ReloadHistoryWindow();
-            RefreshAboutPage();
-        }
-        catch (Exception exception)
-        {
-            StatusText.Text = $"更新每日汇总失败：{exception.Message}";
-        }
-        finally
-        {
-            RefreshHistoryButton.IsEnabled = true;
-        }
-    }
-
-    private void ClearHistoryButton_Click(object? sender, RoutedEventArgs e)
-    {
+    private void ClearHistoryButton_Click(object? sender, RoutedEventArgs e) =>
         ClearHistoryConfirmPanel.IsVisible = true;
-        StatusText.Text = "确认后会清空每日汇总并按现有日志重新回填；源日志不受影响";
-    }
 
-    private void ClearHistoryCancel_Click(object? sender, RoutedEventArgs e)
+    private void ClearHistoryCancel_Click(object? sender, RoutedEventArgs e) =>
+        ClearHistoryConfirmPanel.IsVisible = false;
+
+    private async void ClearHistoryConfirm_Click(object? sender, RoutedEventArgs e) =>
+        await UpdateHistoryAsync(clear: true);
+
+    private async Task UpdateHistoryAsync(bool clear = false)
     {
         ClearHistoryConfirmPanel.IsVisible = false;
-        StatusText.Text = "已取消清空历史";
-    }
-
-    private async void ClearHistoryConfirm_Click(object? sender, RoutedEventArgs e)
-    {
-        ClearHistoryConfirmPanel.IsVisible = false;
-        ClearHistoryButton.IsEnabled = false;
-        StatusText.Text = "正在清空每日汇总并按现有日志回填…";
+        HistoryRetentionBox.IsEnabled = RefreshHistoryButton.IsEnabled = ClearHistoryButton.IsEnabled = false;
+        HistoryStoreText.Text = clear ? "正在清空并回填…" : "正在更新…";
         try
         {
-            var result = await App.ClearUsageHistoryAsync();
-            StatusText.Text = result.Rows.Count > 0
-                ? $"已清空并按现有日志回填 {result.Rows.Count:N0} 条每日汇总"
-                : "已清空每日汇总（当前没有可回填的日志）";
+            if (clear)
+                await App.ClearUsageHistoryAsync();
+            else
+                await App.RefreshUsageHistoryAsync();
+
             _mainWindow?.ReloadHistoryWindow();
             RefreshAboutPage();
         }
         catch (Exception exception)
         {
-            StatusText.Text = $"清空历史失败：{exception.Message}";
+            HistoryStoreText.Text = clear
+                ? $"清空并回填失败。{exception.Message}"
+                : $"更新每日汇总失败。{exception.Message}";
         }
         finally
         {
-            ClearHistoryButton.IsEnabled = true;
+            HistoryRetentionBox.IsEnabled = RefreshHistoryButton.IsEnabled = ClearHistoryButton.IsEnabled = true;
         }
     }
 
     private void AutoUpdateBox_Click(object? sender, RoutedEventArgs e)
     {
         Save(App.Settings with { AutoUpdateCheck = AutoUpdateBox.IsChecked == true });
-        StatusText.Text = AutoUpdateBox.IsChecked == true ? "已开启自动检查" : "已关闭自动检查";
     }
 
     private void VibrancyBox_Click(object? sender, RoutedEventArgs e)
     {
         var enabled = VibrancyBox.IsChecked == true;
         Save(App.Settings with { VibrancyEnabled = enabled });
+        GlassInteractionRow.IsEnabled = enabled;
         // 画笔和原生材质都要重来一遍：材质关掉时窗口退回纯色。
         App.ApplyTheme(App.Settings.UseDarkTheme);
         _mainWindow?.RefreshStyle();
         ApplyShellStyle();
         UpdateColorSwatches();
-        StatusText.Text = enabled ? "已启用系统玻璃材质" : "已切回纯色窗口";
+    }
+
+    private void GlassInteractionBox_Click(object? sender, RoutedEventArgs e)
+    {
+        Save(App.Settings with { GlassInteractionEnabled = GlassInteractionBox.IsChecked == true });
+        _mainWindow?.RefreshVibrancy();
+        ApplyShellStyle();
     }
 
     private void SaveUpdateButton_Click(object? sender, RoutedEventArgs e)
     {
+        UpdateResult.IsVisible = true;
         var url = ManifestBox.Text?.Trim() ?? string.Empty;
         if (url.Length > 0 && !Uri.TryCreate(url, UriKind.Absolute, out _))
         {
-            StatusText.Text = "更新清单地址需要是完整的网址";
+            UpdateResult.Text = "更新清单地址需要是完整的网址";
             return;
         }
 
         Save(App.Settings with { ManifestUrl = url });
-        StatusText.Text = "更新清单已保存";
+        UpdateResult.Text = "更新清单已保存";
     }
 
     private async void CheckUpdateButton_Click(object? sender, RoutedEventArgs e)
     {
+        UpdateResult.IsVisible = true;
         var url = ManifestBox.Text?.Trim() ?? string.Empty;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            StatusText.Text = "请先填写更新清单地址";
+            UpdateResult.Text = "请先填写更新清单地址";
             return;
         }
 
         CheckUpdateButton.IsEnabled = false;
-        StatusText.Text = "正在检查更新…";
+        UpdateResult.Text = "正在检查更新…";
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
@@ -585,17 +530,17 @@ public partial class SettingsWindow : Window
             var current = Assembly.GetExecutingAssembly().GetName().Version;
             if (!Version.TryParse(remoteText, out var remote) || current is null)
             {
-                StatusText.Text = "清单里没有可用的版本号";
+                UpdateResult.Text = "清单里没有可用的版本号";
                 return;
             }
 
-            StatusText.Text = remote > current
+            UpdateResult.Text = remote > current
                 ? $"发现新版本 {remote}。跨平台安装包还不能自动安装。"
                 : $"已是当前清单中的最新版本 {remote}";
         }
         catch (Exception exception)
         {
-            StatusText.Text = $"检查失败：{exception.Message}";
+            UpdateResult.Text = $"检查更新失败。{exception.Message}";
         }
         finally
         {
@@ -721,7 +666,6 @@ public partial class SettingsWindow : Window
     private void FilterRefresh_Click(object? sender, RoutedEventArgs e)
     {
         BuildFilterList();
-        StatusText.Text = "筛选列表已按今日更新";
     }
 
     /// <summary>
@@ -736,9 +680,6 @@ public partial class SettingsWindow : Window
         Save(App.Settings with { ModelFilter = models });
         _mainWindow?.ApplyModelFilterAndRender();
         UpdateFilterSummary();
-        StatusText.Text = models.Length == 0
-            ? "已取消筛选，统计全部模型"
-            : $"已筛选 {models.Length} 个模型，其余不计入统计";
     }
 
     private IEnumerable<CheckBox> FilterBoxes() => FilterModelList.Children

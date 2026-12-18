@@ -72,7 +72,7 @@ internal static class MacVibrancy
     /// 按窗口尺寸铺一层系统材质，圆角跟外壳保持一致。重复调用不会叠加视图。
     /// 返回 false 表示没插进去（拿不到原生窗口），调用方应该退回纯色。
     /// </summary>
-    public static bool Apply(Window window, double cornerRadius)
+    public static bool Apply(Window window, double cornerRadius, bool interactive)
     {
         if (!OperatingSystem.IsMacOS())
         {
@@ -87,7 +87,7 @@ internal static class MacVibrancy
                 return false;
             }
 
-            if (OperatingSystem.IsMacOSVersionAtLeast(26) && ApplyGlass(nsWindow, cornerRadius))
+            if (OperatingSystem.IsMacOSVersionAtLeast(26) && ApplyGlass(nsWindow, cornerRadius, interactive))
             {
                 return true;
             }
@@ -106,7 +106,7 @@ internal static class MacVibrancy
     /// contentView 才会在当前 glass 之上。直接把玻璃视图当兄弟塞进 themeFrame 会让
     /// Auto Layout 把窗口撑大，所以这里改成「玻璃容器 + 原 contentView」的结构。
     /// </summary>
-    private static bool ApplyGlass(IntPtr nsWindow, double cornerRadius)
+    private static bool ApplyGlass(IntPtr nsWindow, double cornerRadius, bool interactive)
     {
         var content = SendPointer(nsWindow, sel_registerName("contentView"));
         if (content == IntPtr.Zero)
@@ -119,7 +119,7 @@ internal static class MacVibrancy
             if (SendPointer(nsWindow, sel_registerName("contentView")) == existing.Glass
                 && SendPointer(existing.Glass, sel_registerName("contentView")) == existing.Content)
             {
-                SendDouble(existing.Glass, sel_registerName("setCornerRadius:"), cornerRadius);
+                UpdateGlass(existing.Glass, cornerRadius, interactive);
                 ForceActiveAppearance(nsWindow);
                 return true;
             }
@@ -141,13 +141,8 @@ internal static class MacVibrancy
         }
 
         SendInteger(glass, sel_registerName("setStyle:"), GlassStyleClear);
-        SendDouble(glass, sel_registerName("setCornerRadius:"), cornerRadius);
+        UpdateGlass(glass, cornerRadius, interactive);
         SendBool(glass, sel_registerName("setClipsToBounds:"), true);
-        if (RespondsTo(glass, sel_registerName("setEffectIsInteractive:")))
-        {
-            // macOS 27+：玻璃是整个窗口的底，里面都是可交互控件。
-            SendBool(glass, sel_registerName("setEffectIsInteractive:"), true);
-        }
 
         // NSGlassEffectView 只保证 contentView 在玻璃里；先把 Avalonia 的视图挪进去，
         // 再把玻璃设为窗口的 contentView。NSWindow 会自动把二层都铺满内容区。
@@ -167,6 +162,16 @@ internal static class MacVibrancy
 
         GlassViews[nsWindow] = new GlassView(glass, content);
         return true;
+    }
+
+    private static void UpdateGlass(IntPtr glass, double cornerRadius, bool interactive)
+    {
+        SendDouble(glass, sel_registerName("setCornerRadius:"), cornerRadius);
+        var selector = sel_registerName("setEffectIsInteractive:");
+        if (RespondsTo(glass, selector))
+        {
+            SendBool(glass, selector, interactive);
+        }
     }
 
     /// <summary>macOS 15 及更早：沿用 NSVisualEffectView 作为窗口背后的材质层。</summary>

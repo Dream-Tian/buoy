@@ -78,7 +78,7 @@ public partial class HistoryWindow : Window
         };
     }
 
-    private void ApplyShellStyle()
+    internal void ApplyShellStyle()
     {
         var radius = App.Settings.NormalizedCornerRadius;
         ShellBorder.CornerRadius = new CornerRadius(radius);

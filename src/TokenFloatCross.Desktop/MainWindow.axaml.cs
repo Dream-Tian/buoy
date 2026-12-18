@@ -242,12 +242,13 @@ public partial class MainWindow : Window
     /// <summary>
     /// 窗口外壳的圆角两种模式各不相同，毛玻璃要跟着改，否则方角会露出来。
     /// </summary>
-    public void RefreshVibrancy() => App.ApplyWindowVibrancy(this, CurrentMode() switch
+    public void RefreshVibrancy()
     {
         // 迷你卡片高度只有 54，圆角最多收到 27，免得超过半高。
-        ShellMode.Mini => Math.Min(App.Settings.NormalizedCornerRadius, 27),
-        _ => App.Settings.NormalizedCornerRadius
-    });
+        var radius = App.Settings.NormalizedCornerRadius;
+        App.ApplyWindowVibrancy(this, CurrentMode() == ShellMode.Mini ? Math.Min(radius, 27) : radius);
+        _historyWindow?.ApplyShellStyle();
+    }
 
     private void CenterOnWorkingArea()
     {

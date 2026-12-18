@@ -10,8 +10,7 @@
         CanResize="False"
         WindowStartupLocation="CenterScreen">
   <Border x:Name="ShellBorder" Classes="shell" Padding="14,12">
-    <Grid RowDefinitions="Auto,*,Auto">
-      <!-- 上方内容区垫一层圆角框；标题、页签和列表用 margin 留出内边距。 -->
+    <Grid RowDefinitions="Auto,*">
       <Border Grid.Row="0" Grid.RowSpan="2" Classes="frame" />
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,10,8,0">
         <StackPanel Spacing="1" VerticalAlignment="Center">
@@ -33,7 +32,7 @@
         </Button>
       </Grid>
 
-      <ScrollViewer x:Name="PageScroll" Grid.Row="1" Margin="8,10,8,4" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
+      <ScrollViewer x:Name="PageScroll" Grid.Row="1" Margin="8,10,8,8" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
         <Grid>
           <StackPanel x:Name="SourcePage" Spacing="8">
             <Border Classes="group" Padding="12,10">
@@ -116,7 +115,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="开机自启" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" Text="登录后自动打开 Buoy" />
+                    <TextBlock x:Name="LaunchHint" Classes="muted" TextWrapping="Wrap" Text="登录后自动打开 Buoy" />
                   </StackPanel>
                   <CheckBox x:Name="LaunchAtLoginBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Click="LaunchAtLoginBox_Click" />
                 </Grid>
@@ -144,10 +143,21 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="系统玻璃材质" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="macOS 26 及以上用 Liquid Glass，旧系统回退 vibrancy；跟随浅色 / 深色" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="macOS 26 及以上使用 Liquid Glass，旧版使用磨砂效果" />
                   </StackPanel>
                   <CheckBox x:Name="VibrancyBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Click="VibrancyBox_Click" />
                 </Grid>
+                <StackPanel x:Name="GlassInteractionRow" Spacing="9" IsVisible="False">
+                  <Border Classes="rule" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="1">
+                      <TextBlock Text="点击放大效果" Foreground="{DynamicResource AppTextBrush}" />
+                      <TextBlock Classes="muted" Text="按下窗口时轻微放大，松开后恢复" />
+                    </StackPanel>
+                    <CheckBox x:Name="GlassInteractionBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
+                              AutomationProperties.Name="点击放大效果" Click="GlassInteractionBox_Click" />
+                  </Grid>
+                </StackPanel>
                 <Border Classes="rule" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
@@ -212,8 +222,9 @@
                   <Button Grid.Column="3" Classes="action" Content="默认" Click="ResetTextColor_Click" Margin="8,0,0,0" />
                 </Grid>
                 <Border Classes="rule" />
-                <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="颜色支持 #RRGGBB，留空表示跟随浅色/深色主题；面板、边框和控件明暗会按底色自动调整。" />
+                <TextBlock x:Name="ColorError" IsVisible="False" Classes="muted" TextWrapping="Wrap"
+                           Foreground="{DynamicResource AppRedBrush}" />
+                <TextBlock Classes="muted" TextWrapping="Wrap" Text="颜色支持 #RRGGBB，留空时跟随主题。面板、边框和控件会随底色调整。" />
               </StackPanel>
             </Border>
           </StackPanel>
@@ -260,6 +271,7 @@
                   <Button Classes="action" Content="保存" Click="SaveUpdateButton_Click" />
                   <Button x:Name="CheckUpdateButton" Classes="action" Content="检查更新" Click="CheckUpdateButton_Click" />
                 </StackPanel>
+                <TextBlock x:Name="UpdateResult" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
               </StackPanel>
             </Border>
 
@@ -334,11 +346,6 @@
           </StackPanel>
         </Grid>
       </ScrollViewer>
-
-      <Border Grid.Row="2" Classes="frame" Margin="0,8,0,0" Padding="10,6">
-        <TextBlock x:Name="StatusText" Classes="muted" MinHeight="16"
-                   Text="设置只保存在本机" TextWrapping="Wrap" />
-      </Border>
     </Grid>
   </Border>
 </Window>

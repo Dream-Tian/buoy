@@ -752,7 +752,7 @@ public partial class App : Application
             return;
         }
 
-        if (MacVibrancy.Apply(window, cornerRadius) || VibrancyUnavailable)
+        if (MacVibrancy.Apply(window, cornerRadius, Settings.GlassInteractionEnabled) || VibrancyUnavailable)
         {
             return;
         }
