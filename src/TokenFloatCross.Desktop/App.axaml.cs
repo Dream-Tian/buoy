@@ -44,6 +44,14 @@ public partial class App : Application
         catch (Exception e) { Trace.WriteLine($"日志更新失败 {e.Message}"); }
     }
 
+    /// <summary>重新检测已安装或使用过的本机会话来源；不覆盖用户手动开启 / 关闭的项。</summary>
+    public static void RefreshLiveSourceDetection()
+    {
+        var detections = SettingsStore.DetectSources();
+        Settings = Settings.WithDetectedLiveSources(
+            detections.Where(item => item.Detected).Select(item => item.SourceId));
+    }
+
     private static int _usageHistoryBackfillStarted;
     private static DispatcherTimer? _usageHistoryTimer;
 

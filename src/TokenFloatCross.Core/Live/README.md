@@ -84,6 +84,10 @@ public sealed class LiveSpeedEngine {
 - `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`, `workbuddy`, `workbuddy-ai`, `antigravity`, `zcode`。
   `LiveSourceInfo`（`LiveSources.Catalog`）带显示名、固定画刷键和设置页的目录提示。没有数据的来源也要给零值，
   `AverageToday` / `PeakToday` / `PeakAtMs` 为 `null`。
+- `LiveSourceDetector` 通过 `LiveSourceLocations` 的数据路径、PATH / 常见 CLI 安装目录和 macOS 应用目录，
+  返回每个来源的 `Installed`、`Used`、安装路径与数据路径。`CrossAppSettings` 只把检测到的来源作为自动默认；
+  用户手动开启的来源记在 `ExplicitlyEnabledLiveSources`，关闭的来源记在 `DisabledLiveSources`（Codex / DSH 沿用两个 Bool 字段），
+  二者优先于之后的自动检测结果。`DetectedLiveSources` 是每次 `CrossSettingsStore.Load` / 设置页重新检测时的运行时结果，不写入配置。
 - `BucketStartMs` 是 300 个 1 秒桶中最老一桶的起点（整秒 Unix ms），最后一个是 `nowMs / 1000` 所在的秒。
   桶值单位是 **tokens / 秒**（桶长 1 秒，所以数值上等于该秒的 token 数），`oldest → newest`。
 - `OutputSpeed = (measured + estimated) tokens / 3s`；`EstimatedShare` ∈ [0,1]；无速度时为 0。

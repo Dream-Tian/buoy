@@ -38,8 +38,6 @@
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="8">
                 <TextBlock Classes="section-title" Text="本机会话来源" />
-                <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="读取本机常用 coding agent 的本地会话记录，用于「现在」页、用量历史，以及托盘提示、迷你卡片、系统小组件和模型筛选。只读 token 数、时间、模型等字段，不读对话内容、不上传。" />
                 <Border Classes="rule" />
                 <StackPanel x:Name="LiveSourcesPanel" Spacing="8" />
               </StackPanel>

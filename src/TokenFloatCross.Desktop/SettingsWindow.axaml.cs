@@ -9,6 +9,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.VisualTree;
 using Buoy.History;
 using Buoy.Live;
@@ -49,6 +51,7 @@ public partial class SettingsWindow : Window
 
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = version is null ? "Buoy" : $"当前版本 {version.ToString(3)}";
+        App.RefreshLiveSourceDetection();
         var settings = App.Settings;
         ShellBorder.CornerRadius = new CornerRadius(settings.NormalizedCornerRadius);
         BuildLiveSourceRows();
@@ -268,6 +271,7 @@ public partial class SettingsWindow : Window
     }
 
     private readonly Dictionary<string, CheckBox> _liveSourceBoxes = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Bitmap?> SourceIconCache = new(StringComparer.Ordinal);
 
     /// <summary>来源列表按 LiveSources.Catalog 动态生成：新增一个来源只需要改 Core 的目录和解析器。</summary>
     private void BuildLiveSourceRows()
@@ -275,9 +279,16 @@ public partial class SettingsWindow : Window
         LiveSourcesPanel.Children.Clear();
         _liveSourceBoxes.Clear();
         var settings = App.Settings;
-        for (var index = 0; index < LiveSources.Catalog.Count; index++)
+        var detections = App.SettingsStore.LastDetection
+            .ToDictionary(item => item.SourceId, StringComparer.Ordinal);
+        var ordered = LiveSources.Catalog
+            .Select((source, index) => (Source: source, Index: index, Enabled: settings.IsLiveSourceEnabled(source.Id)))
+            .OrderByDescending(item => item.Enabled)
+            .ThenBy(item => item.Index)
+            .ToArray();
+        for (var index = 0; index < ordered.Length; index++)
         {
-            var source = LiveSources.Catalog[index];
+            var source = ordered[index].Source;
             if (index > 0)
             {
                 var rule = new Border();
@@ -285,7 +296,21 @@ public partial class SettingsWindow : Window
                 LiveSourcesPanel.Children.Add(rule);
             }
 
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+            var icon = LoadSourceIcon(source.Id);
+            if (icon is not null)
+            {
+                grid.Children.Add(new Image
+                {
+                    Source = icon,
+                    Width = 20,
+                    Height = 20,
+                    Stretch = Stretch.Uniform,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
+                });
+            }
+
             var labels = new StackPanel { Spacing = 1 };
             labels.Children.Add(new TextBlock
             {
@@ -293,13 +318,20 @@ public partial class SettingsWindow : Window
                 FontSize = 12,
                 Foreground = Brush("AppTextBrush")
             });
-            labels.Children.Add(new TextBlock
+            var hint = new TextBlock
             {
-                Text = source.LocationHint,
+                Text = SourceHint(source, detections.GetValueOrDefault(source.Id)),
                 FontSize = 10,
                 Foreground = Brush("AppMutedBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis
-            });
+            };
+            if (detections.TryGetValue(source.Id, out var detection))
+            {
+                ToolTip.SetTip(hint, SourceTooltip(source, detection));
+            }
+
+            labels.Children.Add(hint);
+            Grid.SetColumn(labels, 1);
             grid.Children.Add(labels);
 
             var box = new CheckBox
@@ -310,11 +342,93 @@ public partial class SettingsWindow : Window
                 VerticalAlignment = VerticalAlignment.Center
             };
             box.Click += LiveSourceBox_Click;
-            Grid.SetColumn(box, 1);
+            Grid.SetColumn(box, 2);
             grid.Children.Add(box);
             _liveSourceBoxes[source.Id] = box;
             LiveSourcesPanel.Children.Add(grid);
         }
+    }
+
+    private static Bitmap? LoadSourceIcon(string sourceId)
+    {
+        if (SourceIconCache.TryGetValue(sourceId, out var cached)) return cached;
+        Bitmap? icon = null;
+        try
+        {
+            var uri = new Uri($"avares://Buoy/Assets/SourceIcons/{sourceId}.png");
+            if (AssetLoader.Exists(uri))
+            {
+                using var stream = AssetLoader.Open(uri);
+                icon = new Bitmap(stream);
+            }
+        }
+        catch (Exception error) when (error is IOException or ArgumentException
+            or InvalidOperationException or NotSupportedException)
+        {
+            // 未来新增来源暂时没有图标时，仍然正常显示文字行。
+        }
+
+        SourceIconCache[sourceId] = icon;
+        return icon;
+    }
+
+    private static string SourceHint(LiveSourceInfo source, LiveSourceDetection? detection)
+    {
+        if (detection is null) return source.LocationHint;
+        if (!detection.Detected) return $"未检测到 · {source.LocationHint}";
+        if (detection.Installed && detection.InstallPath is { } install)
+        {
+            return $"已安装 · {DisplayPath(install)}";
+        }
+
+        if (detection.Used && detection.DataPath is { } data)
+        {
+            return $"已使用 · {DisplayPath(data)}";
+        }
+
+        return source.LocationHint;
+    }
+
+    private static string SourceTooltip(LiveSourceInfo source, LiveSourceDetection detection)
+    {
+        var lines = new List<string> { source.DisplayName };
+        if (detection.Installed && detection.InstallPath is { } install)
+        {
+            lines.Add("安装路径：" + DisplayPath(install));
+        }
+
+        if (detection.Used && detection.DataPath is { } data)
+        {
+            lines.Add("数据路径：" + DisplayPath(data));
+        }
+
+        if (!detection.Detected)
+        {
+            lines.Add("未检测到已安装或使用记录");
+            lines.Add("读取位置：" + source.LocationHint);
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    private static string DisplayPath(string path)
+    {
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrEmpty(home))
+            {
+                var prefix = Path.TrimEndingDirectorySeparator(home) + Path.DirectorySeparatorChar;
+                var comparison = OperatingSystem.IsWindows()
+                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (path.StartsWith(prefix, comparison)) return "~" + Path.DirectorySeparatorChar + path[prefix.Length..];
+            }
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException)
+        {
+        }
+
+        return path;
     }
 
     private void LiveSourceBox_Click(object? sender, RoutedEventArgs e)
@@ -326,6 +440,7 @@ public partial class SettingsWindow : Window
 
         var enabled = box.IsChecked == true;
         Save(App.Settings.WithLiveSource(id, enabled));
+        BuildLiveSourceRows();
     }
 
     private void IntervalBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)

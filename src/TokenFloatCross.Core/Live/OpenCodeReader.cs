@@ -14,9 +14,9 @@ internal static class OpenCodeReader
 {
     public const string FileName = "opencode.db";
 
-    public static string DefaultDatabasePath(string userHome)
+    public static string DefaultDatabasePath(string userHome, Func<string, string?>? environment = null)
     {
-        var xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        var xdg = (environment ?? Environment.GetEnvironmentVariable)("XDG_DATA_HOME");
         var root = string.IsNullOrWhiteSpace(xdg)
             ? Path.Combine(userHome, ".local", "share", "opencode")
             : Path.Combine(Path.GetFullPath(xdg), "opencode");

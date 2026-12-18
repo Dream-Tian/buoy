@@ -42,145 +42,36 @@ public sealed class HistoryLogReader : IDisposable
     public HistoryLogReader(string? codexHome = null, string? dshHome = null, bool watch = false,
         string? userHome = null)
     {
-        userHome ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        userHome = Path.GetFullPath(userHome);
-        _openCodeDbPath = OpenCodeReader.DefaultDatabasePath(userHome);
-        _zcodeDbPath = ZCodeReader.DefaultDatabasePath(userHome);
-        string Home(string? path, string variable, string fallback)
-        {
-            if (string.IsNullOrWhiteSpace(path)) path = Environment.GetEnvironmentVariable(variable);
-            return Path.GetFullPath(string.IsNullOrWhiteSpace(path) ? Path.Combine(userHome, fallback) : path);
-        }
-
-        string EnvOr(string variable, string fallback)
-        {
-            var value = Environment.GetEnvironmentVariable(variable);
-            return Path.GetFullPath(string.IsNullOrWhiteSpace(value) ? fallback : value);
-        }
-
-        string Under(params string[] parts) => Path.GetFullPath(Path.Combine([userHome, .. parts]));
-
-        var codex = Home(codexHome, "CODEX_HOME", ".codex");
-        var dsh = Home(dshHome, "DSH_HOME", ".dsh");
+        var locations = new LiveSourceLocations(userHome, codexHome, dshHome);
+        _openCodeDbPath = locations.OpenCodeDatabasePath;
+        _zcodeDbPath = locations.ZCodeDatabasePath;
         Action? notify = watch ? () => LogsChanged?.Invoke() : null;
-        _directories[LiveSources.Codex] = new(LiveSources.Codex,
-            [Path.Combine(codex, "sessions"), Path.Combine(codex, "archived_sessions")], notify);
-        _directories[LiveSources.Dsh] = new(LiveSources.Dsh, [Path.Combine(dsh, "sessions")], notify);
-
-        // Claude Code 和 Claude Desktop（Code 会话）写同一个 projects 目录，靠 entrypoint 字段区分，这里合并成一个来源。
-        var claudeConfig = EnvOr("CLAUDE_CONFIG_DIR", Under(".claude"));
-        _directories[LiveSources.Claude] = new(LiveSources.Claude,
-            [Path.Combine(claudeConfig, "projects")], notify, IsAnyJsonl);
-
-        var geminiHome = Environment.GetEnvironmentVariable("GEMINI_CLI_HOME");
-        var geminiRoot = string.IsNullOrWhiteSpace(geminiHome)
-            ? Under(".gemini", "tmp")
-            : Path.Combine(Path.GetFullPath(geminiHome), ".gemini", "tmp");
-        _directories[LiveSources.Gemini] = new(LiveSources.Gemini, [geminiRoot], notify, IsGeminiTranscript);
-
-        var kimiHome = EnvOr("KIMI_CODE_HOME", Under(".kimi-code"));
-        _directories[LiveSources.Kimi] = new(LiveSources.Kimi,
-            [Path.Combine(kimiHome, "sessions")], notify, IsKimiTranscript);
-
-        var grokHome = EnvOr("GROK_HOME", Under(".grok"));
-        _directories[LiveSources.Grok] = new(LiveSources.Grok,
-            [Path.Combine(grokHome, "sessions")], notify, IsGrokTranscript);
-
-        var piAgent = EnvOr("PI_CODING_AGENT_DIR", Under(".pi", "agent"));
-        var piRoots = new List<string> { Path.Combine(piAgent, "sessions") };
-        var piCustom = Environment.GetEnvironmentVariable("PI_CODING_AGENT_SESSION_DIR");
-        if (string.IsNullOrWhiteSpace(piCustom))
-        {
-            piCustom = ReadJsonString(Path.Combine(piAgent, "settings.json"), "sessionDir");
-        }
-
-        if (!string.IsNullOrWhiteSpace(piCustom))
-        {
-            if (piCustom.StartsWith('~'))
-            {
-                piCustom = Path.Combine(userHome, piCustom.TrimStart('~', '/', '\\'));
-            }
-
-            try
-            {
-                piRoots.Add(Path.GetFullPath(piCustom));
-            }
-            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                // 无效的自定义目录不应影响其它来源。
-            }
-        }
-
-        _directories[LiveSources.Pi] = new(LiveSources.Pi, piRoots.Distinct(StringComparer.Ordinal).ToArray(),
-            notify, IsPiTranscript);
-
-        var ompRoots = new List<string> { Under(".omp", "agent", "sessions") };
-        AddProfileRoots(ompRoots, Under(".omp", "profiles"), ["agent", "sessions"]);
-        if (OperatingSystem.IsMacOS() &&
-            Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdgData)
-        {
-            AddProfileRoots(ompRoots, Path.Combine(Path.GetFullPath(xdgData), "omp", "profiles"), ["sessions"]);
-        }
-
-        _directories[LiveSources.Omp] = new(LiveSources.Omp, ompRoots.Distinct(StringComparer.Ordinal).ToArray(),
-            notify, IsOmpTranscript);
-
-        var codeBuddy = EnvOr("CODEBUDDY_CONFIG_DIR", Under(".codebuddy"));
-        _directories[LiveSources.CodeBuddy] = new(LiveSources.CodeBuddy,
-            [Path.Combine(codeBuddy, "projects")], notify, IsAnyJsonl);
-
-        var qoder = EnvOr("QODER_CONFIG_DIR", Under(".qoder"));
-        var qoderCn = EnvOr("QODERCN_CONFIG_DIR", Under(".qoder-cn"));
-        _directories[LiveSources.Qoder] = new(LiveSources.Qoder,
-            [Path.Combine(qoder, "projects"), Path.Combine(qoderCn, "projects")], notify, IsAnyJsonl);
-
+        _directories[LiveSources.Codex] = new(LiveSources.Codex, locations.Directories[LiveSources.Codex], notify);
+        _directories[LiveSources.Dsh] = new(LiveSources.Dsh, locations.Directories[LiveSources.Dsh], notify);
+        _directories[LiveSources.Claude] =
+            new(LiveSources.Claude, locations.Directories[LiveSources.Claude], notify, IsAnyJsonl);
+        _directories[LiveSources.Gemini] =
+            new(LiveSources.Gemini, locations.Directories[LiveSources.Gemini], notify, IsGeminiTranscript);
+        _directories[LiveSources.Kimi] =
+            new(LiveSources.Kimi, locations.Directories[LiveSources.Kimi], notify, IsKimiTranscript);
+        _directories[LiveSources.Grok] =
+            new(LiveSources.Grok, locations.Directories[LiveSources.Grok], notify, IsGrokTranscript);
+        _directories[LiveSources.Pi] =
+            new(LiveSources.Pi, locations.Directories[LiveSources.Pi], notify, IsPiTranscript);
+        _directories[LiveSources.Omp] =
+            new(LiveSources.Omp, locations.Directories[LiveSources.Omp], notify, IsOmpTranscript);
+        _directories[LiveSources.CodeBuddy] =
+            new(LiveSources.CodeBuddy, locations.Directories[LiveSources.CodeBuddy], notify, IsAnyJsonl);
+        _directories[LiveSources.Qoder] =
+            new(LiveSources.Qoder, locations.Directories[LiveSources.Qoder], notify, IsAnyJsonl);
         _directories[LiveSources.CommandCode] = new(LiveSources.CommandCode,
-            [Under(".commandcode", "projects")], notify, IsCommandCodeTranscript);
-
+            locations.Directories[LiveSources.CommandCode], notify, IsCommandCodeTranscript);
         _directories[LiveSources.WorkBuddy] = new(LiveSources.WorkBuddy,
-            [Under(WorkBuddyUsageReader.Domestic.HomeFolder, "projects")], notify, IsWorkBuddyTranscript);
+            locations.Directories[LiveSources.WorkBuddy], notify, IsWorkBuddyTranscript);
         _directories[LiveSources.WorkBuddyAi] = new(LiveSources.WorkBuddyAi,
-            [Under(WorkBuddyUsageReader.International.HomeFolder, "projects")], notify, IsWorkBuddyTranscript);
+            locations.Directories[LiveSources.WorkBuddyAi], notify, IsWorkBuddyTranscript);
         _directories[LiveSources.Antigravity] = new(LiveSources.Antigravity,
-            [Under(".gemini", "antigravity", "conversations"), Under(".gemini", "antigravity-ide", "conversations"),
-             Under(".gemini", "antigravity-cli", "conversations")], notify);
-    }
-
-    private static string? ReadJsonString(string path, string property)
-    {
-        try
-        {
-            if (!File.Exists(path)) return null;
-            var info = new FileInfo(path);
-            if (info.Length > 1024 * 1024 || (info.Attributes & FileAttributes.ReparsePoint) != 0) return null;
-            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
-            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && document.RootElement.TryGetProperty(property, out var value)
-                && value.ValueKind == System.Text.Json.JsonValueKind.String
-                ? value.GetString()
-                : null;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException
-            or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
-        {
-            return null;
-        }
-    }
-
-    private static void AddProfileRoots(List<string> roots, string profiles, string[] tail)
-    {
-        try
-        {
-            if (!Directory.Exists(profiles)) return;
-            foreach (var directory in Directory.EnumerateDirectories(profiles))
-            {
-                roots.Add(Path.Combine([directory, .. tail]));
-            }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException
-            or System.Security.SecurityException)
-        {
-        }
+            locations.Directories[LiveSources.Antigravity], notify);
     }
 
     private static string[] RelativeParts(string root, string path) =>

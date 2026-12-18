@@ -52,33 +52,50 @@ public class SourceCatalogTests
     }
 
     [Fact]
-    public void Settings_keep_new_sources_enabled_by_default_and_can_toggle_them_individually()
+    public void Settings_enable_only_detected_sources_unless_user_overrides()
     {
         var defaults = new CrossAppSettings();
-        Assert.True(defaults.HasEnabledLiveSource);
-        Assert.Equal(LiveSources.All, defaults.EnabledLiveSources);
-        Assert.True(defaults.IsLiveSourceEnabled("claude"));
-        Assert.True(defaults.IsLiveSourceEnabled("opencode"));
+        Assert.False(defaults.HasEnabledLiveSource);
+        Assert.Empty(defaults.EnabledLiveSources);
 
-        var off = defaults.WithLiveSource("claude", false).WithLiveSource("gemini", false);
+        var detected = defaults.WithDetectedLiveSources(["claude", "opencode", "codex"]);
+        Assert.True(detected.HasEnabledLiveSource);
+        Assert.Equal(new[] { "codex", "claude", "opencode" }, detected.EnabledLiveSources);
+        Assert.True(detected.IsLiveSourceEnabled("claude"));
+        Assert.True(detected.IsLiveSourceEnabled("opencode"));
+        Assert.False(detected.IsLiveSourceEnabled("gemini"));
+
+        var off = detected.WithLiveSource("claude", false).WithLiveSource("gemini", true);
         Assert.False(off.IsLiveSourceEnabled("claude"));
-        Assert.False(off.IsLiveSourceEnabled("gemini"));
+        Assert.True(off.IsLiveSourceEnabled("gemini"));
         Assert.True(off.IsLiveSourceEnabled("codex"));
         Assert.DoesNotContain("claude", off.EnabledLiveSources);
-        Assert.Contains("kimi", off.EnabledLiveSources);
+        Assert.Contains("gemini", off.EnabledLiveSources);
+        Assert.DoesNotContain("kimi", off.EnabledLiveSources);
+
+        var redetected = off.WithDetectedLiveSources(["claude", "opencode", "codex"]);
+        Assert.False(redetected.IsLiveSourceEnabled("claude"));
+        Assert.True(redetected.IsLiveSourceEnabled("gemini"));
+        Assert.True(redetected.IsLiveSourceEnabled("opencode"));
 
         var back = off.WithLiveSource("claude", true);
         Assert.True(back.IsLiveSourceEnabled("claude"));
-        Assert.False(back.IsLiveSourceEnabled("gemini"));
+        Assert.True(back.IsLiveSourceEnabled("gemini"));
+        Assert.Equal(new[] { "codex", "claude", "gemini", "opencode" },
+            back.WithDetectedLiveSources(["claude", "opencode", "codex"]).EnabledLiveSources);
 
-        var legacyDshOff = defaults.WithLiveSource(LiveSources.Dsh, false);
+        var withDsh = defaults.WithDetectedLiveSources([LiveSources.Codex, LiveSources.Dsh]);
+        var legacyDshOff = withDsh.WithLiveSource(LiveSources.Dsh, false);
         Assert.False(legacyDshOff.DshLiveEnabled);
         Assert.True(legacyDshOff.CodexLiveEnabled);
         Assert.DoesNotContain("dsh", legacyDshOff.EnabledLiveSources);
 
-        var legacyCodexOnly = new CrossAppSettings(CodexLiveEnabled: true, DshLiveEnabled: false);
+        var legacyCodexOnly = new CrossAppSettings(CodexLiveEnabled: true, DshLiveEnabled: false,
+            DetectedLiveSources: [LiveSources.Codex, LiveSources.Dsh, LiveSources.Claude]);
+        Assert.True(legacyCodexOnly.IsLiveSourceEnabled(LiveSources.Codex));
         Assert.False(legacyCodexOnly.IsLiveSourceEnabled("dsh"));
-        Assert.DoesNotContain("claude", legacyCodexOnly.WithLiveSource("claude", false).EnabledLiveSources);
+        Assert.True(legacyCodexOnly.IsLiveSourceEnabled("claude"));
+        Assert.False(legacyCodexOnly.WithLiveSource("claude", false).IsLiveSourceEnabled("claude"));
         Assert.Equal(new[] { "codex", "dsh" }, LiveSources.LegacySelection(true, true));
         Assert.Equal(new[] { "codex" }, LiveSources.LegacySelection(true, false));
         Assert.Empty(LiveSources.LegacySelection(false, false));

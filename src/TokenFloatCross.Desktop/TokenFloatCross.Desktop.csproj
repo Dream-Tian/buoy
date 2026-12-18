@@ -27,4 +27,8 @@
     <ProjectReference Include="..\TokenFloatCross.Core\TokenFloatCross.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\SourceIcons\*.png" />
+  </ItemGroup>
+
 </Project>

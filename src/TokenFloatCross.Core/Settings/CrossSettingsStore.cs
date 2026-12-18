@@ -28,7 +28,9 @@ public sealed record CrossAppSettings(
     bool DshLiveEnabled = true,
     int HistoryRetentionDays = 0,
     IReadOnlyList<string>? DisabledLiveSources = null,
-    bool GlassInteractionEnabled = true)
+    bool GlassInteractionEnabled = true,
+    IReadOnlyList<string>? ExplicitlyEnabledLiveSources = null,
+    IReadOnlyList<string>? DetectedLiveSources = null)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -37,8 +39,9 @@ public sealed record CrossAppSettings(
     public bool HasEnabledLiveSource => LiveSources.All.Any(IsLiveSourceEnabled);
 
     /// <summary>
-    /// 当前启用的实时来源。Codex / DSH 沿用原来的两个 Bool 字段，其余来源默认开启、关闭的记在
-    /// <see cref="DisabledLiveSources"/> 里；这样旧版 app-settings.json 不需要迁移。
+    /// 当前启用的实时来源。用户显式关闭的来源不再启用；用户显式开启的来源始终启用；
+    /// 其余来源只在自动检测到已安装或使用过时启用。<see cref="DetectedLiveSources"/> 是运行时
+    /// 检测结果，不写入配置文件。Codex / DSH 仍沿用原来的两个 Bool 字段作为总开关。
     /// </summary>
     public IReadOnlyList<string> EnabledLiveSources =>
         LiveSources.All.Where(IsLiveSourceEnabled).ToArray();
@@ -48,16 +51,31 @@ public sealed record CrossAppSettings(
         var id = LiveSources.Normalize(sourceId);
         if (id == LiveSources.Codex)
         {
-            return CodexLiveEnabled;
+            return CodexLiveEnabled && IsDetectedOrExplicitlyEnabled(id);
         }
 
         if (id == LiveSources.Dsh)
         {
-            return DshLiveEnabled;
+            return DshLiveEnabled && IsDetectedOrExplicitlyEnabled(id);
         }
 
-        return DisabledLiveSources is not { Count: > 0 } disabled
-            || !disabled.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+        return !ContainsSource(DisabledLiveSources, id) && IsDetectedOrExplicitlyEnabled(id);
+    }
+
+    private bool IsDetectedOrExplicitlyEnabled(string id) =>
+        ContainsSource(ExplicitlyEnabledLiveSources, id) || ContainsSource(DetectedLiveSources, id);
+
+    private static bool ContainsSource(IReadOnlyList<string>? ids, string id) =>
+        ids is { Count: > 0 }
+        && ids.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>用本次自动检测结果更新运行时可用来源；未知 id 会被忽略。</summary>
+    public CrossAppSettings WithDetectedLiveSources(IEnumerable<string>? sourceIds)
+    {
+        var cleaned = CleanSourceIds(sourceIds)
+            .OrderBy(item => item, StringComparer.Ordinal)
+            .ToArray();
+        return this with { DetectedLiveSources = cleaned.Length == 0 ? null : cleaned };
     }
 
     /// <summary>切换一个实时来源；返回新设置。未知来源返回原设置。</summary>
@@ -69,29 +87,62 @@ public sealed record CrossAppSettings(
             return this;
         }
 
+        var explicitEnabled = CleanSourceIds(ExplicitlyEnabledLiveSources).ToList();
         if (id == LiveSources.Codex)
         {
-            return this with { CodexLiveEnabled = enabled };
+            explicitEnabled.RemoveAll(item => item == id);
+            if (enabled) explicitEnabled.Add(id);
+            explicitEnabled.Sort(StringComparer.Ordinal);
+            return this with
+            {
+                CodexLiveEnabled = enabled,
+                ExplicitlyEnabledLiveSources = ToSourceArray(explicitEnabled)
+            };
         }
 
         if (id == LiveSources.Dsh)
         {
-            return this with { DshLiveEnabled = enabled };
+            explicitEnabled.RemoveAll(item => item == id);
+            if (enabled) explicitEnabled.Add(id);
+            explicitEnabled.Sort(StringComparer.Ordinal);
+            return this with
+            {
+                DshLiveEnabled = enabled,
+                ExplicitlyEnabledLiveSources = ToSourceArray(explicitEnabled)
+            };
         }
 
-        var disabled = (DisabledLiveSources ?? [])
-            .Select(LiveSources.Normalize)
-            .Where(item => LiveSources.IsKnown(item) && item != LiveSources.Codex && item != LiveSources.Dsh)
-            .Distinct(StringComparer.Ordinal)
-            .Where(item => item != id)
-            .ToList();
+        var disabled = CleanDisabledSources(DisabledLiveSources);
+        explicitEnabled.RemoveAll(item => item == id);
+        disabled.RemoveAll(item => item == id);
         if (!enabled)
         {
             disabled.Add(id);
         }
+        else
+        {
+            explicitEnabled.Add(id);
+        }
 
         disabled.Sort(StringComparer.Ordinal);
-        return this with { DisabledLiveSources = disabled.Count == 0 ? null : disabled.ToArray() };
+        explicitEnabled.Sort(StringComparer.Ordinal);
+        return this with
+        {
+            DisabledLiveSources = ToSourceArray(disabled),
+            ExplicitlyEnabledLiveSources = ToSourceArray(explicitEnabled)
+        };
+    }
+
+    private static List<string> CleanDisabledSources(IReadOnlyList<string>? ids) =>
+        CleanSourceIds(ids).Where(item => item != LiveSources.Codex && item != LiveSources.Dsh).ToList();
+
+    private static IEnumerable<string> CleanSourceIds(IEnumerable<string>? ids) =>
+        (ids ?? []).Select(LiveSources.Normalize).Where(LiveSources.IsKnown).Distinct(StringComparer.Ordinal);
+
+    private static string[]? ToSourceArray(IEnumerable<string> ids)
+    {
+        var result = ids.Distinct(StringComparer.Ordinal).OrderBy(item => item, StringComparer.Ordinal).ToArray();
+        return result.Length == 0 ? null : result;
     }
 
     /// <summary>每日汇总保留的本地日数；0 表示永久。读设置时已经归一化。</summary>
@@ -120,46 +171,63 @@ public sealed record CrossAppSettings(
 public sealed class CrossSettingsStore
 {
     private readonly string _path;
+    private readonly LiveSourceDetector _sourceDetector;
 
-    public CrossSettingsStore()
+    public CrossSettingsStore(string? dataFolder = null, LiveSourceDetector? sourceDetector = null)
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var folder = Path.Combine(local, "Buoy");
+        var folder = dataFolder is null ? Path.Combine(local, "Buoy") : Path.GetFullPath(dataFolder);
         var legacy = Path.Combine(local, "TokenFloatCross", "app-settings.json");
         Directory.CreateDirectory(folder);
         var settingsPath = Path.Combine(folder, "app-settings.json");
-        if (!File.Exists(settingsPath) && File.Exists(legacy))
+        if (dataFolder is null && !File.Exists(settingsPath) && File.Exists(legacy))
         {
             File.Copy(legacy, settingsPath);
         }
 
         _path = settingsPath;
         DataFolder = folder;
+        _sourceDetector = sourceDetector ?? new LiveSourceDetector();
     }
 
     public string DataFolder { get; }
+
+    /// <summary>最近一次自动检测的完整结果，供设置页显示安装 / 数据路径。</summary>
+    public IReadOnlyList<LiveSourceDetection> LastDetection { get; private set; } = [];
+
+    /// <summary>重新检测本机来源；设置窗口打开时会调用，安装新工具后无需重启。</summary>
+    public IReadOnlyList<LiveSourceDetection> DetectSources()
+    {
+        LastDetection = _sourceDetector.Detect();
+        return LastDetection;
+    }
+
+    private CrossAppSettings ApplyDetection(CrossAppSettings settings) =>
+        settings.WithDetectedLiveSources(DetectSources().Where(item => item.Detected).Select(item => item.SourceId));
 
     public CrossAppSettings Load()
     {
         try
         {
+            CrossAppSettings settings;
             if (!File.Exists(_path))
             {
-                return ImportTokenFloatSettings() ?? new CrossAppSettings();
+                settings = ImportTokenFloatSettings() ?? new CrossAppSettings();
             }
-
-            var json = File.ReadAllText(_path);
-            var stored = JsonSerializer.Deserialize<StoredSettings>(json);
-            if (stored is null)
+            else
             {
-                return ImportTokenFloatSettings() ?? new CrossAppSettings();
+                var json = File.ReadAllText(_path);
+                var stored = JsonSerializer.Deserialize<StoredSettings>(json);
+                settings = stored is null
+                    ? ImportTokenFloatSettings() ?? new CrossAppSettings()
+                    : FromStored(stored);
             }
 
-            return FromStored(stored);
+            return ApplyDetection(settings);
         }
         catch (Exception exception) when (exception is IOException or JsonException)
         {
-            return new CrossAppSettings();
+            return ApplyDetection(new CrossAppSettings());
         }
     }
 
@@ -189,7 +257,8 @@ public sealed class CrossSettingsStore
             CodexLiveEnabled = settings.CodexLiveEnabled,
             DshLiveEnabled = settings.DshLiveEnabled,
             HistoryRetentionDays = settings.NormalizedHistoryRetentionDays,
-            DisabledLiveSources = NormalizeDisabledLiveSources(settings.DisabledLiveSources)
+            DisabledLiveSources = NormalizeDisabledLiveSources(settings.DisabledLiveSources),
+            ExplicitlyEnabledLiveSources = NormalizeSourceIds(settings.ExplicitlyEnabledLiveSources)
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -261,7 +330,24 @@ public sealed class CrossSettingsStore
         stored.DshLiveEnabled,
         DailyUsageRetention.Normalize(stored.HistoryRetentionDays),
         NormalizeDisabledLiveSources(stored.DisabledLiveSources),
-        stored.GlassInteractionEnabled);
+        stored.GlassInteractionEnabled,
+        NormalizeSourceIds(stored.ExplicitlyEnabledLiveSources));
+
+    private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
+    {
+        if (ids is null)
+        {
+            return null;
+        }
+
+        var cleaned = ids
+            .Select(LiveSources.Normalize)
+            .Where(LiveSources.IsKnown)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(item => item, StringComparer.Ordinal)
+            .ToArray();
+        return cleaned.Length == 0 ? null : cleaned;
+    }
 
     private static string[]? NormalizeDisabledLiveSources(IReadOnlyList<string>? ids)
     {
@@ -326,6 +412,8 @@ public sealed class CrossSettingsStore
         public int HistoryRetentionDays { get; set; }
 
         public string[]? DisabledLiveSources { get; set; }
+
+        public string[]? ExplicitlyEnabledLiveSources { get; set; }
     }
 
     /// <summary>

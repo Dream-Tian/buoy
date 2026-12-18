@@ -39,9 +39,9 @@ internal static class ZCodeReader
     private static readonly string[] MessageColumns =
         ["id", "session_id", "time_created", "time_updated", "data"];
 
-    public static string DefaultDatabasePath(string userHome)
+    public static string DefaultDatabasePath(string userHome, Func<string, string?>? environment = null)
     {
-        var baseDir = Environment.GetEnvironmentVariable("ZCODE_DATA_BASE_DIR");
+        var baseDir = (environment ?? Environment.GetEnvironmentVariable)("ZCODE_DATA_BASE_DIR");
         var home = string.IsNullOrWhiteSpace(baseDir) ? userHome : Path.GetFullPath(baseDir);
         return Path.Combine(home, ".zcode", "cli", "db", "db.sqlite");
     }

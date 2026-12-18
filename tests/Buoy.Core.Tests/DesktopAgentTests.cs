@@ -56,7 +56,9 @@ public sealed class DesktopAgentTests : IDisposable
         Assert.Equal(15, china.OutputTokens);
         Assert.Equal(80, china.CachedInputTokens);
         Assert.Equal(10, china.CacheWriteInputTokens);
-        var selected = new CrossAppSettings().WithLiveSource(LiveSources.WorkBuddy, false);
+        var selected = new CrossAppSettings()
+            .WithDetectedLiveSources([LiveSources.WorkBuddy, LiveSources.WorkBuddyAi])
+            .WithLiveSource(LiveSources.WorkBuddy, false);
         Assert.True(selected.IsLiveSourceEnabled(LiveSources.WorkBuddyAi));
         var only = await reader.ReadAllAsync([LiveSources.WorkBuddyAi]);
         Assert.Equal(2, only.Responses.Count);
