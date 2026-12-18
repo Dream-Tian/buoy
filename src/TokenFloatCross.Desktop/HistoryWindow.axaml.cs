@@ -29,16 +29,21 @@ public partial class HistoryWindow : Window
 
     private string _rangeKey = "30d";
     private string _sourceKey = "all";
+    private string _deviceKey = UsageSyncRows.AllDevices;
     private string _chartMetric = "output";
     private int _loadVersion;
     private bool _loading;
     private List<ComboBoxItem> _sourceItems = [];
+    private List<ComboBoxItem> _deviceItems = [];
 
     private DateOnly _rangeStartDate = DateOnly.FromDateTime(DateTime.Today);
     private DateOnly _rangeEndDate = DateOnly.FromDateTime(DateTime.Today);
     private bool _hasPrevious;
 
     private IReadOnlyList<DailyUsageRow> _allRows = [];
+    private IReadOnlyList<UsageSyncSnapshot> _deviceSnapshots = [];
+    private bool _usageSyncEnabled;
+    private string? _syncNote;
     private DailyUsageReport? _report;
     private DailyUsageReport? _previousReport;
     private IReadOnlyList<DailyUsageDay> _days = [];
@@ -173,6 +178,72 @@ public partial class HistoryWindow : Window
     {
         SourceBox.Resources["ComboBoxDropDownBackground"] = Brush("AppPanelBrush");
         SourceBox.Resources["ComboBoxDropDownBorderBrush"] = Brush("AppBorderBrush");
+        DeviceBox.Resources["ComboBoxDropDownBackground"] = Brush("AppPanelBrush");
+        DeviceBox.Resources["ComboBoxDropDownBorderBrush"] = Brush("AppBorderBrush");
+    }
+
+    private void BuildDeviceBox(UsageSyncViewState state)
+    {
+        _deviceItems = [];
+        _usageSyncEnabled = state.Enabled;
+        DeviceBox.IsVisible = state.Enabled;
+        if (state.Enabled)
+        {
+            _deviceItems.Add(new ComboBoxItem
+            {
+                Content = "全部设备",
+                Tag = UsageSyncRows.AllDevices
+            });
+
+            var names = state.OrderedDevices
+                .GroupBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Count(),
+                    StringComparer.OrdinalIgnoreCase);
+            foreach (var device in state.OrderedDevices)
+            {
+                var display = names[device.DeviceName] > 1
+                    ? $"{device.DeviceName} · {device.DeviceId[..4]}"
+                    : device.DeviceName;
+                if (device.DeviceId == state.LocalDeviceId)
+                {
+                    display += "（本机）";
+                }
+
+                _deviceItems.Add(new ComboBoxItem
+                {
+                    Content = display,
+                    Tag = device.DeviceId
+                });
+            }
+        }
+
+        DeviceBox.ItemsSource = _deviceItems;
+        if (!_deviceItems.Any(item => item.Tag is string tag && tag == _deviceKey))
+        {
+            _deviceKey = UsageSyncRows.AllDevices;
+        }
+
+        DeviceBox.SelectedItem = _deviceItems.FirstOrDefault(
+            item => item.Tag is string tag && tag == _deviceKey);
+    }
+
+    private void DeviceBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || DeviceBox.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _deviceKey)
+        {
+            return;
+        }
+
+        _deviceKey = tag;
+        if (_deviceSnapshots.Count == 0)
+        {
+            return;
+        }
+
+        ApplyRowsAndReport(ResolveRange());
+        RenderAll();
     }
 
     private async void SourceBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -230,7 +301,6 @@ public partial class HistoryWindow : Window
         try
         {
             var range = ResolveRange();
-            _hasPrevious = range.PrevStart is not null && range.PrevEnd is not null;
 
             // 先把已保存的日报表读回来（通常瞬间完成）；再按文件游标决定要不要扫日志。
             var loaded = await App.UsageHistory.LoadAsync();
@@ -240,6 +310,7 @@ public partial class HistoryWindow : Window
             }
 
             DailyUsageSnapshot snapshot;
+            var refreshed = true;
             try
             {
                 snapshot = (await App.RefreshUsageHistoryAsync(reloadWidget: false)).Snapshot;
@@ -249,14 +320,19 @@ public partial class HistoryWindow : Window
                 // 日志读取失败时，已落盘的历史仍然能看。
                 snapshot = loaded;
                 _refreshNote = $"日志更新失败：{exception.Message}";
+                refreshed = false;
             }
 
+            var syncState = refreshed
+                ? App.UsageSyncState
+                : await App.RefreshUsageSyncStateAsync(snapshot);
+            syncState ??= await App.RefreshUsageSyncStateAsync(snapshot);
             if (version != _loadVersion)
             {
                 return;
             }
 
-            ApplySnapshot(snapshot.Rows, range);
+            ApplySnapshot(syncState, range);
         }
         catch (Exception exception)
         {
@@ -270,6 +346,10 @@ public partial class HistoryWindow : Window
             _report = null;
             _previousReport = null;
             _days = [];
+            _deviceSnapshots = [];
+            _usageSyncEnabled = false;
+            DeviceBox.IsVisible = false;
+            DeviceBox.ItemsSource = null;
         }
         finally
         {
@@ -288,22 +368,35 @@ public partial class HistoryWindow : Window
         RenderAll();
     }
 
-    private void ApplySnapshot(IReadOnlyList<DailyUsageRow> rows, DailyUsageRange range)
+    private void ApplySnapshot(UsageSyncViewState state, DailyUsageRange range)
     {
-        _allRows = rows;
+        _deviceSnapshots = state.Devices;
+        _syncNote = !state.Succeeded
+            ? $"设备同步失败：{state.Error}"
+            : state.Warnings.Count > 0
+                ? $"设备同步：{state.Warnings.Count} 个文件无法读取"
+                : null;
+        BuildDeviceBox(state);
+        ApplyRowsAndReport(range);
+    }
+
+    private void ApplyRowsAndReport(DailyUsageRange range)
+    {
+        _hasPrevious = range.PrevStart is not null && range.PrevEnd is not null;
+        _allRows = UsageSyncRows.Select(_deviceSnapshots, _deviceKey);
         var start = range.Start;
         if (_rangeKey == "all")
         {
-            start = EarliestRowDay(rows) ?? range.End;
+            start = EarliestRowDay(_allRows) ?? range.End;
         }
 
         _rangeStartDate = start;
         _rangeEndDate = range.End;
 
         var filter = SourceFilter;
-        _report = DailyUsageReports.Build(rows, _rangeStartDate, _rangeEndDate, filter);
+        _report = DailyUsageReports.Build(_allRows, _rangeStartDate, _rangeEndDate, filter);
         _previousReport = _hasPrevious && range.PrevStart is { } prevStart && range.PrevEnd is { } prevEnd
-            ? DailyUsageReports.Build(rows, prevStart, prevEnd, filter)
+            ? DailyUsageReports.Build(_allRows, prevStart, prevEnd, filter)
             : null;
         _days = _report.Days;
     }
@@ -355,6 +448,13 @@ public partial class HistoryWindow : Window
                 : $"{UnpricedNoteText.Text} · {_refreshNote}";
         }
 
+        if (_syncNote is not null)
+        {
+            UnpricedNoteText.Text = string.IsNullOrEmpty(UnpricedNoteText.Text)
+                ? _syncNote
+                : $"{UnpricedNoteText.Text} · {_syncNote}";
+        }
+
         DrawChart();
     }
 
@@ -364,9 +464,17 @@ public partial class HistoryWindow : Window
         RangeText.Text = _rangeStartDate == _rangeEndDate
             ? $"{_rangeStartDate:yyyy/MM/dd} · 1 天"
             : $"{_rangeStartDate:yyyy/MM/dd} – {_rangeEndDate:yyyy/MM/dd} · {days} 天";
-        ScopeNoteText.Text = _sourceKey == "all"
-            ? "本机会话 · 全部来源"
-            : "本机会话 · " + LiveSources.DisplayName(_sourceKey);
+        var sourceLabel = _sourceKey == "all" ? "全部来源" : LiveSources.DisplayName(_sourceKey);
+        ScopeNoteText.Text = $"{DeviceScopeLabel()} · {sourceLabel}";
+    }
+
+    private string DeviceScopeLabel()
+    {
+        if (!_usageSyncEnabled) return "本机会话";
+        if (_deviceKey == UsageSyncRows.AllDevices) return "全部设备";
+        var device = _deviceSnapshots.FirstOrDefault(item => item.DeviceId == _deviceKey);
+        if (device is null) return "全部设备";
+        return device.DeviceId == App.LocalDeviceId ? "本机" : device.DeviceName;
     }
 
     // ------------------------------------------------------------------

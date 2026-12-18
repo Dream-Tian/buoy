@@ -30,13 +30,23 @@ public sealed record CrossAppSettings(
     IReadOnlyList<string>? DisabledLiveSources = null,
     bool GlassInteractionEnabled = true,
     IReadOnlyList<string>? ExplicitlyEnabledLiveSources = null,
-    IReadOnlyList<string>? DetectedLiveSources = null)
+    IReadOnlyList<string>? DetectedLiveSources = null,
+    string? UsageSyncFolder = null,
+    bool UsageSyncEnabled = false,
+    string? DeviceName = null)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
 
     /// <summary>「现在」页的实时速度是否至少有一个本机会话来源。</summary>
     public bool HasEnabledLiveSource => LiveSources.All.Any(IsLiveSourceEnabled);
+
+    /// <summary>已开启且选了同步文件夹时才会读写共享设备快照。</summary>
+    public bool HasUsageSync => UsageSyncEnabled && !string.IsNullOrWhiteSpace(UsageSyncFolder);
+
+    /// <summary>规范化后的同步目录；未设置时为空字符串。</summary>
+    public string NormalizedUsageSyncFolder =>
+        string.IsNullOrWhiteSpace(UsageSyncFolder) ? string.Empty : UsageSyncFolder.Trim();
 
     /// <summary>
     /// 当前启用的实时来源。用户显式关闭的来源不再启用；用户显式开启的来源始终启用；
@@ -258,7 +268,10 @@ public sealed class CrossSettingsStore
             DshLiveEnabled = settings.DshLiveEnabled,
             HistoryRetentionDays = settings.NormalizedHistoryRetentionDays,
             DisabledLiveSources = NormalizeDisabledLiveSources(settings.DisabledLiveSources),
-            ExplicitlyEnabledLiveSources = NormalizeSourceIds(settings.ExplicitlyEnabledLiveSources)
+            ExplicitlyEnabledLiveSources = NormalizeSourceIds(settings.ExplicitlyEnabledLiveSources),
+            UsageSyncFolder = settings.NormalizedUsageSyncFolder,
+            UsageSyncEnabled = settings.UsageSyncEnabled,
+            DeviceName = string.IsNullOrWhiteSpace(settings.DeviceName) ? null : settings.DeviceName.Trim()
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -331,7 +344,11 @@ public sealed class CrossSettingsStore
         DailyUsageRetention.Normalize(stored.HistoryRetentionDays),
         NormalizeDisabledLiveSources(stored.DisabledLiveSources),
         stored.GlassInteractionEnabled,
-        NormalizeSourceIds(stored.ExplicitlyEnabledLiveSources));
+        NormalizeSourceIds(stored.ExplicitlyEnabledLiveSources),
+        null,
+        string.IsNullOrWhiteSpace(stored.UsageSyncFolder) ? null : stored.UsageSyncFolder.Trim(),
+        stored.UsageSyncEnabled,
+        string.IsNullOrWhiteSpace(stored.DeviceName) ? null : stored.DeviceName.Trim());
 
     private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
     {
@@ -414,6 +431,12 @@ public sealed class CrossSettingsStore
         public string[]? DisabledLiveSources { get; set; }
 
         public string[]? ExplicitlyEnabledLiveSources { get; set; }
+
+        public string? UsageSyncFolder { get; set; }
+
+        public bool UsageSyncEnabled { get; set; }
+
+        public string? DeviceName { get; set; }
     }
 
     /// <summary>

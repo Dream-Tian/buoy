@@ -129,7 +129,7 @@
                           Data="M5 5 H19 Q21 5 21 7 V19 Q21 21 19 21 H5 Q3 21 3 19 V7 Q3 5 5 5 Z M7 3 V7 M17 3 V7 M3 10 H21"
                           Stroke="{DynamicResource AppLiveStartBrush}" StrokeThickness="1.4"
                           StrokeLineCap="Round" StrokeJoin="Round" />
-                    <TextBlock Classes="section-title" Text="今日用量" VerticalAlignment="Center" />
+                    <TextBlock Classes="section-title" Text="今日用量 · 本机" VerticalAlignment="Center" />
                   </StackPanel>
                   <TextBlock Grid.Row="1" Classes="muted" Text="输入" VerticalAlignment="Center" />
                   <TextBlock Grid.Row="2" Classes="muted" Text="输出" VerticalAlignment="Center" />
@@ -218,7 +218,7 @@
   <!-- 迷你模式：只留今日 Token 与 API 等价费用，双击卡片回到标准窗口。 -->
   <Border x:Name="MiniShell" Classes="mini" IsVisible="False">
     <Grid ColumnDefinitions="*,1,Auto" RowDefinitions="Auto,Auto" VerticalAlignment="Center">
-      <TextBlock Grid.Row="0" Grid.Column="0" Classes="mini-label" Text="今日 Token" />
+      <TextBlock Grid.Row="0" Grid.Column="0" Classes="mini-label" Text="本机今日 Token" />
       <!-- 数值位数会变（0 / 999.99万 / 2205.48万），超宽时按比例缩一点，别压到分隔线。 -->
       <Viewbox Grid.Row="1" Grid.Column="0" Stretch="Uniform" StretchDirection="DownOnly"
                HorizontalAlignment="Left" VerticalAlignment="Bottom">

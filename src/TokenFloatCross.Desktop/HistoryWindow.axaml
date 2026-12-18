@@ -6,9 +6,9 @@
         FontFamily="{DynamicResource AppFontFamily}"
         Title="用量历史"
         ShowInTaskbar="False"
-        Width="900"
+        Width="960"
         Height="700"
-        MinWidth="760"
+        MinWidth="860"
         MinHeight="580"
         CanResize="True"
         WindowStartupLocation="CenterScreen">
@@ -47,6 +47,9 @@
     <Style Selector="ComboBox#SourceBox /template/ Popup#PART_Popup">
       <Setter Property="ShouldUseOverlayLayer" Value="True" />
     </Style>
+    <Style Selector="ComboBox#DeviceBox /template/ Popup#PART_Popup">
+      <Setter Property="ShouldUseOverlayLayer" Value="True" />
+    </Style>
   </Window.Styles>
 
   <Border x:Name="ShellBorder" Classes="shell" Padding="20,16">
@@ -71,6 +74,9 @@
           <ComboBox x:Name="SourceBox" Width="142" MinHeight="26" FontSize="11"
                     HorizontalAlignment="Left" VerticalAlignment="Center"
                     SelectionChanged="SourceBox_SelectionChanged" />
+          <ComboBox x:Name="DeviceBox" Width="132" MinHeight="26" FontSize="11"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" IsVisible="False"
+                    SelectionChanged="DeviceBox_SelectionChanged" />
           <Border Classes="track" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal">
               <Button x:Name="RangeTodayButton" Classes="segment" Content="今天"
@@ -179,7 +185,7 @@
         <TextBlock x:Name="UnpricedNoteText" Classes="muted" FontSize="10" Text=""
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Classes="muted" FontSize="10"
-                   Text="每日汇总保存在本机 · 只读结构字段" VerticalAlignment="Center" />
+                   Text="每日汇总保存在本机 · 多设备只同步统计计数" VerticalAlignment="Center" />
       </Grid>
     </Grid>
   </Border>

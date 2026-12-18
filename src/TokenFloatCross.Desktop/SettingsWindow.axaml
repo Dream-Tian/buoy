@@ -23,6 +23,7 @@
             <Button x:Name="GeneralTab" Classes="segment" Content="通用" Click="TabButton_Click" Tag="General" />
             <Button x:Name="AppearanceTab" Classes="segment" Content="外观" Click="TabButton_Click" Tag="Appearance" />
             <Button x:Name="FilterTab" Classes="segment" Content="筛选" Click="TabButton_Click" Tag="Filter" />
+            <Button x:Name="DeviceTab" Classes="segment" Content="设备" Click="TabButton_Click" Tag="Device" />
             <Button x:Name="AboutTab" Classes="segment" Content="关于" Click="TabButton_Click" Tag="About" />
           </StackPanel>
         </Border>
@@ -245,6 +246,68 @@
                     <Button Classes="action" Content="刷新" Click="FilterRefresh_Click" />
                   </StackPanel>
                 </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="DevicePage" IsVisible="False" Spacing="8">
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="9">
+                <TextBlock Classes="section-title" Text="多设备同步" />
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="在 OneDrive 等同步工具里建一个共享文件夹（例如 OneDrive/BuoySync），每台电脑都选它。只同步每日统计计数，不同步对话、日志正文、本机路径或读取进度。多设备合并显示在用量历史里，「现在」、托盘和小组件仍只统计本机。" />
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="启用多设备同步" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="刷新历史时自动写入本机快照并读取其他设备" />
+                  </StackPanel>
+                  <CheckBox x:Name="SyncEnabledBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
+                            Click="SyncEnabledBox_Click" />
+                </Grid>
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="本机名称" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" Text="显示在其他设备的设备筛选里" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <TextBox x:Name="DeviceNameBox" Width="118" Classes="field" MinHeight="28" MaxLength="48" />
+                    <Button Classes="action" Content="保存" Click="SaveDeviceName_Click" />
+                  </StackPanel>
+                </Grid>
+                <Border Classes="rule" />
+                <StackPanel Spacing="4">
+                  <TextBlock Text="同步文件夹" Foreground="{DynamicResource AppTextBrush}" />
+                  <TextBlock x:Name="SyncFolderText" Classes="muted" TextWrapping="Wrap" Text="尚未选择" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="ChooseSyncFolderButton" Classes="action" Content="选择文件夹…"
+                            Click="ChooseSyncFolderButton_Click" />
+                    <Button x:Name="OpenSyncFolderButton" Classes="action" Content="打开文件夹"
+                            Click="OpenSyncFolderButton_Click" />
+                    <Button x:Name="SyncNowButton" Classes="action" Content="立即同步"
+                            Click="SyncNowButton_Click" />
+                  </StackPanel>
+                </StackPanel>
+                <Border Classes="rule" />
+                <TextBlock x:Name="SyncStatusText" Classes="muted" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="section-title" Text="已发现设备" />
+                <TextBlock x:Name="SyncDeviceHintText" Classes="muted" TextWrapping="Wrap" />
+                <Border Classes="rule" />
+                <StackPanel x:Name="SyncDeviceList" Spacing="0" />
+                <StackPanel x:Name="RemoveSyncDevicePanel" IsVisible="False" Spacing="8">
+                  <Border Classes="rule" />
+                  <TextBlock x:Name="RemoveSyncDeviceText" Classes="muted" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <Button Classes="action" Content="取消" Click="RemoveSyncDeviceCancel_Click" />
+                    <Button Classes="primary" Content="确认移除" Click="RemoveSyncDeviceConfirm_Click" />
+                  </StackPanel>
+                </StackPanel>
               </StackPanel>
             </Border>
           </StackPanel>

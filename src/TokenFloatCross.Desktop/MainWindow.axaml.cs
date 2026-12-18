@@ -462,6 +462,11 @@ public partial class MainWindow : Window
             }
 
             UpdateHistorySummary(snapshot, error is not null);
+            if (error is null)
+            {
+                await App.RefreshUsageSyncStateAsync(snapshot);
+            }
+
             SetStatus(error is not null
                 ? error
                 : _allHistoryRows.Count == 0 && !settings.HasEnabledLiveSource

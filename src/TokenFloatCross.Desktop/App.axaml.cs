@@ -27,6 +27,17 @@ public partial class App : Application
     public static DailyUsageHistory UsageHistory { get; } = new(
         Path.Combine(SettingsStore.DataFolder, DailyUsageStore.DefaultFileName), HistoryReader);
 
+    private static readonly string LocalDeviceIdValue =
+        UsageSyncIdentity.LoadOrCreateDeviceId(SettingsStore.DataFolder);
+    private static readonly SemaphoreSlim UsageSyncGate = new(1, 1);
+    private static UsageSyncViewState? _usageSyncState;
+
+    public static string LocalDeviceId => LocalDeviceIdValue;
+
+    public static string LocalDeviceName => UsageSyncIdentity.ResolveDeviceName(Settings.DeviceName);
+
+    public static UsageSyncViewState? UsageSyncState => Volatile.Read(ref _usageSyncState);
+
     private static int _logUpdateScheduled;
 
     private static async void ScheduleLogUpdate()
@@ -106,7 +117,17 @@ public partial class App : Application
             };
             if (desktop.Args?.FirstOrDefault(IsBuoyUri) is { } startupUri)
             {
-                HandleUri(startupUri);
+                if (startupUri.Contains("settings", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 冷启动时主窗口会在启动流程末尾自动显示；设置窗口这时先弹会被主窗口压在后面。
+                    // 等主窗口显示后再打开设置，保证它出现在最前面。
+                    var tab = startupUri.Contains("device", StringComparison.OrdinalIgnoreCase) ? "Device" : null;
+                    Dispatcher.UIThread.Post(() => ShowSettings(tab), DispatcherPriority.Background);
+                }
+                else
+                {
+                    HandleUri(startupUri);
+                }
             }
 
             if (ApplicationLifetime is IActivatableLifetime activatable)
@@ -197,6 +218,7 @@ public partial class App : Application
             settings.NormalizedHistoryRetentionDays,
             force);
         SyncHistorySummary(result, reloadWidget);
+        await RefreshUsageSyncStateAsync(result.Snapshot).ConfigureAwait(false);
         return result;
     }
 
@@ -230,7 +252,95 @@ public partial class App : Application
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays);
         SyncHistorySummary(result, true);
+        await RefreshUsageSyncStateAsync(result.Snapshot).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// 将本机每日汇总写到共享文件夹，并读回所有设备。同步不可用时只保留本机视图和错误信息，
+    /// 不把共享目录的 IO 错误抛给刷新 / 历史窗口。
+    /// </summary>
+    public static async Task<UsageSyncViewState> RefreshUsageSyncStateAsync(
+        DailyUsageSnapshot? localSnapshot = null,
+        bool forceWrite = false)
+    {
+        localSnapshot ??= UsageHistory.CurrentSnapshot ?? await UsageHistory.LoadAsync().ConfigureAwait(false);
+
+        await UsageSyncGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // 设置可能在等锁期间被改过（例如刚打开 / 关闭同步），以拿到锁后的配置为准。
+            var settings = Settings;
+            var localId = LocalDeviceId;
+            var localName = LocalDeviceName;
+            var offset = (int)Math.Round(TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.Now).TotalMinutes);
+            var localView = new UsageSyncSnapshot(
+                UsageSyncFolder.SchemaVersion,
+                localId,
+                localName,
+                0,
+                localSnapshot.UpdatedAtMs,
+                offset,
+                localSnapshot.Rows);
+            var folder = settings.NormalizedUsageSyncFolder;
+            if (!settings.HasUsageSync)
+            {
+                var localOnly = new UsageSyncViewState(
+                    false, folder, localId, localName, new[] { localView }, true, null,
+                    Array.Empty<string>(), 0, 0);
+                Volatile.Write(ref _usageSyncState, localOnly);
+                return localOnly;
+            }
+
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            try
+            {
+                var snapshot = localSnapshot;
+                var syncFolder = new UsageSyncFolder(folder);
+                var result = await Task.Run(() => syncFolder.PublishAndRead(
+                    localId, localName, snapshot.Rows, offset, nowMs, forceWrite)).ConfigureAwait(false);
+                var devices = result.Read.Devices.ToList();
+                if (!devices.Any(device => device.DeviceId == localId))
+                {
+                    devices.Add(result.Local);
+                }
+
+                var state = new UsageSyncViewState(
+                    true,
+                    folder,
+                    localId,
+                    localName,
+                    devices,
+                    true,
+                    null,
+                    result.Read.Warnings,
+                    nowMs,
+                    result.Read.ScannedFiles);
+                Volatile.Write(ref _usageSyncState, state);
+                return state;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                var failed = new UsageSyncViewState(
+                    true,
+                    folder,
+                    localId,
+                    localName,
+                    new[] { localView },
+                    false,
+                    exception.Message,
+                    Array.Empty<string>(),
+                    nowMs,
+                    0);
+                Volatile.Write(ref _usageSyncState, failed);
+                Trace.WriteLine($"Buoy usage sync failed: {exception.GetType().Name}: {exception.Message}");
+                return failed;
+            }
+        }
+        finally
+        {
+            UsageSyncGate.Release();
+        }
     }
 
     /// <summary>
@@ -549,7 +659,7 @@ public partial class App : Application
     {
         if (uri is not null && uri.Contains("settings", StringComparison.OrdinalIgnoreCase))
         {
-            ShowSettings();
+            ShowSettings(uri.Contains("device", StringComparison.OrdinalIgnoreCase) ? "Device" : null);
             return;
         }
 
@@ -576,6 +686,33 @@ public partial class App : Application
                 _ = window.RefreshFromWidgetAsync();
             }
         }
+    }
+
+    /// <summary>从共享文件夹删掉一台旧设备的全部快照；不影响本机数据，也不能删除本机自己的记录。</summary>
+    public static async Task<int> ForgetUsageSyncDeviceAsync(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId) || deviceId == LocalDeviceId) return 0;
+
+        var deleted = 0;
+        await UsageSyncGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var settings = Settings;
+            if (!settings.HasUsageSync) return 0;
+            var folder = settings.NormalizedUsageSyncFolder;
+            deleted = await Task.Run(() => new UsageSyncFolder(folder).DeleteDevice(deviceId)).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Trace.WriteLine($"Buoy usage sync forget failed: {exception.GetType().Name}: {exception.Message}");
+        }
+        finally
+        {
+            UsageSyncGate.Release();
+        }
+
+        await RefreshUsageSyncStateAsync().ConfigureAwait(false);
+        return deleted;
     }
 
     public static void UpdateTrayTip(string text)
