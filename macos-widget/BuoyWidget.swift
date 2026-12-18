@@ -23,7 +23,6 @@ struct UsageSnapshot: Codable {
     let topModels: [UsageModel]
     let costUsd: Double
     let rangeLabel: String?
-    let quota: QuotaSnapshot?
     var chatgptQuota: ChatGptQuotaSnapshot? = nil
     var trendTokens: [Double]? = nil
 
@@ -39,15 +38,8 @@ struct UsageSnapshot: Codable {
         hasError: false,
         topModels: [],
         costUsd: 0,
-        rangeLabel: nil,
-        quota: nil
+        rangeLabel: nil
     )
-}
-
-struct QuotaModelSnapshot: Codable {
-    let model: String
-    let label: String?
-    let remainingFraction: Double?
 }
 
 struct ChatGptWindowSnapshot: Codable {
@@ -62,16 +54,6 @@ struct ChatGptQuotaSnapshot: Codable {
     let primaryWindow: ChatGptWindowSnapshot?
     let secondaryWindow: ChatGptWindowSnapshot?
     let updatedAtUnixSeconds: Int64
-}
-
-struct QuotaSnapshot: Codable {
-    let message: String
-    let planName: String?
-    let availableCredits: Double?
-    let monthlyCredits: Double?
-    let resetsAtUnixSeconds: Int64?
-    let updatedAtUnixSeconds: Int64
-    let models: [QuotaModelSnapshot]
 }
 
 struct UsageEntry: TimelineEntry {
@@ -96,8 +78,7 @@ struct UsageProvider: TimelineProvider {
                 UsageModel(model: "deepseek-v3.2", tokens: 34_848, requests: 10, share: 0.27, costUsd: 3.44)
             ],
             costUsd: 12.34,
-            rangeLabel: "今日",
-            quota: nil
+            rangeLabel: "今日"
         ))
     }
 
@@ -357,67 +338,6 @@ struct UsageWidgetView: View {
     }
 }
 
-struct QuotaEntry: TimelineEntry {
-    let date: Date
-    let snapshot: UsageSnapshot
-    var fromCache: Bool = false
-}
-
-struct QuotaProvider: TimelineProvider {
-    func placeholder(in context: Context) -> QuotaEntry {
-        QuotaEntry(date: Date(), snapshot: .quotaPreview)
-    }
-
-    func getSnapshot(in context: Context, completion: @escaping (QuotaEntry) -> Void) {
-        loadBuoySnapshot { snapshot, fromCache in
-            completion(QuotaEntry(date: Date(), snapshot: snapshot, fromCache: fromCache))
-        }
-    }
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<QuotaEntry>) -> Void) {
-        loadBuoySnapshot { snapshot, fromCache in
-            let now = Date()
-            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
-            completion(Timeline(entries: [QuotaEntry(date: now, snapshot: snapshot, fromCache: fromCache)], policy: .after(nextRefresh)))
-        }
-    }
-}
-
-extension UsageSnapshot {
-    static let quotaPreview = UsageSnapshot(
-        totalTokens: 0,
-        requestCount: 0,
-        averageRpm: 0,
-        averageTpm: 0,
-        updatedAtUnixSeconds: Int64(Date().timeIntervalSince1970),
-        isConfigured: true,
-        hasError: false,
-        topModels: [],
-        costUsd: 0,
-        rangeLabel: "今日",
-        quota: QuotaSnapshot(
-            message: "",
-            planName: "Pro",
-            availableCredits: 120,
-            monthlyCredits: 250,
-            resetsAtUnixSeconds: Int64(Date().timeIntervalSince1970) + 5400,
-            updatedAtUnixSeconds: Int64(Date().timeIntervalSince1970),
-            models: [
-                QuotaModelSnapshot(model: "gemini-3-pro", label: "Gemini 3 Pro", remainingFraction: 0.72),
-                QuotaModelSnapshot(model: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", remainingFraction: 0.41),
-                QuotaModelSnapshot(model: "gpt-5", label: "GPT-5", remainingFraction: 0.18)
-            ]))
-}
-
-struct QuotaGroupSnapshot: Identifiable {
-    let title: String
-    let shortTitle: String
-    let modelCount: Int
-    let fraction: Double
-
-    var id: String { title }
-}
-
 enum QuotaText {
     static func percent(_ fraction: Double) -> String {
         "\(Int((max(0, min(1, fraction)) * 100).rounded()))%"
@@ -558,175 +478,6 @@ struct UsageSparkline: View {
     }
 }
 
-struct QuotaWidgetView: View {
-    let entry: QuotaEntry
-    @Environment(\.widgetFamily) private var family
-
-    private var quota: QuotaSnapshot? { entry.snapshot.quota }
-
-    private var groups: [QuotaGroupSnapshot] {
-        // 已下线模型（如 gemini-4-argon-disabled）的 remainingFraction 恒为 0，
-        // 主程序修复前的缓存文件里可能还留着，这里一并剔除。
-        let models = (quota?.models ?? []).filter { !$0.model.lowercased().hasSuffix("-disabled") }
-        let gemini = models.filter { $0.model.lowercased().hasPrefix("gemini") }
-        let others = models.filter {
-            let name = $0.model.lowercased()
-            return name.hasPrefix("claude") || name.hasPrefix("gpt")
-        }
-
-        var result: [QuotaGroupSnapshot] = []
-        if let fraction = worstFraction(gemini) {
-            result.append(QuotaGroupSnapshot(title: "Gemini 模型", shortTitle: "Gemini", modelCount: gemini.count, fraction: fraction))
-        }
-        if let fraction = worstFraction(others) {
-            result.append(QuotaGroupSnapshot(title: "Claude 和 GPT 模型", shortTitle: "Claude · GPT", modelCount: others.count, fraction: fraction))
-        }
-        if result.isEmpty, let fraction = worstFraction(models) {
-            result.append(QuotaGroupSnapshot(title: "剩余额度", shortTitle: "剩余", modelCount: models.count, fraction: fraction))
-        }
-        return result
-    }
-
-    var body: some View {
-        Group {
-            if family == .systemMedium {
-                medium
-            } else {
-                small
-            }
-        }
-        .widgetCard()
-    }
-
-    private var small: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("配额")
-                    .font(.system(size: 10, weight: .semibold))
-                Spacer(minLength: 4)
-                Text(quota?.planName ?? "Antigravity")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 6)
-
-            if groups.isEmpty {
-                Text(statusText)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                Spacer(minLength: 0)
-            } else {
-                // 单环：取所有模型里最紧的一档。
-                VStack(spacing: 6) {
-                    QuotaRing(fraction: tightestFraction, size: 52, lineWidth: 6, fontSize: 13)
-                    Text("各模型最低")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .frame(maxWidth: .infinity)
-
-                Spacer(minLength: 4)
-
-                if !footerText.isEmpty {
-                    Text(footerText)
-                        .font(.system(size: 8))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var medium: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Antigravity 配额")
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer(minLength: 6)
-                Text(headerDetailText)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-
-            if groups.isEmpty {
-                Text(statusText)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            } else {
-                VStack(spacing: 13) {
-                    ForEach(Array(groups.prefix(2))) { group in
-                        VStack(spacing: 5) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(group.title)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                Spacer(minLength: 8)
-                                Text(QuotaText.percent(group.fraction))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .monospacedDigit()
-                            }
-                            SegmentedBar(fraction: group.fraction, height: 9)
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var tightestFraction: Double {
-        groups.map { $0.fraction }.min() ?? 0
-    }
-
-    private func worstFraction(_ models: [QuotaModelSnapshot]) -> Double? {
-        models.compactMap { $0.remainingFraction }.min()
-    }
-
-    private var headerDetailText: String {
-        var parts: [String] = []
-        if let plan = quota?.planName, !plan.isEmpty {
-            parts.append(plan)
-        }
-        let reset = QuotaText.reset(quota?.resetsAtUnixSeconds)
-        if !reset.isEmpty {
-            parts.append(reset)
-        }
-        if entry.fromCache {
-            parts.append("缓存")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var footerText: String {
-        if entry.fromCache {
-            let time = QuotaText.time(quota?.updatedAtUnixSeconds)
-            return time.isEmpty ? "缓存数据" : "缓存 \(time)"
-        }
-        return QuotaText.reset(quota?.resetsAtUnixSeconds)
-    }
-
-    private var statusText: String {
-        guard let quota else { return "在 Buoy 设置里启用本地 Antigravity" }
-        if quota.models.isEmpty {
-            return quota.message.isEmpty ? "还没有读到配额" : quota.message
-        }
-        return quota.message
-    }
-}
-
 struct ChatGptEntry: TimelineEntry {
     let date: Date
     let snapshot: UsageSnapshot
@@ -765,7 +516,6 @@ extension UsageSnapshot {
         topModels: [],
         costUsd: 0,
         rangeLabel: "今日",
-        quota: nil,
         chatgptQuota: ChatGptQuotaSnapshot(
             message: "",
             planName: "Plus",
@@ -807,7 +557,7 @@ struct ChatGptWidgetView: View {
         return "当前"
     }
 
-    /// wham/usage 给的是已用百分比，小组件跟 Antigravity 一样展示剩余比例。
+    /// wham/usage 给的是已用百分比，小组件按剩余比例展示。
     private func remainingFraction(_ window: ChatGptWindowSnapshot?) -> Double {
         let used = max(0, min(100, window?.usedPercent ?? 0))
         return (100 - used) / 100
@@ -964,21 +714,6 @@ struct BuoyChatGptWidget: Widget {
     }
 }
 
-struct BuoyQuotaWidget: Widget {
-    let kind = "BuoyQuotaWidget"
-
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: QuotaProvider()) { entry in
-            QuotaWidgetView(entry: entry)
-                .widgetURL(URL(string: "buoy://quota"))
-        }
-        .configurationDisplayName("Buoy 配额")
-        .description("查看 Antigravity 各模型剩余配额。")
-        .supportedFamilies([.systemSmall, .systemMedium])
-        .contentMarginsDisabled()
-    }
-}
-
 struct BuoyUsageWidget: Widget {
     let kind = "BuoyUsageWidget"
 
@@ -999,7 +734,6 @@ struct BuoyUsageWidget: Widget {
 struct BuoyWidgetBundle: WidgetBundle {
     var body: some Widget {
         BuoyUsageWidget()
-        BuoyQuotaWidget()
         BuoyChatGptWidget()
     }
 }

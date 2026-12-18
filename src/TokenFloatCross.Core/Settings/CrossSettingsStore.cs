@@ -15,7 +15,6 @@ public sealed record CrossAppSettings(
     int RefreshIntervalSeconds = 30,
     bool RefreshOnlyWhenVisible = false,
     bool KeepWindowOnTop = false,
-    bool AntigravityUsageEnabled = false,
     bool AutoUpdateCheck = true,
     string ManifestUrl = "https://github.com/Dream-Tian/buoy/releases/latest/download/update-manifest.json",
     DateTimeOffset? UpdateLastCheckedUtc = null,
@@ -118,14 +117,6 @@ public sealed class CrossSettingsStore
             }
 
             var settings = FromStored(stored);
-            if (!json.Contains("\"AntigravityUsageEnabled\"", StringComparison.Ordinal))
-            {
-                var imported = ImportTokenFloatSettings();
-                if (imported is not null)
-                {
-                    settings = settings with { AntigravityUsageEnabled = imported.AntigravityUsageEnabled };
-                }
-            }
             if (!settings.IsNewApiConfigured)
             {
                 var imported = ImportTokenFloatSettings();
@@ -156,7 +147,6 @@ public sealed class CrossSettingsStore
             RefreshIntervalSeconds = settings.NormalizedRefreshSeconds,
             RefreshOnlyWhenVisible = settings.RefreshOnlyWhenVisible,
             KeepWindowOnTop = settings.KeepWindowOnTop,
-            AntigravityUsageEnabled = settings.AntigravityUsageEnabled,
             AutoUpdateCheck = settings.AutoUpdateCheck,
             ManifestUrl = settings.ManifestUrl.Trim(),
             UpdateLastCheckedUtc = settings.UpdateLastCheckedUtc,
@@ -330,7 +320,6 @@ public sealed class CrossSettingsStore
         stored.RefreshIntervalSeconds is 10 or 30 or 60 or 300 ? stored.RefreshIntervalSeconds : 30,
         stored.RefreshOnlyWhenVisible,
         stored.KeepWindowOnTop,
-        stored.AntigravityUsageEnabled,
         stored.AutoUpdateCheck,
         NormalizeManifestUrl(stored.ManifestUrl),
         stored.UpdateLastCheckedUtc,
@@ -368,8 +357,6 @@ public sealed class CrossSettingsStore
         public bool RefreshOnlyWhenVisible { get; set; }
 
         public bool KeepWindowOnTop { get; set; }
-
-        public bool AntigravityUsageEnabled { get; set; }
 
         public bool AutoUpdateCheck { get; set; } = true;
 

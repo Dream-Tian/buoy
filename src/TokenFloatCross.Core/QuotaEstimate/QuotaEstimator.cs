@@ -95,6 +95,29 @@ public sealed class QuotaEstimator
 
             var usedMicro = ledger.CPlus(startMs, nowMs);
             var estimatedCap = classResult?.Cap;
+            if (classResult is { Cap.CapUsd: { } capUsd })
+            {
+                // 当前实例的下界是硬约束：K ≥ 100·C/(p+q)。加权投票在窗口刚用时
+                // 可能被旧窗口的上界压过（新窗口 1% 的权重只有 0.05，旧 7d 窗口还能
+                // 投 0.46），于是把周限报得比 5h 还小。冲突时只报当前下界，不报
+                // 已被它否定的旧 cap；等新窗口的证据足够多，正常投票会接管。
+                var currentFloor = classResult.Instances
+                    .Where(item => Math.Abs(item.R - resetMs) <= EstimateLimits.InstanceJoinMs)
+                    .Select(item => item.Lo / 1_000_000d)
+                    .DefaultIfEmpty(0)
+                    .Max();
+                if (currentFloor > capUsd)
+                {
+                    estimatedCap = estimatedCap! with
+                    {
+                        CapUsd = null,
+                        LowUsd = currentFloor,
+                        HighUsd = null,
+                        AtLeast = true
+                    };
+                }
+            }
+
             result.Add(new QuotaWindowEstimate(
                 current.SourceId,
                 current.WindowMinutes,
@@ -172,7 +195,8 @@ public sealed class QuotaEstimator
             var cap = CapVote.Estimate(intervals, nowMs, CapVote.HalfLifeMs(group.Key.WindowMinutes));
             result[group.Key] = new ClassResult(
                 CapEstimateToUsd(group.Key, cap),
-                items.Max(item => item.ObservedMs));
+                items.Max(item => item.ObservedMs),
+                intervals);
         }
 
         return result;
@@ -421,7 +445,10 @@ public sealed class QuotaEstimator
 
     private readonly record struct ClassKey(string Source, int WindowMinutes, string? Plan);
 
-    private sealed record ClassResult(QuotaCapEstimate Cap, long LastObservedMs);
+    private sealed record ClassResult(
+        QuotaCapEstimate Cap,
+        long LastObservedMs,
+        IReadOnlyList<InstanceInterval> Instances);
 
     // ------------------------------------------------------------------
     // 分钟桶 spend（micro-USD）；C⁻ = 完整落在区间内的分钟，C⁺ = 与区间相交的分钟。

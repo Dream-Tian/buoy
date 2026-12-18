@@ -7,6 +7,7 @@ public sealed class QuotaEstimateTests
 {
     private const long Minute = 60_000;
     private const long Hour = 3_600_000;
+    private const long Day = 24 * Hour;
 
     // 12:00 UTC；下面所有窗口时间都相对于它。
     private static readonly long Now =
@@ -158,6 +159,38 @@ public sealed class QuotaEstimateTests
         Assert.Equal(EstimateConfidence.Low, row.Confidence);
         Assert.True(row.AtLeast);
         Assert.Equal(1, row.Windows);
+    }
+
+    [Fact]
+    public void A_current_lower_bound_replaces_an_older_cap_the_weighted_vote_would_keep()
+    {
+        // 旧 7d 窗口 50% 时本机花了 $3 → 区间约 $5.88–6.12；新 7d 窗口才 1%、
+        // 花了 $0.4 → 当前下界 $20。旧的窄区间仍有 0.45 权重，新窗口只有 0.05。
+        var oldReset = Now - Day;
+        var oldStart = oldReset - 7 * Day;
+        var oldSpendAt = oldStart + Hour;
+        var oldObservedAt = oldSpendAt + 5 * Minute;
+        var newReset = Now + Day;
+        var newSpendAt = Now - Hour;
+        var oldObservation = Obs(10080, 50, oldReset, oldObservedAt);
+        var newObservation = Obs(10080, 1, newReset, Now);
+        var responses = new[]
+        {
+            Priced("old", oldSpendAt, 300_000),     // $3
+            Priced("current", newSpendAt, 40_000)   // $0.4
+        };
+
+        var row = Assert.Single(new QuotaEstimator().Estimate(
+            new[] { oldObservation, newObservation }, responses, Now, currentWindows: [newObservation]));
+
+        Assert.Equal(1, row.UsedPercent);
+        Assert.Equal(0.4, row.UsedUsd, 6);
+        Assert.Null(row.CapUsd);
+        Assert.Null(row.HighUsd);
+        Assert.Equal(20, row.LowUsd!.Value, 6);
+        Assert.Equal(EstimateConfidence.Low, row.Confidence);
+        Assert.True(row.AtLeast);
+        Assert.Equal(2, row.Windows);
     }
 
     private static LiveQuotaObservation Obs(int minutes, double percent, long resetAt, long observedAt) =>

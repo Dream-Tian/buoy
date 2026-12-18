@@ -176,11 +176,6 @@ internal sealed record WidgetModelUsage(
     double Share,
     double CostUsd);
 
-internal sealed record WidgetQuotaModel(
-    string Model,
-    string? Label,
-    double? RemainingFraction);
-
 internal sealed record WidgetChatGptWindow(
     double? UsedPercent,
     long? WindowSeconds,
@@ -193,15 +188,6 @@ internal sealed record WidgetChatGptQuotaSnapshot(
     WidgetChatGptWindow? SecondaryWindow,
     long UpdatedAtUnixSeconds);
 
-internal sealed record WidgetQuotaSnapshot(
-    string Message,
-    string? PlanName,
-    double? AvailableCredits,
-    double? MonthlyCredits,
-    long? ResetsAtUnixSeconds,
-    long UpdatedAtUnixSeconds,
-    IReadOnlyList<WidgetQuotaModel> Models);
-
 internal sealed record WidgetUsageSnapshot(
     long TotalTokens,
     long RequestCount,
@@ -213,7 +199,6 @@ internal sealed record WidgetUsageSnapshot(
     IReadOnlyList<WidgetModelUsage> TopModels,
     double CostUsd,
     string RangeLabel,
-    WidgetQuotaSnapshot? Quota = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("chatgptQuota")]
     WidgetChatGptQuotaSnapshot? ChatGptQuota = null,
     IReadOnlyList<double>? TrendTokens = null);

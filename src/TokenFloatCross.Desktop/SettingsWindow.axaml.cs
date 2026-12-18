@@ -12,7 +12,6 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Buoy.History;
 using Buoy.NewApi;
-using Buoy.Platform;
 using Buoy.Settings;
 using Buoy.Usage;
 
@@ -21,7 +20,6 @@ namespace Buoy;
 public partial class SettingsWindow : Window
 {
     private readonly NewApiClient _client = new();
-    private readonly AntigravityQuotaClient _quotaClient = new();
     private readonly MainWindow? _mainWindow;
     private bool _loading = true;
 
@@ -59,7 +57,6 @@ public partial class SettingsWindow : Window
         TokenBox.Text = settings.NewApiAccessToken;
         UserIdBox.Text = settings.NewApiUserId > 0 ? settings.NewApiUserId.ToString() : string.Empty;
         NewApiBox.IsChecked = settings.NewApiUsageEnabled;
-        AntigravityBox.IsChecked = settings.AntigravityUsageEnabled;
         WorkBuddyBox.IsChecked = settings.WorkBuddyUsageEnabled;
         WorkBuddyCnBox.IsChecked = settings.WorkBuddyCnUsageEnabled;
         CodexLiveBox.IsChecked = settings.CodexLiveEnabled;
@@ -300,25 +297,6 @@ public partial class SettingsWindow : Window
         StatusText.Text = "NewAPI 已保存到本机";
     }
 
-    private async void TestAntigravityButton_Click(object? sender, RoutedEventArgs e)
-    {
-        TestAntigravityButton.IsEnabled = false;
-        StatusText.Text = "正在读取 Antigravity 当前配额…";
-        try
-        {
-            var quota = await _quotaClient.ReadAsync();
-            StatusText.Text = quota.PlanName is null ? quota.Message : $"{quota.PlanName} · {quota.Message}";
-        }
-        catch (Exception exception)
-        {
-            StatusText.Text = exception.Message;
-        }
-        finally
-        {
-            TestAntigravityButton.IsEnabled = true;
-        }
-    }
-
     private void NewApiBox_Click(object? sender, RoutedEventArgs e)
     {
         var enabled = NewApiBox.IsChecked == true;
@@ -358,14 +336,6 @@ public partial class SettingsWindow : Window
         StatusText.Text = DshLiveBox.IsChecked == true
             ? "DSH 本机会话已开启，实时速度会在「现在」页显示"
             : "DSH 本机会话已关闭，实时速度不再统计 DSH";
-    }
-
-    private void SaveAntigravityButton_Click(object? sender, RoutedEventArgs e)
-    {
-        Save(App.Settings with { AntigravityUsageEnabled = AntigravityBox.IsChecked == true });
-        StatusText.Text = AntigravityBox.IsChecked == true
-            ? "Antigravity 已开启，关闭设置后会刷新"
-            : "Antigravity 已关闭，关闭设置后会刷新";
     }
 
     private void IntervalBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)

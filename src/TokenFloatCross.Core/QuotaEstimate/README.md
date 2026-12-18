@@ -67,6 +67,9 @@ var rows = new QuotaEstimator(prices).Estimate(read.QuotaObservations, read.Resp
    （High 需要 ≥2 个窄实例且支持权重 ≥1.5）；新近很窄的两个实例可把更早的偏高下限剔除（`AfterCut`）。
 6. `p=0`（或 p=100）的当前窗不会生成新的区间，但**同一 Plan/窗口类的历史 cap 照样被保留**：
    所以 0% 的新窗口仍能显示 `≈$17.70` 的估算（对应参考截图里 5h 0% 仍显示 cap 的行为）。
+7. 如果加权投票得到的 cap 低于**当前窗口自己**的有效下界 `L`（例如周限刚用到 1%，
+   新窗口权重只有 0.05，而旧窗口上界还占 0.46），Buoy 不显示这个自相矛盾的旧 cap，
+   改为只报 `≥L`（`AtLeast`）；公共的加权投票公式不变，等新窗口证据足够多时自然恢复 cap。
 
 ## 限制 / 诚实边界
 
@@ -85,4 +88,4 @@ var rows = new QuotaEstimator(prices).Estimate(read.QuotaObservations, read.Resp
 
 `tests/Buoy.Core.Tests/QuotaEstimateTests.cs`：5h 清洁窗口 cap≈$100、`p=0` 当前窗沿用同 `(plan,window)` 历史 cap、
 无证据返回全 null、加入 priced/unknown 响应后 `UsedUsd`/`UnpricedRequests` 变化、两个窄窗口 → High、
-只有下界 → `AtLeast=true`。
+只有下界 → `AtLeast=true`、旧上界压过新窗口下界时改为 `AtLeast`。

@@ -109,20 +109,6 @@
               </StackPanel>
             </Border>
 
-            <Border Classes="group" Padding="12,10">
-              <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="section-title" Text="本地 Antigravity（仅配额）" VerticalAlignment="Center" />
-                  <CheckBox x:Name="AntigravityBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" />
-                </Grid>
-                <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="不计入 Token 统计。需要 IDE 运行并登录，读取套餐名、Prompt 额度和各模型剩余比例；订阅费用不作估算。" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                  <Button x:Name="TestAntigravityButton" Classes="action" Content="测试配额" Click="TestAntigravityButton_Click" />
-                  <Button Classes="action" Content="保存并刷新" Click="SaveAntigravityButton_Click" />
-                </StackPanel>
-              </StackPanel>
-            </Border>
           </StackPanel>
 
           <StackPanel x:Name="GeneralPage" IsVisible="False">

@@ -20,12 +20,10 @@ namespace Buoy;
 public partial class MainWindow : Window
 {
     private readonly NewApiClient _client = new();
-    private readonly AntigravityQuotaClient _quotaClient = new();
     private readonly ChatGptQuotaClient _chatGptClient = new();
     private readonly QuotaEstimator _quotaEstimator = new();
     private IReadOnlyList<QuotaWindowEstimate> _chatGptQuotaEstimates = [];
 
-    private WidgetQuotaSnapshot? _widgetQuota;
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
     private readonly DispatcherTimer _liveTimer = new();
@@ -609,53 +607,10 @@ public partial class MainWindow : Window
 
     private async Task ReadQuotaAsync()
     {
-        var antigravity = await ReadAntigravityQuotaAsync();
         var chatGpt = await ReadChatGptQuotaAsync();
         _chatGptQuotaEstimates = await ReadChatGptQuotaEstimatesAsync(chatGpt);
 
         QuotaList.Children.Clear();
-        if (antigravity is { } quota)
-        {
-            for (var index = 0; index < quota.Models.Count; index++)
-            {
-                QuotaList.Children.Add(CreateQuotaRow(index + 1, quota.Models[index]));
-            }
-
-            if (quota.Models.Count == 0)
-            {
-                QuotaList.Children.Add(new TextBlock
-                {
-                    Text = "还没有读到模型配额",
-                    FontSize = 11,
-                    Foreground = Brush("AppMutedBrush"),
-                    Margin = new Thickness(0, 12, 0, 5)
-                });
-            }
-
-            // 模型环之外的两个月度额度池（接口只有月度口径，没有周限）。
-            var creditParts = new List<string>();
-            if (quota.AvailableCredits is { } prompt && quota.MonthlyCredits is { } monthlyPrompt)
-            {
-                creditParts.Add($"Prompt 额度 {prompt:0}/{monthlyPrompt:0}");
-            }
-
-            if (quota.AvailableFlowCredits is { } flow && quota.MonthlyFlowCredits is { } monthlyFlow)
-            {
-                creditParts.Add($"Flow 额度 {flow:0}/{monthlyFlow:0}");
-            }
-
-            if (creditParts.Count > 0)
-            {
-                QuotaList.Children.Add(new TextBlock
-                {
-                    Text = string.Join(" · ", creditParts),
-                    FontSize = 10,
-                    Foreground = Brush("AppMutedBrush"),
-                    Margin = new Thickness(0, 8, 0, 2)
-                });
-            }
-        }
-
         if (chatGpt is { } chatQuota)
         {
             QuotaList.Children.Add(new TextBlock
@@ -664,7 +619,7 @@ public partial class MainWindow : Window
                 FontSize = 11,
                 FontWeight = FontWeight.Normal,
                 Foreground = Brush("AppTextBrush"),
-                Margin = new Thickness(0, antigravity is null ? 0 : 14, 0, 2)
+                Margin = new Thickness(0, 0, 0, 2)
             });
             if (chatQuota.Primary is null && chatQuota.Secondary is null)
             {
@@ -698,11 +653,11 @@ public partial class MainWindow : Window
             }
         }
 
-        if (antigravity is null && chatGpt is null)
+        if (chatGpt is null)
         {
             QuotaList.Children.Add(new TextBlock
             {
-                Text = "在设置里启用本地 Antigravity 即可读取配额；检测到 Codex 的 ChatGPT 官方登录时会自动显示 ChatGPT 额度。",
+                Text = "检测到 Codex 的 ChatGPT 官方登录时会自动显示 ChatGPT 额度。",
                 FontSize = 11,
                 Foreground = Brush("AppMutedBrush"),
                 Margin = new Thickness(0, 12, 0, 5),
@@ -710,8 +665,8 @@ public partial class MainWindow : Window
             });
         }
 
-        QuotaPageSummary.Text = JoinSummary(antigravity, chatGpt);
-        QuotaStatus.Text = antigravity?.Message ?? chatGpt?.Message ?? "剩余比例";
+        QuotaPageSummary.Text = JoinSummary(chatGpt);
+        QuotaStatus.Text = chatGpt?.Message ?? "已用百分比";
         if (_events.Count == 0)
         {
             SetStatus(QuotaStatus.Text);
@@ -720,28 +675,9 @@ public partial class MainWindow : Window
         PublishWidgetSnapshot();
     }
 
-    private static string JoinSummary(AntigravityQuotaSnapshot? antigravity, ChatGptQuotaSnapshot? chatGpt)
+    private static string JoinSummary(ChatGptQuotaSnapshot? chatGpt)
     {
         var parts = new List<string>();
-        if (antigravity is { } quota)
-        {
-            var resetsAt = quota.ResetsAt is { } reset ? $"重置 {reset.LocalDateTime:HH:mm}" : null;
-            if (quota.Models.Count > 0)
-            {
-                parts.Add($"{quota.Models.Count} 个模型");
-            }
-
-            if (quota.PlanName is { } plan)
-            {
-                parts.Add(plan);
-            }
-
-            if (resetsAt is { } value)
-            {
-                parts.Add(value);
-            }
-        }
-
         if (chatGpt is { } chat && (chat.Primary is not null || chat.Secondary is not null))
         {
             if (chat.PlanName is { } plan)
@@ -762,29 +698,6 @@ public partial class MainWindow : Window
         }
 
         return string.Join(" · ", parts);
-    }
-
-    /// <summary>返回 null 表示没有启用 Antigravity 配额读取。</summary>
-    private async Task<AntigravityQuotaSnapshot?> ReadAntigravityQuotaAsync()
-    {
-        if (!App.Settings.AntigravityUsageEnabled)
-        {
-            _widgetQuota = null;
-            return null;
-        }
-
-        var quota = await _quotaClient.ReadAsync();
-        _widgetQuota = new WidgetQuotaSnapshot(
-            quota.Message,
-            quota.PlanName,
-            (double?)quota.AvailableCredits,
-            (double?)quota.MonthlyCredits,
-            quota.ResetsAt?.ToUnixTimeSeconds(),
-            DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            quota.Models
-                .Select(item => new WidgetQuotaModel(item.Model, item.Label, (double?)item.RemainingFraction))
-                .ToArray());
-        return quota;
     }
 
     /// <summary>
@@ -1083,81 +996,6 @@ public partial class MainWindow : Window
     private static WidgetChatGptWindow? ToWidgetWindow(ChatGptQuotaWindow? window) => window is null
         ? null
         : new WidgetChatGptWindow(window.UsedPercent, window.WindowSeconds, window.ResetAtUnixSeconds);
-
-    /// <summary>
-    /// 配额行与模型用量同一套排法：左侧序号和名称，右侧剩余比例。
-    /// </summary>
-    private Control CreateQuotaRow(int rank, AntigravityModelQuota model)
-    {
-        var label = string.IsNullOrWhiteSpace(model.Label) ? model.Model : model.Label;
-        var percent = model.RemainingFraction is { } fraction ? $"{Math.Clamp(fraction, 0m, 1m):P0}" : "未知";
-        var low = model.RemainingFraction is <= 0.2m;
-        var grid = new Grid { Margin = new Thickness(0, 1) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(26)));
-        grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
-        grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-        grid.Children.Add(new TextBlock
-        {
-            Text = rank.ToString(),
-            FontSize = 13,
-            FontWeight = FontWeight.Normal,
-            Foreground = Brush(rank <= 3 ? "AppOrangeBrush" : "AppSubtleBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        var modelText = new StackPanel
-        {
-            Margin = new Thickness(4, 0, 8, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        modelText.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 12,
-            FontWeight = FontWeight.Normal,
-            Foreground = Brush("AppTextBrush"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 320
-        });
-        if (!string.IsNullOrWhiteSpace(model.Label) && !string.Equals(model.Label, model.Model, StringComparison.Ordinal))
-        {
-            modelText.Children.Add(new TextBlock
-            {
-                Text = model.Model,
-                Margin = new Thickness(0, 2, 0, 0),
-                FontSize = 10,
-                Foreground = Brush("AppMutedBrush"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 320
-            });
-        }
-
-        Grid.SetColumn(modelText, 1);
-        grid.Children.Add(modelText);
-        var value = new TextBlock
-        {
-            Text = percent,
-            FontSize = 12,
-            FontWeight = FontWeight.Normal,
-            Margin = new Thickness(0, 0, 4, 0),
-            Foreground = Brush(low ? "AppOrangeBrush" : "AppAccentBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(value, 2);
-        grid.Children.Add(value);
-
-        var row = new Border
-        {
-            Padding = new Thickness(4, 3),
-            CornerRadius = new CornerRadius(8),
-            Background = Brushes.Transparent,
-            Child = grid
-        };
-        var hover = Brush("AppAccentSoftBrush");
-        row.PointerEntered += (_, _) => row.Background = hover;
-        row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
-        return row;
-    }
 
     // ------------------------------------------------------------------
     // 「现在」页：本机会话实时速度
@@ -1671,7 +1509,6 @@ public partial class MainWindow : Window
             topModels,
             (double)(quota / QuotaPerUnit),
             label,
-            _widgetQuota,
             _widgetChatGpt,
             todayTrend));
     }
