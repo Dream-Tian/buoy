@@ -81,7 +81,7 @@ public sealed class LiveSpeedEngine {
 | 来源 | `LiveSourceFrame` | `SourceId`、`Sessions` |
 | 会话 | `LiveSessionFrame` | `Agent`、`Key`（来源、文件身份、会话 ID） |
 
-- `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`, `workbuddy`, `workbuddy-ai`, `antigravity`。
+- `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`, `workbuddy`, `workbuddy-ai`, `antigravity`, `zcode`。
   `LiveSourceInfo`（`LiveSources.Catalog`）带显示名、固定画刷键和设置页的目录提示。没有数据的来源也要给零值，
   `AverageToday` / `PeakToday` / `PeakAtMs` 为 `null`。
 - `BucketStartMs` 是 300 个 1 秒桶中最老一桶的起点（整秒 Unix ms），最后一个是 `nowMs / 1000` 所在的秒。
@@ -127,6 +127,7 @@ public sealed class LiveSpeedEngine {
 | `omp` | `PiFamilySessionParser(omp: true)` | 同 Pi，`duration` / `completedAt`，`model_usage` 旁路调用；`sessions` 根下三层及以上视为子 agent。 |
 | `codebuddy`、`workbuddy`、`workbuddy-ai` | `WorkBuddySessionParser` | 三个来源独立计数，读取 `providerData.usage` / `rawUsage`；新版 `rawUsage.model_calls` 最后一条给 measured start / first token；同 messageId 的输出项与 `model-usage` 合并。 |
 | `antigravity` | `AntigravityReader` | 只读每个会话的 SQLite 元数据，从已结束的 `PLANNER_RESPONSE` 提取用量，按响应 ID 跨库去重。模型名取自 `gen_metadata` 或 `executor_metadata`，跳过对话正文。 |
+| `zcode` | `ZCodeReader`（SQLite） | `~/.zcode/cli/db/db.sqlite`（`$ZCODE_DATA_BASE_DIR`）；读取 `session` / `model_usage`，并用最新 `message` 与运行中的 tool `part` 判断阶段。运行中的行不发响应，输入包含缓存，按数据库快照替换索引事件。 |
 | `commandcode` | `CommandCodeSessionParser` | format 3 的 session 头 + `message.meta.createdAt` 定区间；无 version 3 头的文件整份忽略。 |
 
 ### upsert 与跨文件去重
@@ -136,7 +137,8 @@ public sealed class LiveSpeedEngine {
 - 去重仍在查询层做：`SessionIndex.Read` 只保留该 key 最早一行（`rowid` 最小）的事件；文件按 mtime 升序优先入库，
   所以 fork / 复制出来的历史文件即使 emit 了重复 key 也只算原文件的一份。
 - `AgentId` 对文件来源是完整路径。OpenCode 的 `AgentId` 是 `数据库路径#session id`，同时作为它的合成“文件路径”出现在
-  `HistoryReadResult.Files` 与 `LiveSourceStatus.FileCount` 里。
+  `HistoryReadResult.Files` 与 `LiveSourceStatus.FileCount` 里。ZCode 的 `AgentId` 也是 `数据库路径#session id`，
+  但它的合成文件游标以数据库路径为单位。
 
 ## 读取、断点和缓存
 
@@ -147,8 +149,9 @@ public sealed class LiveSpeedEngine {
   `IsOmpTranscript` / `IsCommandCodeTranscript` 等）。实时只用最近两天修改的文件，返回今日或最近 30 分钟的响应。
   历史按结束时间、额度观测按观测时间筛选，时间范围左闭右开。
 - OpenCode 不在目录监听里：每次 `Sync` 比较 `opencode.db` 与 `-wal` 的长度和 mtime 签名，变了就重读 SQLite、
-  `SessionIndex.ReplaceSourceEvents` 替换它上次的全部事件。签名没变复用上一次结果；`ReadLiveAsync` 的内存缓存
-  也把这份签名当失效条件，所以数据库（含 `-wal`）变化会立刻重读。
+  `SessionIndex.ReplaceSourceEvents` 替换它上次的全部事件。ZCode 同理比较数据库和 `-wal` 的签名，替换该路径的
+  全部事件；签名没变时复用上一次结果。数据库暂时消失时已有日报保留，重新出现后按新快照替换。`ReadLiveAsync`
+  的内存缓存也把这份签名当失效条件，所以数据库（含 `-wal`）变化会立刻重读。
 - 启用 `watch: true` 时，桌面端合并一秒内的通知，调用 `ProcessChangesAsync`。
   无变更的实时帧复用快照。读取时每隔 30 秒重新核对目录，监听创建失败时缩短为 3 秒。
   打开历史和后台每 10 分钟的刷新都会主动核对文件清单。

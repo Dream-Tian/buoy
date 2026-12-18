@@ -23,9 +23,13 @@ public sealed class HistoryLogReader : IDisposable
     private string? _openCodeSignature;
     private HistoryFileCursor[] _openCodeFiles = [];
     private LiveAgent[] _openCodeAgents = [];
+    private readonly string _zcodeDbPath;
+    private string? _zcodeSignature;
+    private HistoryFileCursor[] _zcodeFiles = [];
+    private LiveAgent[] _zcodeAgents = [];
     private SessionIndex Index => _index ??= new SessionIndex(_store);
     private sealed record LiveCache(string[] Sources, long Cutoff, long Expires, LiveReadResult Result,
-        string? OpenCodeSignature = null);
+        string? OpenCodeSignature = null, string? ZCodeSignature = null);
     private sealed record Batch(HistoryFileCursor[] Files, LogCheckpoint[] States, int Candidates,
         LiveAgent[]? ExtraAgents = null)
     {
@@ -41,6 +45,7 @@ public sealed class HistoryLogReader : IDisposable
         userHome ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         userHome = Path.GetFullPath(userHome);
         _openCodeDbPath = OpenCodeReader.DefaultDatabasePath(userHome);
+        _zcodeDbPath = ZCodeReader.DefaultDatabasePath(userHome);
         string Home(string? path, string variable, string fallback)
         {
             if (string.IsNullOrWhiteSpace(path)) path = Environment.GetEnvironmentVariable(variable);
@@ -234,6 +239,9 @@ public sealed class HistoryLogReader : IDisposable
             _index = null;
             _live = null;
             _openCodeSignature = null;
+            _zcodeSignature = null;
+            _zcodeFiles = [];
+            _zcodeAgents = [];
             _store = store;
         }
         finally { _gate.Release(); }
@@ -308,6 +316,14 @@ public sealed class HistoryLogReader : IDisposable
             extraAgents = _openCodeAgents;
         }
 
+        if (sources.Contains(LiveSources.ZCode))
+        {
+            SyncZCode(rebuild, ct);
+            files.AddRange(_zcodeFiles);
+            candidateCount += _zcodeFiles.Length;
+            extraAgents = [.. extraAgents, .. _zcodeAgents];
+        }
+
         return new Batch(files.ToArray(), states.ToArray(), candidateCount, extraAgents);
     }
 
@@ -358,6 +374,84 @@ public sealed class HistoryLogReader : IDisposable
             return string.Join('|', parts);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// ZCode 一个数据库里包含所有会话：签名变化时按当前快照整体替换事件。完整的数据库只读
+    /// 快照会把从早到晚的全部行写回索引，历史不依赖上次读取位置。数据库消失后保留已生成
+    /// 的日报，恢复后再按新快照替换。
+    /// </summary>
+    private void SyncZCode(bool rebuild, CancellationToken ct)
+    {
+        var current = ZCodeStamp(_zcodeDbPath);
+        if (!rebuild && current is not null && current.Value.Signature == _zcodeSignature)
+        {
+            return;
+        }
+
+        if (current is null)
+        {
+            _zcodeSignature = null;
+            _zcodeFiles = [];
+            _zcodeAgents = [];
+            return;
+        }
+
+        var read = ZCodeReader.Read(_zcodeDbPath, ct);
+        if (!read.Readable) return;
+        _zcodeSignature = current.Value.Signature;
+        if (!read.Supported)
+        {
+            _zcodeFiles = [];
+            _zcodeAgents = [];
+            return;
+        }
+
+        var stamp = current.Value;
+        var cursor = new HistoryFileCursor(_zcodeDbPath, LiveSources.ZCode, stamp.Length, stamp.MtimeTicks);
+        Index.RemoveFile(_zcodeDbPath);
+        using (var writer = Index.CreateWriter(cursor, false))
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var response in read.Responses)
+            {
+                if (seen.Add(response.Key)) writer.AddResponse(response, stamp.Length);
+            }
+        }
+
+        Index.SaveCheckpoint(cursor, new LogCheckpoint(cursor, 0, "", 0, 0, 0, null, null, 0, 0));
+        _zcodeFiles = [cursor];
+        _zcodeAgents = read.Agents.ToArray();
+    }
+
+    private static (string Signature, long Length, long MtimeTicks)? ZCodeStamp(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return null;
+            var length = info.Length;
+            var modified = info.LastWriteTimeUtc.Ticks;
+            var parts = new List<string> { $"{length}:{modified}" };
+            foreach (var suffix in new[] { "-wal" })
+            {
+                var extra = new FileInfo(path + suffix);
+                if (extra.Exists)
+                {
+                    parts.Add($"{extra.Length}:{extra.LastWriteTimeUtc.Ticks}");
+                    length += extra.Length;
+                    modified = Math.Max(modified, extra.LastWriteTimeUtc.Ticks);
+                }
+                else parts.Add("-");
+            }
+
+            return (string.Join('|', parts), length, modified);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or NotSupportedException or System.Security.SecurityException)
         {
             return null;
         }
@@ -432,9 +526,11 @@ public sealed class HistoryLogReader : IDisposable
         var sources = SelectSources(enabledSources);
         var cutoff = Math.Min(LiveTime.LocalDayStartMs(nowMs), nowMs - LiveSpeedEngine.FallbackWindowMs);
         var openCodeSignature = sources.Contains(LiveSources.OpenCode) ? OpenCodeSignature(_openCodeDbPath) : null;
+        var zCodeSignature = sources.Contains(LiveSources.ZCode) ? ZCodeStamp(_zcodeDbPath)?.Signature : null;
         if (_live is { } cache && cache.Sources.SequenceEqual(sources) && nowMs < cache.Expires
             && cutoff >= cache.Cutoff
             && cache.OpenCodeSignature == openCodeSignature
+            && cache.ZCodeSignature == zCodeSignature
             && sources.All(s => !_directories.TryGetValue(s, out var directory) || !directory.NeedsCheck))
         {
             LastRead = new(0, 0, 0, 0, 0);
@@ -467,9 +563,10 @@ public sealed class HistoryLogReader : IDisposable
             new DateTimeOffset(batch.Files[0].MtimeTicks, TimeSpan.Zero).ToUnixTimeMilliseconds() + window + 1;
         if (batch.Candidates == batch.Files.Length)
         {
-            // OpenCode 没有文件监听：把 DB / WAL 的签名也放进缓存条件，变了就重读。
+            // OpenCode / ZCode 没有目录监听：把 DB / WAL 的签名也放进缓存条件，变了就重读。
             _live = new LiveCache(sources, cutoff, expires, result,
-                sources.Contains(LiveSources.OpenCode) ? _openCodeSignature : null);
+                sources.Contains(LiveSources.OpenCode) ? _openCodeSignature : null,
+                sources.Contains(LiveSources.ZCode) ? _zcodeSignature : null);
         }
         return result;
     }, ct);
@@ -477,7 +574,8 @@ public sealed class HistoryLogReader : IDisposable
     private bool SourceRootExists(string id) =>
         _directories.TryGetValue(id, out var directory)
             ? directory.Exists
-            : id == LiveSources.OpenCode && File.Exists(_openCodeDbPath);
+            : id == LiveSources.OpenCode ? File.Exists(_openCodeDbPath)
+            : id == LiveSources.ZCode && File.Exists(_zcodeDbPath);
 
     internal Task<DailyUsageRefreshResult> RefreshHistoryAsync(bool codex, bool dsh, int retention,
         bool force, long now, PriceTable prices, bool clear, CancellationToken ct) =>
@@ -494,6 +592,7 @@ public sealed class HistoryLogReader : IDisposable
             if (clear) Index.ClearHistory();
             var pruning = Index.ApplyRetention(retention, now);
             if (clear || pruning || force) _openCodeSignature = null;
+            if (clear || pruning || force) _zcodeSignature = null;
             var batch = Sync(sources, true, ct, rebuild: force);
             result = Index.Summarize(batch.Files, batch.Candidates, batch.Malformed, prices, retention, now,
                 force || pruning || LastRead.RebuiltFiles > 0 || LastRead.ResumedFiles > 0, ct);
@@ -505,6 +604,9 @@ public sealed class HistoryLogReader : IDisposable
     {
         _live = null;
         _openCodeSignature = null;
+        _zcodeSignature = null;
+        _zcodeFiles = [];
+        _zcodeAgents = [];
         Index.Write(Index.ClearHistory, ct);
         return true;
     }, ct);

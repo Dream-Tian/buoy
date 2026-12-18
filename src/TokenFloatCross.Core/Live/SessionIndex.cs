@@ -200,6 +200,12 @@ internal sealed partial class SessionIndex : IDisposable
         }
     }
 
+    internal void SaveCheckpoint(HistoryFileCursor file, LogCheckpoint checkpoint)
+    {
+        Execute("INSERT OR REPLACE INTO files VALUES ($0,$1)", file.Path, JsonSerializer.Serialize(checkpoint));
+        Checkpoints()[file.Path] = checkpoint;
+    }
+
     internal EventWriter CreateWriter(HistoryFileCursor file, bool resume) =>
         new(this, file, resume, _importedAt > 0 && !Checkpoints().ContainsKey(file.Path));
 

@@ -3,7 +3,7 @@
 > 2026-12-17 · Buoy 1.3.1 · 参考 Agent Speed 1.11.0 · 同日后续更新：每日汇总持久化
 > 2026-12-18 后续：主窗口移除「用量」「模型」页签，「历史」按钮移至「配额」右侧。
 > 2026-12-18 后续：主窗口各汇总与托盘提示、迷你卡片、系统小组件、模型筛选统一读取本地用量历史，
-> WorkBuddy 国内版、WorkBuddy AI 国际版和 Antigravity 已接入这套统计。
+> WorkBuddy 国内版、WorkBuddy AI 国际版、Antigravity 和 ZCode 已接入这套统计。
 
 这篇记录两部分实现：独立的「用量历史」窗口，以及 ChatGPT 5h / 7d 额度行里的
 API 等价金额和上限估算。参考仓库的完整算法在
@@ -15,8 +15,8 @@ API 等价金额和上限估算。参考仓库的完整算法在
 ### 1.1 数据从哪来
 
 - 只统计**本机会话**：Codex、DSH、Claude Code、Gemini CLI、OpenCode、Kimi Code CLI、Grok Build、
-  Pi、omp、CodeBuddy Code、Qoder CLI、Command Code、WorkBuddy、WorkBuddy AI 和 Antigravity，
-  共 15 个来源（以 `LiveSources.All` 为准）。有用量的响应计入总量，有有效起止时间的响应参与测速。
+  Pi、omp、CodeBuddy Code、Qoder CLI、Command Code、WorkBuddy、WorkBuddy AI、Antigravity 和 ZCode，
+  共 16 个来源（以 `LiveSources.All` 为准）。有用量的响应计入总量，有有效起止时间的响应参与测速。
   模型与价格表匹配时计算逐条 API 等价费用。2026-12-18 之前只有 Codex 与 DSH；本文下面写「本机会话」的地方都指当前启用的来源。
 - 窗口先加载本地日报表。实时速度、额度估算、历史共用
   `HistoryLogReader` 与 `usage-history.sqlite3`。首次打开需要建立索引，
@@ -26,6 +26,7 @@ API 等价金额和上限估算。参考仓库的完整算法在
 - 仍然复用实时页的去重与 fork / 子 agent 复制历史规则，避免同一条响应算两次。
 - 「现在」、用量历史、托盘提示、迷你卡片、系统小组件和模型筛选共用这些来源。两个 WorkBuddy 版本
   和独立的 CodeBuddy Code 各自去重。Antigravity 在桌面版、IDE 和 CLI 的会话库之间按响应 ID 去重。
+  ZCode 按会话汇总 SQLite 的 `model_usage`，`message` / `part` 只用于读取当前阶段；运行中的请求不计 token。
 
 ### 1.2 指标口径
 
@@ -81,6 +82,7 @@ API 等价金额和上限估算。参考仓库的完整算法在
 旧版 JSON 缺少逐条请求标识，迁移前已经移动或改写的日志只能按旧游标和时间估计重叠部分。
 
 文件系统通知负责发现新增记录，读取时定期核对目录。历史窗口打开时及后台每 10 分钟刷新日报。
+OpenCode 与 ZCode 的 SQLite 来源按数据库快照（含 WAL 签名）在变化时重放并整体替换索引事件。
 保留期限默认永久，收紧后会裁剪过期的本机会话用量、日志额度观测和日报。
 清空并回填只重建当前存在且已启用的本机会话日志，原始日志和迁移备份不受影响。
 详见 [索引、恢复与测试](../src/TokenFloatCross.Core/History/README.md)。

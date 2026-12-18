@@ -94,12 +94,13 @@ public static class LiveSources
     public const string WorkBuddy = "workbuddy";
     public const string WorkBuddyAi = "workbuddy-ai";
     public const string Antigravity = "antigravity";
+    public const string ZCode = "zcode";
 
     /// <summary>固定的来源顺序，UI 可以依赖它。</summary>
     public static IReadOnlyList<string> All { get; } =
     [
         Codex, Dsh, Claude, Gemini, OpenCode, Kimi, Grok, Pi, Omp, CodeBuddy, Qoder, CommandCode,
-        WorkBuddy, WorkBuddyAi, Antigravity
+        WorkBuddy, WorkBuddyAi, Antigravity, ZCode
     ];
 
     /// <summary>来源的显示名、固定配色槽和设置页的路径提示。Core 不依赖 UI，只给出资源键。</summary>
@@ -119,7 +120,8 @@ public static class LiveSources
         new(CommandCode, "Command Code", "AppBrownBrush", "~/.commandcode/projects"),
         new(WorkBuddy, "WorkBuddy", "AppCoralBrush", "国内版 · ~/.workbuddy/projects"),
         new(WorkBuddyAi, "WorkBuddy AI", "AppLiveEndBrush", "国际版 · ~/.workbuddy-ai/projects"),
-        new(Antigravity, "Antigravity", "AppOrchidBrush", "桌面版、IDE 和 CLI · ~/.gemini/antigravity*/conversations")
+        new(Antigravity, "Antigravity", "AppOrchidBrush", "桌面版、IDE 和 CLI · ~/.gemini/antigravity*/conversations"),
+        new(ZCode, "ZCode", "AppCobaltBrush", "~/.zcode/cli/db/db.sqlite（$ZCODE_DATA_BASE_DIR）")
     ];
 
     public static string DisplayName(string? sourceId)

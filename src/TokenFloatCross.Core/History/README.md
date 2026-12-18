@@ -69,7 +69,7 @@ var result = await history.RefreshAsync(
 | 字段 | 含义 |
 | --- | --- |
 | `day` | 本地日 `yyyy-MM-dd`，按响应 `EndMs` 归属 |
-| `source` | `LiveSources` 的 15 个来源 id：`codex` / `dsh` / `claude` / `gemini` / `opencode` / `kimi` / `grok` / `pi` / `omp` / `codebuddy` / `qoder` / `commandcode` / `workbuddy` / `workbuddy-ai` / `antigravity` |
+| `source` | `LiveSources` 的 16 个来源 id：`codex` / `dsh` / `claude` / `gemini` / `opencode` / `kimi` / `grok` / `pi` / `omp` / `codebuddy` / `qoder` / `commandcode` / `workbuddy` / `workbuddy-ai` / `antigravity` / `zcode` |
 | `model` | 日志给出的模型名；空串表示日志没给（`DailyUsageAggregator.UnknownModel`） |
 | `requests` | 响应条数 |
 | `input_tokens` | 输入 token 合计，含缓存读取与写入 |
@@ -168,6 +168,8 @@ var result = await history.RefreshAsync(
   数据库繁忙时保留旧的汇总，下一轮再尝试读取。
 - OpenCode 不是逐行追加的文件：`HistoryLogReader.SyncOpenCode` 每次在 `opencode.db` / `-wal` 签名变化时
   重放 SQLite，再通过 `SessionIndex.ReplaceSourceEvents` 整体替换它的旧事件；其它来源的断点与增量读取不变。
+- ZCode 同样不是逐行追加：`HistoryLogReader.SyncZCode` 在数据库与 `-wal` 签名变化时读取一份完整 SQLite
+  快照，按路径替换事件并保存一个游标。数据库消失时保留已落盘的日报，重新出现后再次按当前快照替换。
 - SQLite 成功提交后再原子替换兼容 JSON。两步之间退出或写 JSON 失败时，
   下次刷新可从数据库恢复。不要在应用运行时单独替换 JSON 来恢复数据库。
 - 保留期限按本地日裁剪本机会话事件、观测和日报。放宽期限时，仍在磁盘上的会话
