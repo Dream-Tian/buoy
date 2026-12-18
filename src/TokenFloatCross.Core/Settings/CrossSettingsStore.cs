@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Buoy.History;
+using Buoy.Live;
 
 namespace Buoy.Settings;
 
@@ -33,7 +34,8 @@ public sealed record CrossAppSettings(
     string TextColor = "",
     bool CodexLiveEnabled = true,
     bool DshLiveEnabled = true,
-    int HistoryRetentionDays = 0)
+    int HistoryRetentionDays = 0,
+    IReadOnlyList<string>? DisabledLiveSources = null)
 {
     /// <summary>地址和令牌都填了；不关心「来源」页里有没有勾选启用。</summary>
     public bool IsNewApiConfigured =>
@@ -51,7 +53,65 @@ public sealed record CrossAppSettings(
         IsNewApiActive || WorkBuddyUsageEnabled || WorkBuddyCnUsageEnabled;
 
     /// <summary>「现在」页的实时速度是否至少有一个本机会话来源。</summary>
-    public bool HasEnabledLiveSource => CodexLiveEnabled || DshLiveEnabled;
+    public bool HasEnabledLiveSource => LiveSources.All.Any(IsLiveSourceEnabled);
+
+    /// <summary>
+    /// 当前启用的实时来源。Codex / DSH 沿用原来的两个 Bool 字段，其余来源默认开启、关闭的记在
+    /// <see cref="DisabledLiveSources"/> 里；这样旧版 app-settings.json 不需要迁移。
+    /// </summary>
+    public IReadOnlyList<string> EnabledLiveSources =>
+        LiveSources.All.Where(IsLiveSourceEnabled).ToArray();
+
+    public bool IsLiveSourceEnabled(string sourceId)
+    {
+        var id = LiveSources.Normalize(sourceId);
+        if (id == LiveSources.Codex)
+        {
+            return CodexLiveEnabled;
+        }
+
+        if (id == LiveSources.Dsh)
+        {
+            return DshLiveEnabled;
+        }
+
+        return DisabledLiveSources is not { Count: > 0 } disabled
+            || !disabled.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>切换一个实时来源；返回新设置。未知来源返回原设置。</summary>
+    public CrossAppSettings WithLiveSource(string sourceId, bool enabled)
+    {
+        var id = LiveSources.Normalize(sourceId);
+        if (!LiveSources.IsKnown(id))
+        {
+            return this;
+        }
+
+        if (id == LiveSources.Codex)
+        {
+            return this with { CodexLiveEnabled = enabled };
+        }
+
+        if (id == LiveSources.Dsh)
+        {
+            return this with { DshLiveEnabled = enabled };
+        }
+
+        var disabled = (DisabledLiveSources ?? [])
+            .Select(LiveSources.Normalize)
+            .Where(item => LiveSources.IsKnown(item) && item != LiveSources.Codex && item != LiveSources.Dsh)
+            .Distinct(StringComparer.Ordinal)
+            .Where(item => item != id)
+            .ToList();
+        if (!enabled)
+        {
+            disabled.Add(id);
+        }
+
+        disabled.Sort(StringComparer.Ordinal);
+        return this with { DisabledLiveSources = disabled.Count == 0 ? null : disabled.ToArray() };
+    }
 
     /// <summary>每日汇总保留的本地日数；0 表示永久。读设置时已经归一化。</summary>
     public int NormalizedHistoryRetentionDays => DailyUsageRetention.Normalize(HistoryRetentionDays);
@@ -165,7 +225,8 @@ public sealed class CrossSettingsStore
             TextColor = settings.TextColor?.Trim() ?? string.Empty,
             CodexLiveEnabled = settings.CodexLiveEnabled,
             DshLiveEnabled = settings.DshLiveEnabled,
-            HistoryRetentionDays = settings.NormalizedHistoryRetentionDays
+            HistoryRetentionDays = settings.NormalizedHistoryRetentionDays,
+            DisabledLiveSources = NormalizeDisabledLiveSources(settings.DisabledLiveSources)
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -338,7 +399,24 @@ public sealed class CrossSettingsStore
         stored.TextColor ?? string.Empty,
         stored.CodexLiveEnabled,
         stored.DshLiveEnabled,
-        DailyUsageRetention.Normalize(stored.HistoryRetentionDays));
+        DailyUsageRetention.Normalize(stored.HistoryRetentionDays),
+        NormalizeDisabledLiveSources(stored.DisabledLiveSources));
+
+    private static string[]? NormalizeDisabledLiveSources(IReadOnlyList<string>? ids)
+    {
+        if (ids is null)
+        {
+            return null;
+        }
+
+        var cleaned = ids
+            .Select(LiveSources.Normalize)
+            .Where(item => LiveSources.IsKnown(item) && item != LiveSources.Codex && item != LiveSources.Dsh)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(item => item, StringComparer.Ordinal)
+            .ToArray();
+        return cleaned.Length == 0 ? null : cleaned;
+    }
 
     private sealed class StoredSettings
     {
@@ -395,6 +473,8 @@ public sealed class CrossSettingsStore
         public bool DshLiveEnabled { get; set; } = true;
 
         public int HistoryRetentionDays { get; set; }
+
+        public string[]? DisabledLiveSources { get; set; }
     }
 
     /// <summary>

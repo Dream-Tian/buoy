@@ -62,14 +62,23 @@ public sealed class DailyUsageHistory
         bool dshEnabled,
         int retentionDays,
         bool force = false,
+        CancellationToken ct = default) =>
+        await RefreshAsync(LiveSources.LegacySelection(codexEnabled, dshEnabled), retentionDays, force, ct)
+            .ConfigureAwait(false);
+
+    /// <param name="enabledSources">要扫描的实时来源 id（<see cref="LiveSources.All"/> 的子集）。</param>
+    /// <inheritdoc cref="RefreshAsync(bool,bool,int,bool,CancellationToken)"/>
+    public async Task<DailyUsageRefreshResult> RefreshAsync(
+        IReadOnlyCollection<string> enabledSources,
+        int retentionDays,
+        bool force = false,
         CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             return await RefreshLockedAsync(
-                codexEnabled,
-                dshEnabled,
+                enabledSources,
                 DailyUsageRetention.Normalize(retentionDays),
                 force,
                 ct).ConfigureAwait(false);
@@ -106,14 +115,22 @@ public sealed class DailyUsageHistory
         bool codexEnabled,
         bool dshEnabled,
         int retentionDays,
+        CancellationToken ct = default) =>
+        await ClearAndRefreshAsync(
+            LiveSources.LegacySelection(codexEnabled, dshEnabled), retentionDays, ct).ConfigureAwait(false);
+
+    /// <param name="enabledSources">要扫描的实时来源 id（<see cref="LiveSources.All"/> 的子集）。</param>
+    /// <inheritdoc cref="ClearAndRefreshAsync(bool,bool,int,CancellationToken)"/>
+    public async Task<DailyUsageRefreshResult> ClearAndRefreshAsync(
+        IReadOnlyCollection<string> enabledSources,
+        int retentionDays,
         CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             return await RefreshLockedAsync(
-                codexEnabled,
-                dshEnabled,
+                enabledSources,
                 DailyUsageRetention.Normalize(retentionDays),
                 force: true,
                 ct, clear: true).ConfigureAwait(false);
@@ -135,15 +152,14 @@ public sealed class DailyUsageHistory
     }
 
     private async Task<DailyUsageRefreshResult> RefreshLockedAsync(
-        bool codexEnabled,
-        bool dshEnabled,
+        IReadOnlyCollection<string> enabledSources,
         int normalizedRetention,
         bool force,
         CancellationToken ct,
         bool clear = false)
     {
         var previous = await EnsureLoadedAsync(ct).ConfigureAwait(false);
-        var result = await _reader.RefreshHistoryAsync(codexEnabled, dshEnabled, normalizedRetention,
+        var result = await _reader.RefreshHistoryAsync(enabledSources, normalizedRetention,
             force, _nowMs(), _priceTable, clear, ct).ConfigureAwait(false);
 
         // JSON 是可重建的兼容副本。事务后崩溃或导出失败时，下次刷新从 SQLite 补齐。

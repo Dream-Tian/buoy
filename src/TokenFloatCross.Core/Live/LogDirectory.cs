@@ -9,7 +9,8 @@ internal sealed record LogFile(HistoryFileCursor Cursor, long CreatedTicks);
 /// 每个来源单独监听。系统回调只记录路径，文件 I/O 在串行读取器上进行。
 /// 目录变动、通知溢出及周期兜底重新枚举，普通追加只检查发生变化的路径。
 /// </summary>
-internal sealed class LogDirectory(string source, string[] roots, Action? changed) : IDisposable
+internal sealed class LogDirectory(string source, string[] roots, Action? changed,
+    Func<string, string, bool>? accept = null) : IDisposable
 {
     private readonly Dictionary<string, FileSystemWatcher> _watchers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _pending = new(StringComparer.Ordinal);
@@ -21,15 +22,40 @@ internal sealed class LogDirectory(string source, string[] roots, Action? change
     internal bool NeedsCheck => IsDirty || changed == null || Environment.TickCount64 >= _nextScan;
     internal int Scans { get; private set; }
 
-    private bool Candidate(string path) => path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
-        || ((source is LiveSources.Codex or LiveSources.Dsh) &&
-            (path.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".jsonl.zstd", StringComparison.OrdinalIgnoreCase)));
+    private bool Candidate(string path, string? root = null)
+    {
+        var jsonl = path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase);
+        var compressed = (source is LiveSources.Codex or LiveSources.Dsh)
+            && (path.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".jsonl.zstd", StringComparison.OrdinalIgnoreCase));
+        if (!jsonl && !compressed)
+        {
+            return false;
+        }
+
+        return accept is null || (root is not null && accept(root, path));
+    }
+
+    private bool Accepted(string path) => roots.Any(root =>
+        path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+        && Candidate(path, root));
 
     private void Notify(string path)
     {
-        if (Candidate(path)) _pending[path] = 0;
-        else Interlocked.Exchange(ref _reset, 1);
+        // 通知里只知道完整路径，接受规则按每个 root 再查一次的成本太高；
+        // 只要扩展名可能相关就排队，Collect 时会用真正的 root 规则再过滤。
+        if (path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".jsonl.zstd", StringComparison.OrdinalIgnoreCase))
+        {
+            _pending[path] = 0;
+        }
+        else
+        {
+            Interlocked.Exchange(ref _reset, 1);
+        }
+
         changed?.Invoke();
     }
 
@@ -91,7 +117,7 @@ internal sealed class LogDirectory(string source, string[] roots, Action? change
                     }))
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (Candidate(path)) Stat(path);
+                        if (Candidate(path, root)) Stat(path);
                     }
                 }
                 catch (Exception e) when (IsIo(e)) { fallback = true; }
@@ -102,7 +128,7 @@ internal sealed class LogDirectory(string source, string[] roots, Action? change
         else
         {
             foreach (var path in _pending.Keys)
-                if (_pending.TryRemove(path, out _)) Stat(path);
+                if (_pending.TryRemove(path, out _) && Accepted(path)) Stat(path);
         }
         return _files.Values;
     }

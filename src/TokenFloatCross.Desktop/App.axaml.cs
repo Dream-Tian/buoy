@@ -39,7 +39,7 @@ public partial class App : Application
         try
         {
             var settings = Settings;
-            await HistoryReader.ProcessChangesAsync(settings.CodexLiveEnabled, settings.DshLiveEnabled,
+            await HistoryReader.ProcessChangesAsync(settings.EnabledLiveSources,
                 settings.WorkBuddyUsageEnabled, settings.WorkBuddyCnUsageEnabled).ConfigureAwait(false);
         }
         catch (Exception e) { Trace.WriteLine($"日志更新失败 {e.Message}"); }
@@ -51,6 +51,9 @@ public partial class App : Application
     public static bool IsExiting { get; set; }
 
     public static TimeSpan? LastRefreshDuration { get; set; }
+
+    /// <summary>ApplyTheme 把画刷整套换掉之后触发；打开着的弹层等控件可借此重新取动态材质的当前值。</summary>
+    public static event Action? ThemeApplied;
 
     public override void Initialize()
     {
@@ -168,7 +171,7 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 主窗口第一次打开后启动一次后台回填：先把现有 Codex / DSH 日志写成每日汇总，
+    /// 主窗口第一次打开后启动一次后台回填：先把现有的本机会话日志写成每日汇总，
     /// 之后每 10 分钟看看文件游标有没有变化。窗口隐藏 / 只驻留菜单栏时也会跑，这样日志被
     /// 工具清理之前历史已经落盘。只在主窗口第一次 Opened 时调用一次。
     /// </summary>
@@ -190,8 +193,7 @@ public partial class App : Application
     {
         var settings = Settings;
         return UsageHistory.RefreshAsync(
-            settings.CodexLiveEnabled,
-            settings.DshLiveEnabled,
+            settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays,
             force);
     }
@@ -214,8 +216,7 @@ public partial class App : Application
     {
         var settings = Settings;
         return UsageHistory.ClearAndRefreshAsync(
-            settings.CodexLiveEnabled,
-            settings.DshLiveEnabled,
+            settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays);
     }
 
@@ -331,6 +332,18 @@ public partial class App : Application
         if (uri is not null && uri.Contains("settings", StringComparison.OrdinalIgnoreCase))
         {
             ShowSettings();
+            return;
+        }
+
+        if (uri is not null && uri.Contains("history", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowMain();
+            if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktopHistory
+                && desktopHistory.MainWindow is MainWindow historyWindow)
+            {
+                historyWindow.ShowHistoryWindow();
+            }
+
             return;
         }
 
@@ -542,10 +555,13 @@ public partial class App : Application
         if (customBackground is null && customText is null)
         {
             ApplyDefaultTheme(effectiveDark, vibrancy, liquidGlass);
-            return;
+        }
+        else
+        {
+            ApplyCustomTheme(effectiveDark, vibrancy, customBackground, customText);
         }
 
-        ApplyCustomTheme(effectiveDark, vibrancy, customBackground, customText);
+        ThemeApplied?.Invoke();
     }
 
     private static void ApplyDefaultTheme(bool dark, bool vibrancy, bool liquidGlass)
@@ -572,6 +588,13 @@ public partial class App : Application
         SetBrush("AppOrangeBrush", dark ? "#F0B45A" : "#C26A00");
         SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
         SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
+        SetBrush("AppCyanBrush", dark ? "#6AD5EA" : "#0A7E97");
+        SetBrush("AppPinkBrush", dark ? "#F2A6C8" : "#B33670");
+        SetBrush("AppYellowBrush", dark ? "#E8CD6A" : "#8A6A00");
+        SetBrush("AppLimeBrush", dark ? "#B7D86A" : "#5B7A16");
+        SetBrush("AppIndigoBrush", dark ? "#9EA8FF" : "#3548B8");
+        SetBrush("AppTealBrush", dark ? "#5EC8B0" : "#0C7566");
+        SetBrush("AppBrownBrush", dark ? "#D2AE8C" : "#805731");
         SetBrush("AppSubtleBrush", liquidGlass
             ? (dark ? "#A0A0A8" : "#5A5A62")
             : (dark ? "#7C7C80" : "#A1A1A6"));
@@ -648,6 +671,13 @@ public partial class App : Application
         SetBrush("AppOrangeBrush", dark ? "#F0B45A" : "#C26A00");
         SetBrush("AppBlueBrush", dark ? "#6FB3E8" : "#0A6CBF");
         SetBrush("AppVioletBrush", dark ? "#C4B0F0" : "#6B4FB5");
+        SetBrush("AppCyanBrush", dark ? "#6AD5EA" : "#0A7E97");
+        SetBrush("AppPinkBrush", dark ? "#F2A6C8" : "#B33670");
+        SetBrush("AppYellowBrush", dark ? "#E8CD6A" : "#8A6A00");
+        SetBrush("AppLimeBrush", dark ? "#B7D86A" : "#5B7A16");
+        SetBrush("AppIndigoBrush", dark ? "#9EA8FF" : "#3548B8");
+        SetBrush("AppTealBrush", dark ? "#5EC8B0" : "#0C7566");
+        SetBrush("AppBrownBrush", dark ? "#D2AE8C" : "#805731");
         SetBrush("AppSubtleBrush", WithAlpha(text, 0x78));
         SetBrush("AppSegmentBrush", segment);
         SetBrush("AppSegmentTextBrush", WithAlpha(text, 0xB8));

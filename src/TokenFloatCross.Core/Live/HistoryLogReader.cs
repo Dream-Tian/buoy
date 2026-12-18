@@ -19,9 +19,15 @@ public sealed class HistoryLogReader : IDisposable
     private SessionIndex? _index;
     private bool _disposed;
     private LiveCache? _live;
+    private readonly string _openCodeDbPath;
+    private string? _openCodeSignature;
+    private HistoryFileCursor[] _openCodeFiles = [];
+    private LiveAgent[] _openCodeAgents = [];
     private SessionIndex Index => _index ??= new SessionIndex(_store);
-    private sealed record LiveCache(string[] Sources, long Cutoff, long Expires, LiveReadResult Result);
-    private sealed record Batch(HistoryFileCursor[] Files, LogCheckpoint[] States, int Candidates)
+    private sealed record LiveCache(string[] Sources, long Cutoff, long Expires, LiveReadResult Result,
+        string? OpenCodeSignature = null);
+    private sealed record Batch(HistoryFileCursor[] Files, LogCheckpoint[] States, int Candidates,
+        LiveAgent[]? ExtraAgents = null)
     {
         public long Malformed => States.Sum(s => s.MalformedFrames + s.MalformedLines);
     }
@@ -33,11 +39,21 @@ public sealed class HistoryLogReader : IDisposable
         string? userHome = null)
     {
         userHome ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        userHome = Path.GetFullPath(userHome);
+        _openCodeDbPath = OpenCodeReader.DefaultDatabasePath(userHome);
         string Home(string? path, string variable, string fallback)
         {
             if (string.IsNullOrWhiteSpace(path)) path = Environment.GetEnvironmentVariable(variable);
             return Path.GetFullPath(string.IsNullOrWhiteSpace(path) ? Path.Combine(userHome, fallback) : path);
         }
+
+        string EnvOr(string variable, string fallback)
+        {
+            var value = Environment.GetEnvironmentVariable(variable);
+            return Path.GetFullPath(string.IsNullOrWhiteSpace(value) ? fallback : value);
+        }
+
+        string Under(params string[] parts) => Path.GetFullPath(Path.Combine([userHome, .. parts]));
 
         var codex = Home(codexHome, "CODEX_HOME", ".codex");
         var dsh = Home(dshHome, "DSH_HOME", ".dsh");
@@ -45,9 +61,154 @@ public sealed class HistoryLogReader : IDisposable
         _directories[LiveSources.Codex] = new(LiveSources.Codex,
             [Path.Combine(codex, "sessions"), Path.Combine(codex, "archived_sessions")], notify);
         _directories[LiveSources.Dsh] = new(LiveSources.Dsh, [Path.Combine(dsh, "sessions")], notify);
+
+        // Claude Code 和 Claude Desktop（Code 会话）写同一个 projects 目录，靠 entrypoint 字段区分，这里合并成一个来源。
+        var claudeConfig = EnvOr("CLAUDE_CONFIG_DIR", Under(".claude"));
+        _directories[LiveSources.Claude] = new(LiveSources.Claude,
+            [Path.Combine(claudeConfig, "projects")], notify, IsAnyJsonl);
+
+        var geminiHome = Environment.GetEnvironmentVariable("GEMINI_CLI_HOME");
+        var geminiRoot = string.IsNullOrWhiteSpace(geminiHome)
+            ? Under(".gemini", "tmp")
+            : Path.Combine(Path.GetFullPath(geminiHome), ".gemini", "tmp");
+        _directories[LiveSources.Gemini] = new(LiveSources.Gemini, [geminiRoot], notify, IsGeminiTranscript);
+
+        var kimiHome = EnvOr("KIMI_CODE_HOME", Under(".kimi-code"));
+        _directories[LiveSources.Kimi] = new(LiveSources.Kimi,
+            [Path.Combine(kimiHome, "sessions")], notify, IsKimiTranscript);
+
+        var grokHome = EnvOr("GROK_HOME", Under(".grok"));
+        _directories[LiveSources.Grok] = new(LiveSources.Grok,
+            [Path.Combine(grokHome, "sessions")], notify, IsGrokTranscript);
+
+        var piAgent = EnvOr("PI_CODING_AGENT_DIR", Under(".pi", "agent"));
+        var piRoots = new List<string> { Path.Combine(piAgent, "sessions") };
+        var piCustom = Environment.GetEnvironmentVariable("PI_CODING_AGENT_SESSION_DIR");
+        if (string.IsNullOrWhiteSpace(piCustom))
+        {
+            piCustom = ReadJsonString(Path.Combine(piAgent, "settings.json"), "sessionDir");
+        }
+
+        if (!string.IsNullOrWhiteSpace(piCustom))
+        {
+            if (piCustom.StartsWith('~'))
+            {
+                piCustom = Path.Combine(userHome, piCustom.TrimStart('~', '/', '\\'));
+            }
+
+            try
+            {
+                piRoots.Add(Path.GetFullPath(piCustom));
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // 无效的自定义目录不应影响其它来源。
+            }
+        }
+
+        _directories[LiveSources.Pi] = new(LiveSources.Pi, piRoots.Distinct(StringComparer.Ordinal).ToArray(),
+            notify, IsPiTranscript);
+
+        var ompRoots = new List<string> { Under(".omp", "agent", "sessions") };
+        AddProfileRoots(ompRoots, Under(".omp", "profiles"), ["agent", "sessions"]);
+        if (OperatingSystem.IsMacOS() &&
+            Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdgData)
+        {
+            AddProfileRoots(ompRoots, Path.Combine(Path.GetFullPath(xdgData), "omp", "profiles"), ["sessions"]);
+        }
+
+        _directories[LiveSources.Omp] = new(LiveSources.Omp, ompRoots.Distinct(StringComparer.Ordinal).ToArray(),
+            notify, IsOmpTranscript);
+
+        var codeBuddy = EnvOr("CODEBUDDY_CONFIG_DIR", Under(".codebuddy"));
+        _directories[LiveSources.CodeBuddy] = new(LiveSources.CodeBuddy,
+            [Path.Combine(codeBuddy, "projects")], notify, IsAnyJsonl);
+
+        var qoder = EnvOr("QODER_CONFIG_DIR", Under(".qoder"));
+        var qoderCn = EnvOr("QODERCN_CONFIG_DIR", Under(".qoder-cn"));
+        _directories[LiveSources.Qoder] = new(LiveSources.Qoder,
+            [Path.Combine(qoder, "projects"), Path.Combine(qoderCn, "projects")], notify, IsAnyJsonl);
+
+        _directories[LiveSources.CommandCode] = new(LiveSources.CommandCode,
+            [Under(".commandcode", "projects")], notify, IsCommandCodeTranscript);
+
         foreach (var item in new[] { WorkBuddyUsageReader.International, WorkBuddyUsageReader.Domestic })
             _directories[item.HomeFolder] = new(item.HomeFolder,
                 [Path.Combine(userHome, item.HomeFolder, "projects")], notify);
+    }
+
+    private static string? ReadJsonString(string path, string property)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var info = new FileInfo(path);
+            if (info.Length > 1024 * 1024 || (info.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty(property, out var value)
+                && value.ValueKind == System.Text.Json.JsonValueKind.String
+                ? value.GetString()
+                : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static void AddProfileRoots(List<string> roots, string profiles, string[] tail)
+    {
+        try
+        {
+            if (!Directory.Exists(profiles)) return;
+            foreach (var directory in Directory.EnumerateDirectories(profiles))
+            {
+                roots.Add(Path.Combine([directory, .. tail]));
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+        }
+    }
+
+    private static string[] RelativeParts(string root, string path) =>
+        Path.GetRelativePath(root, path)
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool IsAnyJsonl(string root, string path) => true;
+
+    private static bool IsGeminiTranscript(string root, string path)
+    {
+        // <root>/<projectDir>/chats/<file> 或 <root>/<projectDir>/chats/<parent>/<file>
+        var parts = RelativeParts(root, path);
+        return parts.Length is 3 or 4 && parts[1] == "chats";
+    }
+
+    private static bool IsKimiTranscript(string root, string path)
+    {
+        var parts = RelativeParts(root, path);
+        return parts.Length == 5 && parts[2] == "agents"
+            && string.Equals(parts[4], "wire.jsonl", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsGrokTranscript(string root, string path)
+    {
+        var parts = RelativeParts(root, path);
+        return parts.Length == 3
+            && string.Equals(parts[2], "updates.jsonl", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsPiTranscript(string root, string path) => RelativeParts(root, path).Length >= 1;
+
+    private static bool IsOmpTranscript(string root, string path) => RelativeParts(root, path).Length >= 2;
+
+    private static bool IsCommandCodeTranscript(string root, string path)
+    {
+        var parts = RelativeParts(root, path);
+        return parts.Length == 2 && parts[1].Count(c => c == '.') == 1;
     }
 
     internal void Attach(DailyUsageStore store)
@@ -60,6 +221,7 @@ public sealed class HistoryLogReader : IDisposable
             _index?.Dispose();
             _index = null;
             _live = null;
+            _openCodeSignature = null;
             _store = store;
         }
         finally { _gate.Release(); }
@@ -76,8 +238,12 @@ public sealed class HistoryLogReader : IDisposable
         finally { _gate.Release(); }
     }
 
-    private static string[] Sources(bool codex, bool dsh) =>
-        LiveSources.All.Where(s => s == LiveSources.Codex ? codex : dsh).ToArray();
+    private static string[] SelectSources(IReadOnlyCollection<string>? enabled)
+    {
+        if (enabled is not { Count: > 0 }) return [];
+        var set = enabled as ISet<string> ?? new HashSet<string>(enabled, StringComparer.OrdinalIgnoreCase);
+        return LiveSources.All.Where(set.Contains).ToArray();
+    }
 
     private static string[] WorkSources(bool international, bool domestic) =>
         new[] { WorkBuddyUsageReader.International, WorkBuddyUsageReader.Domestic }
@@ -85,14 +251,19 @@ public sealed class HistoryLogReader : IDisposable
             .Select(s => s.HomeFolder).ToArray();
 
     private LogFile[] Discover(string[] sources, bool force, long sinceTicks, CancellationToken ct) =>
-        sources.SelectMany(s => _directories[s].Collect(force, ct))
+        sources.SelectMany(s => _directories.TryGetValue(s, out var directory)
+                ? directory.Collect(force, ct) : [])
             .Where(item => item.Cursor.MtimeTicks >= sinceTicks)
             .OrderBy(item => item.Cursor.MtimeTicks)
             .ThenBy(item => item.Cursor.Path, StringComparer.Ordinal).ToArray();
 
     public Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(bool codexEnabled = true,
-        bool dshEnabled = true, CancellationToken ct = default) => Run<IReadOnlyList<HistoryFileCursor>>(
-            () => Discover(Sources(codexEnabled, dshEnabled), true, 0, ct).Select(f => f.Cursor).ToArray(), ct);
+        bool dshEnabled = true, CancellationToken ct = default) =>
+        ListFilesAsync(LiveSources.LegacySelection(codexEnabled, dshEnabled), ct);
+
+    public Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(IReadOnlyCollection<string> enabledSources,
+        CancellationToken ct = default) => Run<IReadOnlyList<HistoryFileCursor>>(
+            () => Discover(SelectSources(enabledSources), true, 0, ct).Select(f => f.Cursor).ToArray(), ct);
 
     private Batch Sync(string[] sources, bool fullCheck, CancellationToken ct, long sinceTicks = 0, bool rebuild = false)
     {
@@ -113,7 +284,70 @@ public sealed class HistoryLogReader : IDisposable
 
         LastRead = new LogReadMetrics(reader.BytesRead, reader.VerificationBytes, reader.Rebuilt, reader.Resumed,
             _directories.Values.Sum(s => s.Scans) - before);
-        return new Batch(states.Select(x => x.File).ToArray(), states.ToArray(), candidates.Length);
+        var files = states.Select(x => x.File).ToList();
+        LiveAgent[] extraAgents = [];
+        var candidateCount = candidates.Length;
+        if (sources.Contains(LiveSources.OpenCode))
+        {
+            SyncOpenCode(rebuild);
+            files.AddRange(_openCodeFiles);
+            candidateCount += _openCodeFiles.Length;
+            extraAgents = _openCodeAgents;
+        }
+
+        return new Batch(files.ToArray(), states.ToArray(), candidateCount, extraAgents);
+    }
+
+    /// <summary>
+    /// OpenCode 的数据库快照和磁盘文件不同：每次变化都按当前 session_v2 / session_message 重放，
+    /// 再整体替换索引里的旧事件。签名没变时（DB/WAL 的长度 + mtime）直接复用上一次的结果。
+    /// </summary>
+    private void SyncOpenCode(bool rebuild)
+    {
+        var signature = OpenCodeSignature(_openCodeDbPath);
+        if (!rebuild && signature is not null && signature == _openCodeSignature)
+        {
+            return;
+        }
+
+        var read = signature is null
+            ? new OpenCodeReadResult([], [])
+            : OpenCodeReader.Read(_openCodeDbPath);
+        Index.ReplaceSourceEvents(_openCodeDbPath + "#", read.Responses);
+        _openCodeSignature = signature;
+        var mtimeTicks = 0L;
+        try
+        {
+            if (File.Exists(_openCodeDbPath)) mtimeTicks = File.GetLastWriteTimeUtc(_openCodeDbPath).Ticks;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        _openCodeFiles = read.Agents
+            .Select(agent => new HistoryFileCursor(agent.Id, LiveSources.OpenCode, 0, mtimeTicks))
+            .ToArray();
+        _openCodeAgents = read.Agents.ToArray();
+    }
+
+    private static string? OpenCodeSignature(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var parts = new List<string>();
+            foreach (var suffix in new[] { "", "-wal" })
+            {
+                var info = new FileInfo(path + suffix);
+                parts.Add(info.Exists ? $"{info.Length}:{info.LastWriteTimeUtc.Ticks}" : "-");
+            }
+
+            return string.Join('|', parts);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private Batch Update(string[] sources, CancellationToken ct, long sinceTicks = 0)
@@ -125,13 +359,22 @@ public sealed class HistoryLogReader : IDisposable
     }
 
     public Task<HistoryReadResult> ReadAllAsync(bool codexEnabled = true, bool dshEnabled = true,
-        CancellationToken ct = default) => ReadAsync(long.MinValue, long.MaxValue, codexEnabled, dshEnabled, ct);
+        CancellationToken ct = default) =>
+        ReadAsync(long.MinValue, long.MaxValue, LiveSources.LegacySelection(codexEnabled, dshEnabled), ct);
+
+    public Task<HistoryReadResult> ReadAllAsync(IReadOnlyCollection<string> enabledSources,
+        CancellationToken ct = default) =>
+        ReadAsync(long.MinValue, long.MaxValue, enabledSources, ct);
 
     public Task<HistoryReadResult> ReadAsync(long fromMs, long toMs, bool codexEnabled = true,
-        bool dshEnabled = true, CancellationToken ct = default) => Run(() =>
+        bool dshEnabled = true, CancellationToken ct = default) =>
+        ReadAsync(fromMs, toMs, LiveSources.LegacySelection(codexEnabled, dshEnabled), ct);
+
+    public Task<HistoryReadResult> ReadAsync(long fromMs, long toMs, IReadOnlyCollection<string> enabledSources,
+        CancellationToken ct = default) => Run(() =>
     {
         if (toMs <= fromMs) return new HistoryReadResult([], [], 0, 0, []);
-        var batch = Update(Sources(codexEnabled, dshEnabled), ct);
+        var batch = Update(SelectSources(enabledSources), ct);
         var responses = Responses(batch, fromMs, toMs);
         var observations = Index.Read<LiveQuotaObservation>(1, fromMs, toMs, batch.Files)
             .OrderBy(o => o.ObservedMs).ThenBy(o => o.SourceId, StringComparer.Ordinal)
@@ -153,22 +396,33 @@ public sealed class HistoryLogReader : IDisposable
 
     /// <summary>后台合并收到的变更。禁用的目录不参与读取。</summary>
     public Task ProcessChangesAsync(bool codex, bool dsh, bool international, bool domestic,
+        CancellationToken ct = default) =>
+        ProcessChangesAsync(LiveSources.LegacySelection(codex, dsh), international, domestic, ct);
+
+    public Task ProcessChangesAsync(IReadOnlyCollection<string> enabledSources, bool international, bool domestic,
         CancellationToken ct = default) => Run(() =>
     {
-        var sources = Sources(codex, dsh).Concat(WorkSources(international, domestic))
-            .Where(s => _directories[s].IsDirty).ToArray();
+        var sources = SelectSources(enabledSources).Concat(WorkSources(international, domestic))
+            .Where(s => _directories.TryGetValue(s, out var directory) && directory.IsDirty).ToArray();
         if (sources.Length > 0) Update(sources, ct);
         return true;
     }, ct);
 
     public Task<LiveReadResult> ReadLiveAsync(long nowMs, bool codexEnabled, bool dshEnabled,
+        CancellationToken ct = default) =>
+        ReadLiveAsync(nowMs, LiveSources.LegacySelection(codexEnabled, dshEnabled), ct);
+
+    public Task<LiveReadResult> ReadLiveAsync(long nowMs, IReadOnlyCollection<string> enabledSources,
         CancellationToken ct = default) => Run(() =>
     {
         const long window = 2 * 86_400_000L;
-        var sources = Sources(codexEnabled, dshEnabled);
+        var sources = SelectSources(enabledSources);
         var cutoff = Math.Min(LiveTime.LocalDayStartMs(nowMs), nowMs - LiveSpeedEngine.FallbackWindowMs);
+        var openCodeSignature = sources.Contains(LiveSources.OpenCode) ? OpenCodeSignature(_openCodeDbPath) : null;
         if (_live is { } cache && cache.Sources.SequenceEqual(sources) && nowMs < cache.Expires
-            && cutoff >= cache.Cutoff && sources.All(s => !_directories[s].NeedsCheck))
+            && cutoff >= cache.Cutoff
+            && cache.OpenCodeSignature == openCodeSignature
+            && sources.All(s => !_directories.TryGetValue(s, out var directory) || !directory.NeedsCheck))
         {
             LastRead = new(0, 0, 0, 0, 0);
             // 午夜后的前 30 分钟，时间窗口每帧向前滑动。只在有响应过期时裁剪内存快照。
@@ -188,29 +442,46 @@ public sealed class HistoryLogReader : IDisposable
         var since = DateTimeOffset.FromUnixTimeMilliseconds(nowMs - window).UtcTicks;
         var batch = Update(sources, ct, since);
         var responses = Responses(batch, cutoff, long.MaxValue);
-        var agents = batch.States.Select(s => s.Agent!).OrderBy(a => a.SourceId, StringComparer.Ordinal)
+        var agents = batch.States.Select(s => s.Agent!).Concat(batch.ExtraAgents ?? [])
+            .OrderBy(a => a.SourceId, StringComparer.Ordinal)
             .ThenBy(a => a.Id, StringComparer.Ordinal).ToArray();
         var status = LiveSources.All.Select(id => new LiveSourceStatus(id, sources.Contains(id),
-            _directories[id].Exists, batch.Files.Count(f => f.SourceId == id),
+            SourceRootExists(id), batch.Files.Count(f => f.SourceId == id),
             responses.Count(r => r.SourceId == id), agents.Count(a => a.SourceId == id),
             batch.States.Where(s => s.File.SourceId == id).Sum(s => s.MalformedFrames + s.MalformedLines))).ToArray();
         var result = new LiveReadResult(responses, agents, status);
         var expires = batch.Files.Length == 0 ? long.MaxValue :
             new DateTimeOffset(batch.Files[0].MtimeTicks, TimeSpan.Zero).ToUnixTimeMilliseconds() + window + 1;
-        if (batch.Candidates == batch.Files.Length) _live = new LiveCache(sources, cutoff, expires, result);
+        if (batch.Candidates == batch.Files.Length)
+        {
+            // OpenCode 没有文件监听：把 DB / WAL 的签名也放进缓存条件，变了就重读。
+            _live = new LiveCache(sources, cutoff, expires, result,
+                sources.Contains(LiveSources.OpenCode) ? _openCodeSignature : null);
+        }
         return result;
     }, ct);
 
+    private bool SourceRootExists(string id) =>
+        _directories.TryGetValue(id, out var directory)
+            ? directory.Exists
+            : id == LiveSources.OpenCode && File.Exists(_openCodeDbPath);
+
     internal Task<DailyUsageRefreshResult> RefreshHistoryAsync(bool codex, bool dsh, int retention,
+        bool force, long now, PriceTable prices, bool clear, CancellationToken ct) =>
+        RefreshHistoryAsync(LiveSources.LegacySelection(codex, dsh), retention, force, now, prices, clear, ct);
+
+    internal Task<DailyUsageRefreshResult> RefreshHistoryAsync(IReadOnlyCollection<string> enabledSources, int retention,
         bool force, long now, PriceTable prices, bool clear, CancellationToken ct) => Run(() =>
     {
+        var sources = SelectSources(enabledSources);
         _live = null;
         DailyUsageRefreshResult result = null!;
         Index.Write(() =>
         {
             if (clear) Index.ClearHistory();
             var pruning = Index.ApplyRetention(retention, now);
-            var batch = Sync(Sources(codex, dsh), true, ct, rebuild: force);
+            if (clear || pruning || force) _openCodeSignature = null;
+            var batch = Sync(sources, true, ct, rebuild: force);
             result = Index.Summarize(batch.Files, batch.Candidates, batch.Malformed, prices, retention, now,
                 force || pruning || LastRead.RebuiltFiles > 0 || LastRead.ResumedFiles > 0, ct);
         }, ct);
@@ -220,6 +491,7 @@ public sealed class HistoryLogReader : IDisposable
     internal Task ClearHistoryAsync(CancellationToken ct) => Run(() =>
     {
         _live = null;
+        _openCodeSignature = null;
         Index.Write(Index.ClearHistory, ct);
         return true;
     }, ct);

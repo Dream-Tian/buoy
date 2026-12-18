@@ -65,6 +65,15 @@ internal sealed class LogFileReader
         {
             LiveSources.Codex => new CodexSessionParser(file.Path, writer.Claim),
             LiveSources.Dsh => new DshSessionParser(file.Path, writer.Claim),
+            LiveSources.Claude => new ClaudeSessionParser(file.Path, writer.Claim),
+            LiveSources.Qoder => new ClaudeSessionParser(file.Path, writer.Claim, qoder: true),
+            LiveSources.Gemini => new GeminiSessionParser(file.Path, writer.Claim),
+            LiveSources.Kimi => new KimiSessionParser(file.Path, writer.Claim),
+            LiveSources.Grok => new GrokSessionParser(file.Path, writer.Claim),
+            LiveSources.Pi => new PiFamilySessionParser(file.Path, writer.Claim, omp: false),
+            LiveSources.Omp => new PiFamilySessionParser(file.Path, writer.Claim, omp: true),
+            LiveSources.CodeBuddy => new WorkBuddySessionParser(file.Path, writer.Claim),
+            LiveSources.CommandCode => new CommandCodeSessionParser(file.Path, writer.Claim),
             _ => null
         };
         if (previous?.Parser is { } saved) parser!.RestoreState(saved);
@@ -86,7 +95,7 @@ internal sealed class LogFileReader
                 return;
             }
 
-            parser.ApplyLine(line, response => writer.AddResponse(response, lineEnd));
+            parser.ApplyLine(line, response => writer.AddResponse(response, lineEnd, parser.UpsertsResponses));
             quota?.Apply(line, observations);
             foreach (var item in observations) writer.AddObservation(item);
             observations.Clear();

@@ -81,10 +81,84 @@ public static class LiveSources
 {
     public const string Codex = "codex";
     public const string Dsh = "dsh";
+    public const string Claude = "claude";
+    public const string Gemini = "gemini";
+    public const string OpenCode = "opencode";
+    public const string Kimi = "kimi";
+    public const string Grok = "grok";
+    public const string Pi = "pi";
+    public const string Omp = "omp";
+    public const string CodeBuddy = "codebuddy";
+    public const string Qoder = "qoder";
+    public const string CommandCode = "commandcode";
 
     /// <summary>固定的来源顺序，UI 可以依赖它。</summary>
-    public static IReadOnlyList<string> All { get; } = new[] { Codex, Dsh };
+    public static IReadOnlyList<string> All { get; } =
+    [
+        Codex, Dsh, Claude, Gemini, OpenCode, Kimi, Grok, Pi, Omp, CodeBuddy, Qoder, CommandCode
+    ];
+
+    /// <summary>来源的显示名、固定配色槽和设置页的路径提示。Core 不依赖 UI，只给出资源键。</summary>
+    public static IReadOnlyList<LiveSourceInfo> Catalog { get; } =
+    [
+        new(Codex, "Codex", "AppLiveStartBrush", "~/.codex/sessions、archived_sessions（含 .zst）"),
+        new(Dsh, "DSH（DeepSeek Harness）", "AppVioletBrush", "~/.dsh/sessions"),
+        new(Claude, "Claude Code", "AppOrangeBrush", "~/.claude/projects（含 Claude Desktop 的 Code 会话）"),
+        new(Gemini, "Gemini CLI", "AppBlueBrush", "~/.gemini/tmp/*/chats/*.jsonl"),
+        new(OpenCode, "OpenCode", "AppAccentBrush", "~/.local/share/opencode/opencode.db"),
+        new(Kimi, "Kimi Code CLI", "AppCyanBrush", "~/.kimi-code/sessions/*/*/agents/*/wire.jsonl"),
+        new(Grok, "Grok Build", "AppPinkBrush", "~/.grok/sessions/*/*/updates.jsonl"),
+        new(Pi, "Pi", "AppYellowBrush", "~/.pi/agent/sessions"),
+        new(Omp, "omp", "AppLimeBrush", "~/.omp/agent/sessions（含 profiles）"),
+        new(CodeBuddy, "CodeBuddy Code", "AppIndigoBrush", "~/.codebuddy/projects"),
+        new(Qoder, "Qoder CLI", "AppTealBrush", "~/.qoder/projects、~/.qoder-cn/projects"),
+        new(CommandCode, "Command Code", "AppBrownBrush", "~/.commandcode/projects")
+    ];
+
+    public static string DisplayName(string? sourceId)
+    {
+        var id = sourceId?.ToLowerInvariant();
+        foreach (var item in Catalog)
+        {
+            if (item.Id == id)
+            {
+                return item.DisplayName;
+            }
+        }
+
+        return sourceId ?? string.Empty;
+    }
+
+    public static string BrushKey(string? sourceId)
+    {
+        var id = sourceId?.ToLowerInvariant();
+        foreach (var item in Catalog)
+        {
+            if (item.Id == id)
+            {
+                return item.BrushKey;
+            }
+        }
+
+        return "AppMutedBrush";
+    }
+
+    /// <summary>未知 id 返回 false；设置文件的旧值和手工改坏的值都按未知处理。</summary>
+    public static bool IsKnown(string? sourceId)
+    {
+        var id = sourceId?.ToLowerInvariant();
+        return id is not null && Catalog.Any(item => item.Id == id);
+    }
+
+    /// <summary>旧版 Bool API 的语义：只包含 Codex / DSH 这两个当时的来源。</summary>
+    public static string[] LegacySelection(bool codexEnabled, bool dshEnabled) =>
+        All.Where(id => id == Codex ? codexEnabled : id == Dsh && dshEnabled).ToArray();
+
+    public static string Normalize(string? sourceId) => sourceId?.ToLowerInvariant() ?? string.Empty;
 }
+
+/// <summary>一个实时来源的展示信息。<see cref="BrushKey"/> 是 App 资源字典里的画刷键。</summary>
+public sealed record LiveSourceInfo(string Id, string DisplayName, string BrushKey, string LocationHint);
 
 /// <summary>本地日界线的唯一实现，Reader 和 UI 用同一个起点才不会差一小时。</summary>
 public static class LiveTime

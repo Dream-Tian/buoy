@@ -11,14 +11,15 @@ internal sealed partial class SessionIndex
 
     internal void ClearHistory()
     {
-        Execute("""
+        var liveSources = string.Join(",", LiveSources.All.Select((_, index) => "$" + index));
+        Execute($"""
             DELETE FROM events WHERE kind IN (0,1);
-            DELETE FROM files WHERE json_extract(checkpoint,'$.File.source') IN ('codex','dsh');
+            DELETE FROM files WHERE json_extract(checkpoint,'$.File.source') IN ({liveSources});
             DELETE FROM dirty;
             DELETE FROM legacy;
             DELETE FROM matched;
             DELETE FROM daily;
-            """);
+            """, LiveSources.All.Cast<object>().ToArray());
         Set("legacy_files", "[]");
         Set("imported_at", "0");
         Set("snapshot", JsonSerializer.Serialize(DailyUsageSnapshot.Empty()));
@@ -34,7 +35,9 @@ internal sealed partial class SessionIndex
         {
             // 放宽期限，仍存在的文件下次打开时才重建。已删除文件剩余的有效贡献继续保留。
             _checkpoints = null;
-            Execute("DELETE FROM files WHERE json_extract(checkpoint,'$.File.source') IN ('codex','dsh')");
+            var liveSources = string.Join(",", LiveSources.All.Select((_, index) => "$" + index));
+            Execute($"DELETE FROM files WHERE json_extract(checkpoint,'$.File.source') IN ({liveSources})",
+                LiveSources.All.Cast<object>().ToArray());
         }
         else
         {

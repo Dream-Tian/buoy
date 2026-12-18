@@ -60,7 +60,7 @@
       <Grid Grid.Row="1" Margin="0,8,0,0">
         <!-- 现在：实时速度表盘、曲线、活跃来源。 -->
         <Border x:Name="NowPage" Classes="card" Padding="0">
-          <Grid RowDefinitions="Auto,Auto,Auto,*">
+          <Grid RowDefinitions="Auto,Auto,*,Auto">
             <Grid Margin="14,8,14,0" ColumnDefinitions="Auto,*">
               <Grid Width="124" Height="124">
                 <controls:SpeedRing x:Name="NowRing" Width="124" Height="124"
@@ -93,11 +93,11 @@
                 </Border>
                 <TextBlock x:Name="NowActiveTitleText" Text="现在没有会话在输出" FontSize="16"
                            Foreground="{DynamicResource AppTextBrush}" TextTrimming="CharacterEllipsis" />
-                <TextBlock x:Name="NowActiveDetailText" Text="只读 Codex · DSH 本机会话" FontSize="11"
+                <TextBlock x:Name="NowActiveDetailText" Text="只读本机会话" FontSize="11"
                            Foreground="{DynamicResource AppMutedBrush}" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="NowExplainText" Text="怎么算的" FontSize="10"
                            Foreground="{DynamicResource AppBlueBrush}" Cursor="Hand"
-                           ToolTip.Tip="速度 = 输出 token ÷ 实际耗时（从发出请求到完成，含等待首字）。多个会话并行时相加；进行中的回应按近期实测速度估算，完成后校正。只读 Codex、DSH 的本机会话记录。" />
+                           ToolTip.Tip="速度 = 输出 token ÷ 实际耗时（从发出请求到完成，含等待首字）。多个会话并行时相加；进行中的回应按近期实测速度估算，完成后校正。只读本机各 agent 的会话记录。" />
               </StackPanel>
             </Grid>
 
@@ -134,13 +134,16 @@
               </Grid>
             </Grid>
 
-            <Grid Grid.Row="2" Margin="14,2,14,0" RowDefinitions="Auto,Auto">
+            <Grid Grid.Row="2" Margin="14,2,14,0" RowDefinitions="Auto,*">
               <Grid ColumnDefinitions="12,*,82,92">
                 <TextBlock Grid.Column="1" Classes="micro" Text="来源" />
                 <TextBlock Grid.Column="2" Classes="micro" Text="现在" TextAlignment="Right" />
                 <TextBlock Grid.Column="3" Classes="micro" Text="今日输出" TextAlignment="Right" />
               </Grid>
-              <StackPanel x:Name="NowSourcesPanel" Grid.Row="1" Spacing="0" />
+              <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="NowSourcesPanel" Spacing="0" />
+              </ScrollViewer>
             </Grid>
 
             <Border Grid.Row="3" Margin="14,3,14,7" Padding="0,5,0,0"

@@ -27,13 +27,14 @@
 using Buoy.History;
 using Buoy.Live;
 
-using var reader = new HistoryLogReader(watch: true);   // 默认 $CODEX_HOME|~/.codex、$DSH_HOME|~/.dsh
+using var reader = new HistoryLogReader(watch: true);   // 默认读取各 agent 的本地会话目录（见 Live README）
 var history = new DailyUsageHistory(
     Path.Combine(dataFolder, DailyUsageStore.DefaultFileName), reader);
 
 var snapshot = await history.LoadAsync();      // 只读已落盘历史
 var result = await history.RefreshAsync(
-    codexEnabled: true, dshEnabled: true, retentionDays: 0);
+    new[] { "codex", "claude", "dsh", "gemini", "opencode" }, retentionDays: 0);
+// 旧签名 RefreshAsync(codexEnabled: true, dshEnabled: true, retentionDays: 0) 仍可用，只启用 Codex / DSH。
 // result.ScannedLogs == false：文件游标没变，只列举了文件；true 表示执行了更新，实际读取字节可查 reader.LastRead
 ```
 
@@ -68,7 +69,7 @@ var result = await history.RefreshAsync(
 | 字段 | 含义 |
 | --- | --- |
 | `day` | 本地日 `yyyy-MM-dd`，按响应 `EndMs` 归属 |
-| `source` | `codex` / `dsh`（`LiveSources`） |
+| `source` | `LiveSources` 的 12 个来源 id：`codex` / `dsh` / `claude` / `gemini` / `opencode` / `kimi` / `grok` / `pi` / `omp` / `codebuddy` / `qoder` / `commandcode` |
 | `model` | 日志给出的模型名；空串表示日志没给（`DailyUsageAggregator.UnknownModel`） |
 | `requests` | 响应条数 |
 | `input_tokens` | 输入 token 合计，含缓存读取与写入 |
@@ -90,7 +91,7 @@ var result = await history.RefreshAsync(
 | 字段 | 含义 |
 | --- | --- |
 | `path` | 候选会话文件完整路径 |
-| `source` | `codex` / `dsh` |
+| `source` | `LiveSources` 的来源 id |
 | `length` | 读取时的文件长度（字节） |
 | `mtime_ticks` | 读取时的 `LastWriteTimeUtc.Ticks` |
 
@@ -162,10 +163,12 @@ var result = await history.RefreshAsync(
   或删除的日志缺乏逐请求身份，无法确定全部重叠关系，因此保留原始备份。
 - 多个文件中相同请求由首个已入库记录贡献一次。日志被删除后贡献仍在，文件改写会在事务
   内替换该路径的记录。刷新只重新聚合受影响的日期。实时页、额度估算和 WorkBuddy 查询
-  只展示启用且当前存在的来源文件。WorkBuddy 不计入 Codex / DSH 日报。
+  只展示启用且当前存在的来源文件。WorkBuddy 不计入本机会话的每日汇总。
+- OpenCode 不是逐行追加的文件：`HistoryLogReader.SyncOpenCode` 每次在 `opencode.db` / `-wal` 签名变化时
+  重放 SQLite，再通过 `SessionIndex.ReplaceSourceEvents` 整体替换它的旧事件；其它来源的断点与增量读取不变。
 - SQLite 成功提交后再原子替换兼容 JSON。两步之间退出或写 JSON 失败时，
   下次刷新可从数据库恢复。不要在应用运行时单独替换 JSON 来恢复数据库。
-- 保留期限按本地日裁剪 Codex / DSH 事件、观测和日报。放宽期限时，仍在磁盘上的会话
+- 保留期限按本地日裁剪本机会话事件、观测和日报。放宽期限时，仍在磁盘上的会话
   从头索引。清空并回填在同一事务中完成。两者均不修改原始日志、迁移备份和 WorkBuddy。
 
 ## 测试

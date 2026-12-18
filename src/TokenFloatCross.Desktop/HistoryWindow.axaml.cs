@@ -9,13 +9,14 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using Buoy.History;
+using Buoy.Live;
 
 namespace Buoy;
 
 /// <summary>
 /// 本机会话的用量历史：每日 token / 请求 / 平均速度 / API 等价费用。
 /// 数据来自本地 SQLite 索引和兼容 JSON 的每日汇总（按日 × 来源 × 模型），
-/// 由 Codex / DSH 的会话日志回填；日志被清理后仍能看到已有历史。
+/// 由各本机会话来源的日志回填；日志被清理后仍能看到已有历史。
 /// </summary>
 public partial class HistoryWindow : Window
 {
@@ -24,6 +25,7 @@ public partial class HistoryWindow : Window
     private string _chartMetric = "output";
     private int _loadVersion;
     private bool _loading;
+    private List<ComboBoxItem> _sourceItems = [];
 
     private DateOnly _rangeStartDate = DateOnly.FromDateTime(DateTime.Today);
     private DateOnly _rangeEndDate = DateOnly.FromDateTime(DateTime.Today);
@@ -44,11 +46,14 @@ public partial class HistoryWindow : Window
     {
         InitializeComponent();
         NativeMenu.SetMenu(this, App.BuildWindowMenu());
-        if (initialSource is "codex" or "dsh")
+        if (LiveSources.IsKnown(initialSource))
         {
-            _sourceKey = initialSource;
+            _sourceKey = initialSource!;
         }
 
+        BuildSourceBox();
+        ApplySourcePopupMaterial();
+        App.ThemeApplied += ApplySourcePopupMaterial;
         PointerPressed += (_, eventArgs) =>
         {
             if (eventArgs.Source is Visual source &&
@@ -66,7 +71,11 @@ public partial class HistoryWindow : Window
             await LoadAsync();
         };
         SizeChanged += (_, _) => DrawChart();
-        Closed += (_, _) => App.SyncActivationPolicySoon();
+        Closed += (_, _) =>
+        {
+            App.ThemeApplied -= ApplySourcePopupMaterial;
+            App.SyncActivationPolicySoon();
+        };
     }
 
     private void ApplyShellStyle()
@@ -89,9 +98,6 @@ public partial class HistoryWindow : Window
 
     private void UpdateButtonStates()
     {
-        SetActive(SourceAllButton, _sourceKey == "all");
-        SetActive(SourceCodexButton, _sourceKey == "codex");
-        SetActive(SourceDshButton, _sourceKey == "dsh");
         SetActive(RangeTodayButton, _rangeKey == "today");
         SetActive(RangeYesterdayButton, _rangeKey == "yesterday");
         SetActive(Range7Button, _rangeKey == "7d");
@@ -115,15 +121,48 @@ public partial class HistoryWindow : Window
         }
     }
 
-    private async void SourceButton_Click(object? sender, RoutedEventArgs e)
+    private void BuildSourceBox()
     {
-        if (sender is not Button { Tag: string tag } || tag == _sourceKey)
+        _sourceItems = [new ComboBoxItem { Content = "全部来源", Tag = "all" }];
+        foreach (var item in LiveSources.Catalog)
+        {
+            _sourceItems.Add(new ComboBoxItem
+            {
+                Content = item.Id == LiveSources.Dsh ? "DSH" : item.DisplayName,
+                Tag = item.Id
+            });
+        }
+
+        SourceBox.ItemsSource = _sourceItems;
+        foreach (var item in _sourceItems)
+        {
+            if (item.Tag is string tag && tag == _sourceKey)
+            {
+                SourceBox.SelectedItem = item;
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Fluent 的 ComboBox 下拉背景默认是实色。这里把它换成窗口卡片同样的半透明画刷；
+    /// 列表在窗口的 OverlayLayer 里，所以透出来的是窗口自己的材质而不是一个孤立的白色弹窗。
+    /// 主题切换后再换一次：App 的画刷是整只替换的，StaticResource 会停留在旧画刷上。
+    /// </summary>
+    private void ApplySourcePopupMaterial()
+    {
+        SourceBox.Resources["ComboBoxDropDownBackground"] = Brush("AppPanelBrush");
+        SourceBox.Resources["ComboBoxDropDownBorderBrush"] = Brush("AppBorderBrush");
+    }
+
+    private async void SourceBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (SourceBox.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _sourceKey)
         {
             return;
         }
 
         _sourceKey = tag;
-        UpdateButtonStates();
         await LoadAsync();
     }
 
@@ -184,8 +223,7 @@ public partial class HistoryWindow : Window
             try
             {
                 snapshot = (await App.UsageHistory.RefreshAsync(
-                    App.Settings.CodexLiveEnabled,
-                    App.Settings.DshLiveEnabled,
+                    App.Settings.EnabledLiveSources,
                     App.Settings.NormalizedHistoryRetentionDays)).Snapshot;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -308,12 +346,9 @@ public partial class HistoryWindow : Window
         RangeText.Text = _rangeStartDate == _rangeEndDate
             ? $"{_rangeStartDate:yyyy/MM/dd} · 1 天"
             : $"{_rangeStartDate:yyyy/MM/dd} – {_rangeEndDate:yyyy/MM/dd} · {days} 天";
-        ScopeNoteText.Text = _sourceKey switch
-        {
-            "codex" => "本机会话 · Codex",
-            "dsh" => "本机会话 · DSH",
-            _ => "本机会话 · Codex + DSH"
-        };
+        ScopeNoteText.Text = _sourceKey == "all"
+            ? "本机会话 · 全部来源"
+            : "本机会话 · " + LiveSources.DisplayName(_sourceKey);
     }
 
     // ------------------------------------------------------------------
@@ -468,14 +503,16 @@ public partial class HistoryWindow : Window
     private void UpdateLegend()
     {
         ChartLegend.Children.Clear();
-        if (_sourceKey is "all" or "codex")
+        if (_sourceKey == "all")
         {
-            AddLegend("Codex", "AppLiveStartBrush");
+            foreach (var id in SourcesIn(_days))
+            {
+                AddLegend(LiveSources.DisplayName(id), LiveSources.BrushKey(id));
+            }
         }
-
-        if (_sourceKey is "all" or "dsh")
+        else
         {
-            AddLegend("DSH", "AppVioletBrush");
+            AddLegend(LiveSources.DisplayName(_sourceKey), LiveSources.BrushKey(_sourceKey));
         }
     }
 
@@ -485,7 +522,8 @@ public partial class HistoryWindow : Window
         {
             Orientation = Orientation.Horizontal,
             Spacing = 4,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 12, 0)
         };
         item.Children.Add(new Ellipse
         {
@@ -534,15 +572,10 @@ public partial class HistoryWindow : Window
 
         if (_days.Count == 0 || _days.All(day => ChartValue(day) <= 0 && day.Totals.AverageSpeed is null))
         {
-            var sourceName = _sourceKey switch
-            {
-                "codex" => "Codex",
-                "dsh" => "DSH",
-                _ => "Codex / DSH"
-            };
+            var sourceName = _sourceKey == "all" ? "本机会话" : LiveSources.DisplayName(_sourceKey);
             ChartEmptyText.Text = App.Settings.HasEnabledLiveSource
                 ? $"这段时间没有 {sourceName} 的会话记录"
-                : "Codex / DSH 本机会话来源已关闭，请到设置 → 来源开启";
+                : "本机会话来源已关闭，请到设置 → 来源开启";
             ChartEmptyText.IsVisible = true;
             return;
         }
@@ -612,25 +645,26 @@ public partial class HistoryWindow : Window
 
         var step = plotWidth / _days.Count;
         var barWidth = Math.Clamp(step * 0.58, 2, 22);
+        var sourceIds = _sourceKey == "all" ? SourcesIn(_days) : new List<string> { _sourceKey };
 
         for (var index = 0; index < _days.Count; index++)
         {
             var day = _days[index];
             var x = left + (index + 0.5) * step;
             var bottomY = top + plotHeight;
-            var codexValue = ChartValue(day, "codex");
-            var dshValue = ChartValue(day, "dsh");
 
             if (_sourceKey == "all")
             {
-                bottomY = DrawBarSegment(x, bottomY, barWidth, codexValue, maxValue, plotHeight, "AppLiveStartBrush", day.Day);
-                DrawBarSegment(x, bottomY, barWidth, dshValue, maxValue, plotHeight, "AppVioletBrush", day.Day);
+                foreach (var sourceId in sourceIds)
+                {
+                    bottomY = DrawBarSegment(x, bottomY, barWidth, ChartValue(day, sourceId), maxValue,
+                        plotHeight, LiveSources.BrushKey(sourceId), day.Day);
+                }
             }
             else
             {
-                var value = _sourceKey == "codex" ? codexValue : dshValue;
-                var brushKey = _sourceKey == "codex" ? "AppLiveStartBrush" : "AppVioletBrush";
-                DrawBarSegment(x, bottomY, barWidth, value, maxValue, plotHeight, brushKey, day.Day);
+                DrawBarSegment(x, bottomY, barWidth, ChartValue(day, _sourceKey), maxValue, plotHeight,
+                    LiveSources.BrushKey(_sourceKey), day.Day);
             }
         }
 
@@ -761,6 +795,38 @@ public partial class HistoryWindow : Window
         return _chartMetric == "cost"
             ? totals.CostMicroUsd / 1_000_000d
             : totals.OutputTokens;
+    }
+
+    /// <summary>当前报告区间里出现过请求的来源，按 LiveSources.All 的固定顺序排列。</summary>
+    private static List<string> SourcesIn(IReadOnlyList<DailyUsageDay> days)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var day in days)
+        {
+            foreach (var source in day.Sources)
+            {
+                if (source.Totals.Requests > 0) set.Add(source.SourceId);
+            }
+        }
+
+        var list = set.ToList();
+        list.Sort((a, b) =>
+        {
+            var rankA = SourceRank(a);
+            var rankB = SourceRank(b);
+            return rankA != rankB ? rankA.CompareTo(rankB) : string.CompareOrdinal(a, b);
+        });
+        return list;
+    }
+
+    private static int SourceRank(string sourceId)
+    {
+        for (var index = 0; index < LiveSources.All.Count; index++)
+        {
+            if (string.Equals(LiveSources.All[index], sourceId, StringComparison.OrdinalIgnoreCase)) return index;
+        }
+
+        return int.MaxValue;
     }
 
     private string FormatAxisValue(double value) => _chartMetric == "cost"

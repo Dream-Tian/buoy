@@ -11,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Buoy.History;
+using Buoy.Live;
 using Buoy.NewApi;
 using Buoy.Settings;
 using Buoy.Usage;
@@ -59,8 +60,7 @@ public partial class SettingsWindow : Window
         NewApiBox.IsChecked = settings.NewApiUsageEnabled;
         WorkBuddyBox.IsChecked = settings.WorkBuddyUsageEnabled;
         WorkBuddyCnBox.IsChecked = settings.WorkBuddyCnUsageEnabled;
-        CodexLiveBox.IsChecked = settings.CodexLiveEnabled;
-        DshLiveBox.IsChecked = settings.DshLiveEnabled;
+        BuildLiveSourceRows();
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
         KeepOnTopBox.IsChecked = settings.KeepWindowOnTop;
         MiniModeBox.IsChecked = settings.MiniMode;
@@ -322,20 +322,68 @@ public partial class SettingsWindow : Window
             : "WorkBuddy（国内版）用量已关闭，关闭设置后会刷新";
     }
 
-    private void CodexLiveBox_Click(object? sender, RoutedEventArgs e)
+    private readonly Dictionary<string, CheckBox> _liveSourceBoxes = new(StringComparer.Ordinal);
+
+    /// <summary>来源列表按 LiveSources.Catalog 动态生成：新增一个来源只需要改 Core 的目录和解析器。</summary>
+    private void BuildLiveSourceRows()
     {
-        Save(App.Settings with { CodexLiveEnabled = CodexLiveBox.IsChecked == true });
-        StatusText.Text = CodexLiveBox.IsChecked == true
-            ? "Codex 本机会话已开启，实时速度会在「现在」页显示"
-            : "Codex 本机会话已关闭，实时速度不再统计 Codex";
+        LiveSourcesPanel.Children.Clear();
+        _liveSourceBoxes.Clear();
+        var settings = App.Settings;
+        for (var index = 0; index < LiveSources.Catalog.Count; index++)
+        {
+            var source = LiveSources.Catalog[index];
+            if (index > 0)
+            {
+                var rule = new Border();
+                rule.Classes.Add("rule");
+                LiveSourcesPanel.Children.Add(rule);
+            }
+
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            var labels = new StackPanel { Spacing = 1 };
+            labels.Children.Add(new TextBlock
+            {
+                Text = source.DisplayName,
+                FontSize = 12,
+                Foreground = Brush("AppTextBrush")
+            });
+            labels.Children.Add(new TextBlock
+            {
+                Text = source.LocationHint,
+                FontSize = 10,
+                Foreground = Brush("AppMutedBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            grid.Children.Add(labels);
+
+            var box = new CheckBox
+            {
+                IsChecked = settings.IsLiveSourceEnabled(source.Id),
+                Tag = source.Id,
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            box.Click += LiveSourceBox_Click;
+            Grid.SetColumn(box, 1);
+            grid.Children.Add(box);
+            _liveSourceBoxes[source.Id] = box;
+            LiveSourcesPanel.Children.Add(grid);
+        }
     }
 
-    private void DshLiveBox_Click(object? sender, RoutedEventArgs e)
+    private void LiveSourceBox_Click(object? sender, RoutedEventArgs e)
     {
-        Save(App.Settings with { DshLiveEnabled = DshLiveBox.IsChecked == true });
-        StatusText.Text = DshLiveBox.IsChecked == true
-            ? "DSH 本机会话已开启，实时速度会在「现在」页显示"
-            : "DSH 本机会话已关闭，实时速度不再统计 DSH";
+        if (_loading || sender is not CheckBox { Tag: string id } box)
+        {
+            return;
+        }
+
+        var enabled = box.IsChecked == true;
+        Save(App.Settings.WithLiveSource(id, enabled));
+        StatusText.Text = enabled
+            ? $"{LiveSources.DisplayName(id)} 本机会话已开启，实时速度会在「现在」页显示"
+            : $"{LiveSources.DisplayName(id)} 本机会话已关闭，实时速度不再统计它";
     }
 
     private void IntervalBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)

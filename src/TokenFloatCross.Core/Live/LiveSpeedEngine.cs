@@ -20,13 +20,16 @@ public sealed class LiveSpeedEngine
     public const int RecentCount = 3;
     public const int FallbackCount = 10;
 
-    private static readonly string[] SourceIds = { LiveSources.Codex, LiveSources.Dsh };
+    private static readonly string[] SourceIds = LiveSources.All.ToArray();
+    private static readonly Dictionary<string, int> SourceIndexById =
+        SourceIds.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index, StringComparer.Ordinal);
+    private static readonly int SourceCount = SourceIds.Length;
 
     private long _peakDayStartMs = long.MinValue;
     private double? _livePeakOutput;
     private long? _livePeakAtMs;
-    private readonly double?[] _sourceLivePeakOutput = new double?[2];
-    private readonly long?[] _sourceLivePeakAtMs = new long?[2];
+    private readonly double?[] _sourceLivePeakOutput = new double?[SourceCount];
+    private readonly long?[] _sourceLivePeakAtMs = new long?[SourceCount];
 
     /// <summary>丢掉运行期的今日峰值（切换日界线时也会自动重置）。</summary>
     public void Reset()
@@ -134,8 +137,8 @@ public sealed class LiveSpeedEngine
 
         double measuredTokens = 0;
         double estimatedTokens = 0;
-        var sourceMeasuredTokens = new double[2];
-        var sourceEstimatedTokens = new double[2];
+        var sourceMeasuredTokens = new double[SourceCount];
+        var sourceEstimatedTokens = new double[SourceCount];
 
         foreach (var sample in measured)
         {
@@ -198,8 +201,8 @@ public sealed class LiveSpeedEngine
         var seenAgents = new HashSet<string>(StringComparer.Ordinal);
         int generating = 0;
         int tools = 0;
-        var generatingBySource = new int[2];
-        var toolsBySource = new int[2];
+        var generatingBySource = new int[SourceCount];
+        var toolsBySource = new int[SourceCount];
         foreach (var agent in agents)
         {
             if (!seenAgents.Add(agent.Id))
@@ -296,9 +299,9 @@ public sealed class LiveSpeedEngine
 
         // 6) 今日汇总（按来源与总体）：所有响应（包括无效区间、未收尾）都计入用量和请求数。
         long outputToday = 0, inputToday = 0, requestsToday = 0;
-        var sourceOutputToday = new long[2];
-        var sourceInputToday = new long[2];
-        var sourceRequestsToday = new long[2];
+        var sourceOutputToday = new long[SourceCount];
+        var sourceInputToday = new long[SourceCount];
+        var sourceRequestsToday = new long[SourceCount];
         foreach (var response in todayResponses)
         {
             var output = NonNegative(response.OutputTokens);
@@ -326,11 +329,13 @@ public sealed class LiveSpeedEngine
         var dayLength = lastSecond >= dayFirstSecond ? checked((int)(lastSecond - dayFirstSecond + 1)) : 0;
         var dayBuckets = ComputeDayPeaksRaw(measuredToday, dayFirstSecond, dayLength);
         var totalMeasuredPeak = ComputeDayPeak(dayBuckets.Total, dayFirstSecond);
-        var sourceMeasuredPeaks = new (double Peak, long? At)[2];
+        var sourceMeasuredPeaks = new (double Peak, long? At)[SourceCount];
         if (dayLength > 0)
         {
-            sourceMeasuredPeaks[0] = ComputeDayPeak(dayBuckets.Codex, dayFirstSecond);
-            sourceMeasuredPeaks[1] = ComputeDayPeak(dayBuckets.Dsh, dayFirstSecond);
+            for (var i = 0; i < SourceCount; i++)
+            {
+                sourceMeasuredPeaks[i] = ComputeDayPeak(dayBuckets.Sources[i], dayFirstSecond);
+            }
         }
 
         // 7) 观察到的 live 峰值（运行期才有，重启后从实测桶里取）。用它补足「3 秒窗口之前看不到的今日峰值」。
@@ -469,11 +474,17 @@ public sealed class LiveSpeedEngine
         return count > 0 && seconds > 0 ? output / seconds : null;
     }
 
-    /// <summary>返回 [总体, codex, dsh] 三个逐秒桶；数组长度是今天的秒数。</summary>
-    private static (double[] Total, double[] Codex, double[] Dsh) ComputeDayPeaksRaw(
+    /// <summary>返回总体与每个来源的逐秒桶；数组长度是今天的秒数。</summary>
+    private static (double[] Total, double[][] Sources) ComputeDayPeaksRaw(
         List<SpeedSample> measuredToday, long dayFirstSecond, int dayLength)
     {
-        var arrays = new[] { new double[dayLength], new double[dayLength], new double[dayLength] };
+        var total = new double[dayLength];
+        var arrays = new double[SourceCount][];
+        for (var i = 0; i < SourceCount; i++)
+        {
+            arrays[i] = new double[dayLength];
+        }
+
         foreach (var sample in measuredToday)
         {
             var from = Math.Max(dayFirstSecond, FloorDiv(sample.EffectiveStartMs, 1000));
@@ -495,15 +506,15 @@ public sealed class LiveSpeedEngine
 
                 var value = output * (double)overlap / sample.DurationMs;
                 var index = checked((int)(second - dayFirstSecond));
-                arrays[0][index] += value;
+                total[index] += value;
                 if (sourceIndex >= 0)
                 {
-                    arrays[sourceIndex + 1][index] += value;
+                    arrays[sourceIndex][index] += value;
                 }
             }
         }
 
-        return (arrays[0], arrays[1], arrays[2]);
+        return (total, arrays);
     }
 
     private static (double Peak, long? At) ComputeDayPeak(double[] buckets, long dayFirstSecond)
@@ -537,7 +548,13 @@ public sealed class LiveSpeedEngine
 
     private static double[][] CreateSourceArrays()
     {
-        return new[] { new double[HistorySeconds], new double[HistorySeconds] };
+        var arrays = new double[SourceCount][];
+        for (var i = 0; i < SourceCount; i++)
+        {
+            arrays[i] = new double[HistorySeconds];
+        }
+
+        return arrays;
     }
 
     private static void AddIntervalToBuckets(
@@ -734,10 +751,6 @@ public sealed class LiveSpeedEngine
 
     private static long NonNegative(long value) => Math.Max(0, value);
 
-    private static int SourceIndex(string? sourceId) => sourceId?.ToLowerInvariant() switch
-    {
-        LiveSources.Codex => 0,
-        LiveSources.Dsh => 1,
-        _ => -1
-    };
+    private static int SourceIndex(string? sourceId) =>
+        sourceId is not null && SourceIndexById.TryGetValue(sourceId.ToLowerInvariant(), out var index) ? index : -1;
 }

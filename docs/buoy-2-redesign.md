@@ -4,6 +4,9 @@
 > 参考：zoefix/agent-speed @ `19dc20f`（VERSION 1.11.0，浅克隆）  
 > 本地副本：`references/agent-speed/`（已加入 `.gitignore`，不随 Buoy 发布）
 > 2026-12-18：已移除 Antigravity 配额，下文相关描述是当时的设计记录。
+> 2026-12-18 晚些时候：实时来源从首批的 Codex / DSH 扩到 12 个（新增 Claude Code、Gemini CLI、
+> OpenCode、Kimi Code CLI、Grok Build、Pi、omp、CodeBuddy Code、Qoder CLI、Command Code）。
+> 读取口径仍按 Agent Speed 的 METRICS 子集；来源表与取舍见根 README「支持的 agent 来源」。
 
 **已实现（2026-12-17，视觉方案 A）：** 本期做了**实时速度 + 本机会话数据源 + 主界面排版重做**；
 首批实时来源是 **Codex、DSH**。现有 WorkBuddy、NewAPI、配额统计保留。

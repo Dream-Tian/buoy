@@ -1024,7 +1024,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 读取 Codex / DSH 的本地会话并重算「现在」页。Reader 不能并发调用，所以用
+    /// 读取所有已开启来源的本地会话并重算「现在」页。Reader 不能并发调用，所以用
     /// _liveBusy 串行化；进入「现在」页时主动调用，可见时再由 _liveTimer 每 0.5 秒调用。
     /// </summary>
     private async Task RefreshLiveAsync()
@@ -1048,7 +1048,7 @@ public partial class MainWindow : Window
         try
         {
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var result = await App.HistoryReader.ReadLiveAsync(nowMs, settings.CodexLiveEnabled, settings.DshLiveEnabled);
+            var result = await App.HistoryReader.ReadLiveAsync(nowMs, settings.EnabledLiveSources);
             var todayStartMs = LiveTime.LocalDayStartMs(nowMs);
             var frame = _liveEngine.Compute(result.Responses, result.Agents, nowMs, todayStartMs);
             _liveRead = result;
@@ -1082,7 +1082,7 @@ public partial class MainWindow : Window
             NowStatusText.Text = "已关闭";
             SetNowStatusVisual(false);
             NowActiveTitleText.Text = "实时速度已关闭";
-            NowActiveDetailText.Text = "在设置 → 来源里开启 Codex 或 DSH 本机会话";
+            NowActiveDetailText.Text = "在设置 → 来源里开启本机会话来源";
             NowSparkline.Measured = Array.Empty<double>();
             NowSparkline.Estimated = Array.Empty<double>();
             NowPeakText.Text = "今日峰值 —";
@@ -1102,7 +1102,9 @@ public partial class MainWindow : Window
             NowStatusText.Text = "读取中";
             SetNowStatusVisual(false);
             NowActiveTitleText.Text = "正在读取本机会话…";
-            NowActiveDetailText.Text = _liveError is null ? "Codex · DSH" : $"读取失败：{_liveError}";
+            NowActiveDetailText.Text = _liveError is null
+                ? string.Join(" · ", settings.EnabledLiveSources.Select(LiveSources.DisplayName))
+                : $"读取失败：{_liveError}";
             NowSparkline.Measured = Array.Empty<double>();
             NowSparkline.Estimated = Array.Empty<double>();
             NowPeakText.Text = "今日峰值 —";
@@ -1149,11 +1151,11 @@ public partial class MainWindow : Window
         else if (_liveRead is not null &&
                  _liveRead.Sources.Where(source => source.Enabled).All(source => !source.RootExists))
         {
-            NowActiveDetailText.Text = "未找到 ~/.codex 或 ~/.dsh 的会话目录";
+            NowActiveDetailText.Text = "未找到所开启来源的会话目录";
         }
         else
         {
-            NowActiveDetailText.Text = "只读 Codex · DSH 本机会话";
+            NowActiveDetailText.Text = $"只读本机会话（{settings.EnabledLiveSources.Count} 个来源）";
         }
 
         if (frame.PeakToday is { } peak && peak > 0.05)
@@ -1200,13 +1202,7 @@ public partial class MainWindow : Window
     private static double GaugeProgress(double speed) =>
         speed <= 0.05 ? 0 : Math.Clamp(1 - Math.Exp(-speed / 200d), 0, 1);
 
-    private static string LiveSourceName(string sourceId) =>
-        sourceId.ToLowerInvariant() switch
-        {
-            "codex" => "Codex",
-            "dsh" => "DSH",
-            _ => sourceId
-        };
+    private static string LiveSourceName(string sourceId) => LiveSources.DisplayName(sourceId);
 
     private string ChartRangeLabel() => _liveChartSeconds switch
     {
@@ -1251,22 +1247,37 @@ public partial class MainWindow : Window
     {
         NowSourcesPanel.Children.Clear();
         var settings = App.Settings;
-        var sources = new List<(string Id, string Name, string BrushKey)>();
-        if (settings.CodexLiveEnabled)
+        var enabled = settings.EnabledLiveSources
+            .Select(id => (Id: id, Name: LiveSources.DisplayName(id), BrushKey: LiveSources.BrushKey(id)))
+            .ToList();
+        // 没有数据的来源不占位置：列表只显示今天有请求 / 输出，或此刻正在生成 / 用工具的来源。
+        var sources = enabled
+            .Where(source => HasNowSourceData(_liveFrame?.Sources.FirstOrDefault(item =>
+                string.Equals(item.SourceId, source.Id, StringComparison.OrdinalIgnoreCase))))
+            .ToList();
+
+        if (enabled.Count == 0)
         {
-            sources.Add(("codex", "Codex", "AppLiveStartBrush"));
+            NowSourcesPanel.Children.Add(new TextBlock
+            {
+                Text = "在设置 → 来源里开启任意一个本机会话来源",
+                FontSize = 11,
+                Foreground = Brush("AppMutedBrush"),
+                Margin = new Thickness(0, 5, 0, 4)
+            });
+            return;
         }
 
-        if (settings.DshLiveEnabled)
+        if (_liveFrame is null)
         {
-            sources.Add(("dsh", "DSH", "AppVioletBrush"));
+            return;
         }
 
         if (sources.Count == 0)
         {
             NowSourcesPanel.Children.Add(new TextBlock
             {
-                Text = "在设置 → 来源里开启 Codex 或 DSH 的本机会话",
+                Text = "今天还没有本机会话记录",
                 FontSize = 11,
                 Foreground = Brush("AppMutedBrush"),
                 Margin = new Thickness(0, 5, 0, 4)
@@ -1336,6 +1347,11 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool HasNowSourceData(LiveSourceFrame? frame) =>
+        frame is not null
+        && (frame.OutputTokensToday > 0 || frame.InputTokensToday > 0 || frame.RequestsToday > 0
+            || frame.OutputSpeed > 0.05 || frame.GeneratingAgents > 0 || frame.ToolAgents > 0);
+
     private void NowChartButton_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string tag } || !int.TryParse(tag, out var seconds))
@@ -1352,6 +1368,12 @@ public partial class MainWindow : Window
     }
 
     private void HistoryButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ShowHistoryWindow();
+    }
+
+    /// <summary>打开「用量历史」窗口（也可以从 buoy:history 深链进来）。</summary>
+    public void ShowHistoryWindow()
     {
         if (_historyWindow is { } existing)
         {

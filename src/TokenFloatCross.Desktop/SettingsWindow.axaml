@@ -69,25 +69,9 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="section-title" Text="本机会话（实时速度）" />
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="实时读取 Codex 与 DSH 的本地会话记录，只在「现在」页算速度、看今日会话用量。只读 token 数、时间、模型等字段，不读对话内容、不上传；不影响 NewAPI / WorkBuddy 的用量统计。" />
+                           Text="实时读取本机常用 coding agent 的本地会话记录，只在「现在」页算速度、看今日会话用量。只读 token 数、时间、模型等字段，不读对话内容、不上传；不影响 NewAPI / WorkBuddy 的用量统计。" />
                 <Border Classes="rule" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="1">
-                    <TextBlock Text="Codex" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" Text="~/.codex/sessions、archived_sessions（含 .zst）" />
-                  </StackPanel>
-                  <CheckBox x:Name="CodexLiveBox" Grid.Column="1" Margin="12,0,0,0"
-                            VerticalAlignment="Center" Click="CodexLiveBox_Click" />
-                </Grid>
-                <Border Classes="rule" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="1">
-                    <TextBlock Text="DSH（DeepSeek Harness）" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" Text="~/.dsh/sessions（只读 session.v4.jsonl.zstd）" />
-                  </StackPanel>
-                  <CheckBox x:Name="DshLiveBox" Grid.Column="1" Margin="12,0,0,0"
-                            VerticalAlignment="Center" Click="DshLiveBox_Click" />
-                </Grid>
+                <StackPanel x:Name="LiveSourcesPanel" Spacing="8" />
               </StackPanel>
             </Border>
 
@@ -347,7 +331,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="保留期限" Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center" />
-                    <TextBlock Classes="muted" Text="更新时删除过期的 Codex / DSH 用量和日汇总。源日志与迁移备份保留。" />
+                    <TextBlock Classes="muted" Text="更新时删除过期的本机会话用量和日汇总。源日志与迁移备份保留。" />
                   </StackPanel>
                   <ComboBox x:Name="HistoryRetentionBox" Grid.Column="1" Width="112" MinHeight="26"
                             FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -367,7 +351,7 @@
                 </StackPanel>
                 <StackPanel x:Name="ClearHistoryConfirmPanel" IsVisible="False" Spacing="8">
                   <TextBlock Classes="muted" TextWrapping="Wrap"
-                             Text="将清空 Codex / DSH 用量索引和每日汇总，再按现有日志重建。已删除日志的用量无法自动恢复。源日志、迁移备份和 WorkBuddy 不受影响。" />
+                             Text="将清空本机会话的用量索引和每日汇总，再按现有日志重建。已删除日志的用量无法自动恢复。源日志、迁移备份和 WorkBuddy 不受影响。" />
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                     <Button Classes="action" Content="取消" Click="ClearHistoryCancel_Click" />
                     <Button Classes="primary" Content="确认清空并回填" Click="ClearHistoryConfirm_Click" />

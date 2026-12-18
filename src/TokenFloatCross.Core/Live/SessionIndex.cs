@@ -208,6 +208,7 @@ internal sealed partial class SessionIndex : IDisposable
         private readonly SessionIndex _db;
         private readonly HistoryFileCursor _file;
         private readonly SqliteCommand _insert;
+        private SqliteCommand? _upsert;
         private readonly SqliteCommand? _seen;
         private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
         private readonly HashSet<string> _days = new(StringComparer.Ordinal);
@@ -227,6 +228,7 @@ internal sealed partial class SessionIndex : IDisposable
         public void Dispose()
         {
             _insert.Dispose();
+            _upsert?.Dispose();
             _seen?.Dispose();
         }
 
@@ -240,11 +242,11 @@ internal sealed partial class SessionIndex : IDisposable
             return _seen.ExecuteScalar() == null;
         }
 
-        public void AddResponse(LiveResponse response, long lineEnd)
+        public void AddResponse(LiveResponse response, long lineEnd, bool upsert = false)
         {
             var safe = response with { Key = Identity(response.Key) };
             var data = JsonSerializer.Serialize(safe);
-            var day = Add(0, safe.Key, safe.EndMs, data);
+            var day = Add(0, safe.Key, safe.EndMs, data, upsert);
             if (day == null) return;
             if (_days.Add(day)) _db.Execute("INSERT OR IGNORE INTO dirty VALUES ($0)", day);
 
@@ -271,17 +273,37 @@ internal sealed partial class SessionIndex : IDisposable
             Add(2, safe.Id, item.Timestamp.ToUnixTimeMilliseconds(), JsonSerializer.Serialize(safe));
         }
 
-        private string? Add(int kind, string key, long time, string data)
+        private string? Add(int kind, string key, long time, string data, bool upsert = false)
         {
             if (!DailyUsageTime.TryLocalDay(time, out var date)) return null;
             var day = DailyUsageTime.FormatDay(date);
             if (kind != 2 && string.CompareOrdinal(day, _db._cutoff) < 0) return null;
-            _insert.Parameters[1].Value = kind;
-            _insert.Parameters[2].Value = key;
-            _insert.Parameters[3].Value = time;
-            _insert.Parameters[4].Value = day;
-            _insert.Parameters[5].Value = data;
-            _insert.ExecuteNonQuery();
+            var command = _insert;
+            if (upsert)
+            {
+                if (_upsert is null)
+                {
+                    _upsert = _db.Command(
+                        "INSERT INTO events VALUES ($0,$1,$2,$3,$4,$5) ON CONFLICT(path,kind,id) DO UPDATE SET ts=excluded.ts, day=excluded.day, data=excluded.data",
+                        _file.Path, 0, "", 0L, "", "");
+                }
+
+                // 同一个 key 的最后一行可能落在另一天：旧日也要重算日报表。
+                if (_db.Scalar("SELECT day FROM events WHERE path=$0 AND kind=$1 AND id=$2", _file.Path, kind, key) is string oldDay
+                    && _days.Add(oldDay))
+                {
+                    _db.Execute("INSERT OR IGNORE INTO dirty VALUES ($0)", oldDay);
+                }
+
+                command = _upsert;
+            }
+
+            command.Parameters[1].Value = kind;
+            command.Parameters[2].Value = key;
+            command.Parameters[3].Value = time;
+            command.Parameters[4].Value = day;
+            command.Parameters[5].Value = data;
+            command.ExecuteNonQuery();
             return day;
         }
     }
@@ -301,5 +323,32 @@ internal sealed partial class SessionIndex : IDisposable
                 WHERE other.kind=e.kind AND other.id=e.id AND other.rowid<e.rowid
                   AND other.path IN (SELECT path FROM active))
             """, kind, from, to, paths).Select(data => JsonSerializer.Deserialize<T>(data)!).ToArray();
+    }
+
+    /// <summary>
+    /// 用一个数据库来源的完整快照替换它上次留下的事件（OpenCode 这类不在磁盘逐行追加的来源）。
+    /// 旧日期会标脏，让日报表按新快照重算。
+    /// </summary>
+    internal void ReplaceSourceEvents(string pathPrefix, IReadOnlyList<LiveResponse> responses)
+    {
+        Execute("INSERT OR IGNORE INTO dirty SELECT DISTINCT day FROM events WHERE kind=0 AND substr(path,1,length($0))=$0",
+            pathPrefix);
+        Execute("DELETE FROM events WHERE substr(path,1,length($0))=$0", pathPrefix);
+        using var insert = Command(
+            "INSERT OR REPLACE INTO events VALUES ($0,0,$1,$2,$3,$4)", "", "", 0L, "", "");
+        foreach (var response in responses)
+        {
+            if (!DailyUsageTime.TryLocalDay(response.EndMs, out var date)) continue;
+            var day = DailyUsageTime.FormatDay(date);
+            if (string.CompareOrdinal(day, _cutoff) < 0) continue;
+            var key = _persistent ? LogFileReader.Hash(response.Key) : response.Key;
+            insert.Parameters[0].Value = response.AgentId;
+            insert.Parameters[1].Value = key;
+            insert.Parameters[2].Value = response.EndMs;
+            insert.Parameters[3].Value = day;
+            insert.Parameters[4].Value = JsonSerializer.Serialize(response with { Key = key });
+            insert.ExecuteNonQuery();
+            Execute("INSERT OR IGNORE INTO dirty VALUES ($0)", day);
+        }
     }
 }

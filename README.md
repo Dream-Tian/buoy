@@ -9,7 +9,7 @@
 
 用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和 NewAPI 请求放在不依赖系统的核心库里。
 
-关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。NewAPI 用量、本机 Codex / DSH 会话的实时速度与今日用量、Codex 官方登录的 ChatGPT 额度都会读取；还有独立的用量历史窗口和 5h / 7d 额度金额估算。macOS 上的 Token 优先写入登录钥匙串。
+关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「窗口」两个菜单），窗口全部收起后回到只占菜单栏。NewAPI 用量、本机 12 种 coding agent 会话的实时速度与今日用量、Codex 官方登录的 ChatGPT 额度都会读取；还有独立的用量历史窗口和 5h / 7d 额度金额估算。macOS 上的 Token 优先写入登录钥匙串。
 
 原来的 Windows 版 TokenFloat 配置会在第一次启动时导入。Antigravity 会话里的逐条 Token 明细仍以那一版为准。
 
@@ -29,8 +29,8 @@
 
 ## 功能
 
-- **实时速度（现在）**：读本机 Codex（`~/.codex/sessions`、`archived_sessions`，含 `.zst`）和 DSH（`~/.dsh/sessions` 的 zstd JSONL）会话记录，按 3 秒滑动窗口显示输出 tok/s。进行中的回应按该会话近期实测速度估算，完成时用实测值校正；估算时用 `≈` 和虚线标出。配 1 / 2 / 5 分钟曲线、活跃来源、今日峰值和平均速度。只读时间、模型、token 数等结构字段，不读对话内容；只用于「现在」页，不并进「用量」页，避免和 NewAPI 的汇总重复统计。
-- **用量历史**：从「现在」页底部或「用量」页右上角点「历史」打开独立窗口。覆盖 Codex 与 DSH 的本机会话，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部与来源（全部 / Codex / DSH）。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **实时速度（现在）**：读本机常用 coding agent 的本地会话记录（见下方[支持的 agent 来源](#支持的-agent-来源)），按 3 秒滑动窗口显示输出 tok/s。进行中的回应按该会话近期实测速度估算，完成时用实测值校正；估算时用 `≈` 和虚线标出。配 1 / 2 / 5 分钟曲线、活跃来源、今日峰值和平均速度。只读时间、模型、token 数等结构字段，不读对话内容；只用于「现在」页，不并进「用量」页，避免和 NewAPI 的汇总重复统计。设置「来源」页可以逐个开关，默认全部开启。
+- **用量历史**：从「现在」页底部或「用量」页右上角点「历史」打开独立窗口。覆盖所有已开启的本机会话来源，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **NewAPI 用量**：今日 / 本周 / 本月切换，总 Token、请求数、已知费用一起汇总；「来源」页可以单独勾选是否统计。
 - **WorkBuddy 用量**：读本机会话记录，把每条请求的 token 数并进同一套统计；只取 token 和模型名，不读对话正文、不上传。国际版 `~/.workbuddy-ai`（来源名 `WorkBuddy AI`）和国内版 `~/.workbuddy`（来源名 `WorkBuddy`）分开统计，各有一个开关。
@@ -44,6 +44,27 @@
 - **外观**：浅色 / 深色、系统默认 / 圆体 / 宋体 / 思源宋体 / 思源黑体 / 楷体 / 等宽七套字体、窗口置顶、贴到屏幕四角之一。思源两款取系统里装的 Noto Serif / Noto Sans SC（macOS 上是 Source Han Serif / Sans SC），没装时退回宋体或系统黑体。macOS 上开启系统材质时，macOS 26 及以上用 Liquid Glass（`NSGlassEffectView`），更早的系统回退 `NSVisualEffectView`。
 - **窗口样式**：在设置「外观」页可调窗口圆角（主窗口、迷你卡片和设置窗口）、主窗口不透明度、背景色和文字色。颜色支持 `#RRGGBB`，留空跟随浅色/深色主题；面板、边框和控件明暗会按底色自动派生，文字色和背景色太接近时会被拒绝。
 - **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新、手动检查更新清单。
+
+## 支持的 agent 来源
+
+本机实时速度与用量历史目前支持以下来源（参考 [Agent Speed](https://github.com/zoefix/agent-speed) 的读取口径，按 Buoy 的轻量定位取子集）。环境变量没设时使用括号里的默认目录；所有来源都只读。
+
+| 来源 | 读取位置 | 说明 |
+| --- | --- | --- |
+| Codex | `~/.codex/sessions`、`archived_sessions`（`$CODEX_HOME`） | `.jsonl` 与 `.jsonl.zst`；ChatGPT 额度也来自它 |
+| DSH | `~/.dsh/sessions`（`$DSH_HOME`） | zstd 逐帧的 JSONL |
+| Claude Code | `~/.claude/projects`（`$CLAUDE_CONFIG_DIR/projects`） | 同一目录里 Claude Desktop 的 Code 会话也按 `entrypoint` 一并读取 |
+| Gemini CLI | `~/.gemini/tmp/*/chats`（`$GEMINI_CLI_HOME/.gemini/tmp`） | v0.39+ 的 `.jsonl`；v0.38 及更早的整份 `.json` 快照暂不读取 |
+| OpenCode | `~/.local/share/opencode/opencode.db`（`$XDG_DATA_HOME/opencode`） | 只读 SQLite（`session_v2` / `session_message`），不写库 |
+| Kimi Code CLI | `~/.kimi-code/sessions`（`$KIMI_CODE_HOME/sessions`） | TypeScript v2 的 `agents/*/wire.jsonl` |
+| Grok Build | `~/.grok/sessions`（`$GROK_HOME/sessions`） | `updates.jsonl`；子 agent 用量已含在父会话里，不重复计 |
+| Pi | `~/.pi/agent/sessions`（`$PI_CODING_AGENT_DIR/sessions`） | 也读 `settings.json` 的 `sessionDir` 自定义目录 |
+| omp | `~/.omp/agent/sessions`、`~/.omp/profiles/*/agent/sessions` | 含会话的 artifacts 子目录（子 agent） |
+| CodeBuddy Code | `~/.codebuddy/projects`（`$CODEBUDDY_CONFIG_DIR/projects`） | WorkBuddy 的抄本格式；独立的 WorkBuddy 桌面版仍只在「用量」页按旧口径统计 |
+| Qoder CLI | `~/.qoder/projects`、`~/.qoder-cn/projects`（`$QODER_CONFIG_DIR` / `$QODERCN_CONFIG_DIR`） | Claude 格式；Qoder 自带模型默认不写 usage，要设 `QODER_EXPOSE_TOKEN_USAGE=1` 或用自定义模型才计入 token |
+| Command Code | `~/.commandcode/projects` | format 3 的 `.jsonl`；更早的 format 1/2 不计 |
+
+还没纳入这一版：Cursor、GitHub Copilot CLI、Factory Droid、OpenClaw、Hermes Agent、Antigravity、Devin CLI、Qoder IDE、ZCode、OpenBitFun、千问 Go 等。参考项目支持的来源比这里多，后续按同样的「目录发现 + 解析器」方式继续加。
 
 ## 系统要求
 
@@ -67,9 +88,9 @@ xattr -dr com.apple.quarantine /Applications/Buoy.app
 
 ## 使用
 
-- 主窗口顶部四个页签：现在、用量、模型、配额。默认打开「现在」：本机 Codex / DSH 的实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值；「用量」页是原来的总览 + 用量趋势，「用量」「模型」可切今日 / 本周 / 本月，配额页不再显示无效的时段按钮。点「现在」页底部的「历史」或「用量」页右上的「历史」可打开用量历史窗口；「配额」页的 ChatGPT 行显示 5h / 7d 的官方百分比与金额估算。
+- 主窗口顶部四个页签：现在、用量、模型、配额。默认打开「现在」：本机各 agent 来源的实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值；「用量」页是原来的总览 + 用量趋势，「用量」「模型」可切今日 / 本周 / 本月，配额页不再显示无效的时段按钮。点「现在」页底部的「历史」或「用量」页右上的「历史」可打开用量历史窗口；「配额」页的 ChatGPT 行显示 5h / 7d 的官方百分比与金额估算。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
-- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、关于五页；「来源」页管 NewAPI、WorkBuddy 和本机会话（Codex / DSH 实时速度的开关），「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
+- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、关于五页；「来源」页管 NewAPI、WorkBuddy 和 12 个本机会话来源（实时速度的开关，默认全开），「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
 - 「系统小组件范围」决定 WidgetKit 小组件看的是今日、本周、本月，还是最近 24 小时 / 7 天 / 30 天。
 
 ## macOS 系统小组件
@@ -92,10 +113,10 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 
 - 设置、快照和每日汇总放在 `~/Library/Application Support/Buoy/`（Windows 是 `%LOCALAPPDATA%\Buoy\`），`app-settings.json` 只存配置，不含用量明细；同目录的 `usage-history.json` 存用量历史的每日汇总（见下）。
 - macOS 上 NewAPI 访问令牌写进登录钥匙串（service `Buoy`，账号是当前用户名），配置文件里只留 `keychain:v1` 占位；Windows 用 DPAPI 按当前用户加密；两者都不可用时退回本地明文编码。
-- 实时速度、用量历史和额度估算共用本机日志索引。程序只读 Codex 的 `~/.codex/sessions`、`archived_sessions` 和 DSH 的 `~/.dsh/sessions`，也支持开启 WorkBuddy 两个版本的用量读取。可在「来源」页单独关闭。
+- 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本机会话目录，也支持开启 WorkBuddy 两个版本的用量读取。可在「来源」页逐个关闭。
 - `usage-history.sqlite3` 保存读取位置、文件校验摘要、会话状态、请求标识的 SHA-256 摘要、时间、模型、用量和日志中的额度观测。对话正文、提示词和工具输出不会写入索引或上传。首次建立索引时会先备份现有的 `usage-history.json` 到同目录的 `usage-history.json.pre-sqlite.bak`。
-- 首次索引后，普通日志从断点继续读取，文件监听配合定期检查。源日志被清理后，已保存的 Codex / DSH 用量仍计入历史。改写、截断或变更的 Codex 压缩归档需要重新读取相应文件。
-- 在设置「关于」页管理 Codex / DSH 历史。默认永久保留，也可只保留最近 30 / 90 / 180 / 365 / 730 天。清空后按现有日志重建，已删除日志的日子无法自动恢复。原始会话日志、一次性迁移备份和 WorkBuddy 索引不受此操作影响。
+- 首次索引后，普通日志从断点继续读取，文件监听配合定期检查。源日志被清理后，已保存的本机会话用量仍计入历史。改写、截断或变更的 Codex 压缩归档需要重新读取相应文件。OpenCode 每次按数据库当前快照重放，数据库文件或 WAL 变化时整体替换它的事件。
+- 在设置「关于」页管理本机会话历史。默认永久保留，也可只保留最近 30 / 90 / 180 / 365 / 730 天。清空后按现有日志重建，已删除日志的日子无法自动恢复。原始会话日志、一次性迁移备份和 WorkBuddy 索引不受此操作影响。
 - 除你配置的 NewAPI 地址外，只访问本机回环接口 `127.0.0.1:47821`（只给系统小组件供数）。
 - 更新检查只拉清单里的版本号并和当前版本比对，不上传数据，也不会自动安装。
 

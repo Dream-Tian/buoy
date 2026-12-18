@@ -2,7 +2,7 @@ namespace Buoy.History;
 
 /// <summary>
 /// 每日汇总的保留期限。0 表示永久保留；正数 N 表示只保留最近 N 个本地日（含今天）。
-/// 保留期限只影响本机汇总文件，不会动 Codex / DSH 的原始日志。
+/// 保留期限只影响本机汇总文件，不会动各来源的原始日志。
 /// </summary>
 public static class DailyUsageRetention
 {
