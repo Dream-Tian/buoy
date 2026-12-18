@@ -20,124 +20,22 @@ public static class WorkBuddyUsageReader
     public static readonly Source International = new("WorkBuddy AI", ".workbuddy-ai");
     public static readonly Source Domestic = new("WorkBuddy", ".workbuddy");
 
-    private static readonly object Gate = new();
-    private static readonly Dictionary<string, CacheEntry> Cache = new(StringComparer.Ordinal);
+    // 桌面应用复用 App.HistoryReader。保留同步 API 供独立调用者使用。
+    private static readonly Lazy<Live.HistoryLogReader> Reader = new(() => new());
 
-    public static IReadOnlyList<TokenUsageEvent> ReadRecent(DateTime since, bool international, bool domestic)
+    public static IReadOnlyList<TokenUsageEvent> ReadRecent(DateTime since, bool international, bool domestic) =>
+        Reader.Value.ReadWorkBuddyAsync(since, international, domestic).GetAwaiter().GetResult();
+
+    internal static TokenUsageEvent? ParseLine(ReadOnlySpan<byte> line, string session, long lineNumber, Source source)
     {
-        var events = new List<TokenUsageEvent>();
-        if (international)
-        {
-            Collect(International, events);
-        }
-
-        if (domestic)
-        {
-            Collect(Domestic, events);
-        }
-
-        // 同一条消息可能在 reasoning / message / function_call 几种事件里各带一份 usage，
-        // 按「来源 + messageId」去重，否则 token 会被重复累加。跨文件也要去重（会话可能续写到新文件）。
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        return events
-            .Where(item => item.Timestamp.LocalDateTime >= since && seen.Add(item.Id))
-            .ToArray();
-    }
-
-    private static void Collect(Source source, List<TokenUsageEvent> events)
-    {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            source.HomeFolder,
-            "projects");
-        if (!Directory.Exists(root))
-        {
-            return;
-        }
-
-        IEnumerable<string> paths;
-        try
-        {
-            paths = Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return;
-        }
-
-        foreach (var path in paths)
-        {
-            FileInfo info;
-            try
-            {
-                info = new FileInfo(path);
-                if (!info.Exists)
-                {
-                    continue;
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            // 这里不按文件修改时间过滤：历史会话的文件可能很久没写过，
-            // 但里面的用量仍然属于要统计的时段（比如本月）。时间过滤交给调用方按事件时间做。
-            events.AddRange(ReadFile(path, info, source));
-        }
-    }
-
-    private static IReadOnlyList<TokenUsageEvent> ReadFile(string path, FileInfo info, Source source)
-    {
-        lock (Gate)
-        {
-            if (Cache.TryGetValue(path, out var cached) &&
-                cached.Length == info.Length &&
-                cached.WriteTimeUtc == info.LastWriteTimeUtc)
-            {
-                return cached.Events;
-            }
-        }
-
-        var events = new List<TokenUsageEvent>();
-        var session = Path.GetFileNameWithoutExtension(path);
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            var lineNumber = 0;
-            while (reader.ReadLine() is { } line)
-            {
-                lineNumber++;
-                if (ParseLine(line, session, lineNumber, source) is { } item)
-                {
-                    events.Add(item);
-                }
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return events;
-        }
-
-        lock (Gate)
-        {
-            Cache[path] = new CacheEntry(info.Length, info.LastWriteTimeUtc, events);
-        }
-
-        return events;
-    }
-
-    private static TokenUsageEvent? ParseLine(string line, string session, int lineNumber, Source source)
-    {
-        if (line.Length < 40 || !line.Contains("\"usage\"", StringComparison.Ordinal))
+        if (line.Length < 40 || line.IndexOf("\"usage\""u8) < 0)
         {
             return null;
         }
 
         try
         {
-            using var document = JsonDocument.Parse(line);
+            using var document = JsonDocument.Parse(line.ToArray());
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("providerData", out var provider) ||
@@ -200,6 +98,4 @@ public static class WorkBuddyUsageReader
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number)
             ? number
             : 0;
-
-    private sealed record CacheEntry(long Length, DateTime WriteTimeUtc, IReadOnlyList<TokenUsageEvent> Events);
 }

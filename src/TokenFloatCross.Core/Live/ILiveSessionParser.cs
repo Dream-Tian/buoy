@@ -5,7 +5,9 @@ internal interface ILiveSessionParser
 {
     long MalformedLines { get; }
 
-    void Reset();
+    string SaveState();
+
+    void RestoreState(string json);
 
     void ApplyLine(ReadOnlySpan<byte> line, Action<LiveResponse> emit);
 

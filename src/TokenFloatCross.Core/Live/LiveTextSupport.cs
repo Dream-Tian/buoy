@@ -13,11 +13,23 @@ internal sealed class LiveLineAccumulator
     private bool _discarding;
     private bool _atFileStart = true;
 
-    public void Reset()
+    public bool HasTail => _length > 0 || _discarding;
+
+    public bool TryFinishJson(LiveSpanHandler onLine)
     {
-        _length = 0;
-        _discarding = false;
-        _atFileStart = true;
+        if (_length == 0 || _discarding) return false;
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(_line.AsMemory(0, _length),
+                new System.Text.Json.JsonDocumentOptions { MaxDepth = 256 });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+
+        Append("\n"u8, onLine);
+        return true;
     }
 
     public void Append(ReadOnlySpan<byte> data, LiveSpanHandler onLine)
@@ -73,45 +85,6 @@ internal sealed class LiveLineAccumulator
             }
 
             _line[_length++] = value;
-        }
-    }
-}
-
-/// <summary>跨文件响应 key 的「先到先得」集合。文件被截断/改写重读时可释放它先前拥有的键。</summary>
-internal sealed class LiveDedupe
-{
-    private readonly Dictionary<string, string> _owner = new(StringComparer.Ordinal);
-
-    public bool TryClaim(string key, string ownerId)
-    {
-        if (_owner.ContainsKey(key))
-        {
-            return false;
-        }
-
-        _owner.Add(key, ownerId);
-        return true;
-    }
-
-    public void ReleaseOwner(string ownerId)
-    {
-        List<string>? keys = null;
-        foreach (var (key, owner) in _owner)
-        {
-            if (string.Equals(owner, ownerId, StringComparison.Ordinal))
-            {
-                (keys ??= new List<string>()).Add(key);
-            }
-        }
-
-        if (keys is null)
-        {
-            return;
-        }
-
-        foreach (var key in keys)
-        {
-            _owner.Remove(key);
         }
     }
 }

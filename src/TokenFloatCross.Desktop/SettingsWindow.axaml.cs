@@ -489,7 +489,7 @@ public partial class SettingsWindow : Window
         {
             var result = await App.RefreshUsageHistoryAsync();
             StatusText.Text = result.ScannedLogs
-                ? $"已更新每日汇总：{result.Rows.Count:N0} 条 · 扫描了 {result.FilesScanned:N0} 个日志文件"
+                ? $"已更新每日汇总：{result.Rows.Count:N0} 条 · 检查了 {result.FilesScanned:N0} 个日志文件"
                 : $"日志没有变化，沿用 {result.Rows.Count:N0} 条每日汇总";
             _mainWindow?.ReloadHistoryWindow();
             RefreshAboutPage();
@@ -783,17 +783,19 @@ public partial class SettingsWindow : Window
             : "尚未刷新";
 
         var historyFile = App.UsageHistory.StorePath;
+        var indexFile = App.UsageHistory.IndexPath;
+        var totalSize = new[] { historyFile, indexFile }.Where(File.Exists).Sum(path => new FileInfo(path).Length);
         var snapshot = App.UsageHistory.CurrentSnapshot;
         if (snapshot is { Rows.Count: > 0 })
         {
-            var size = File.Exists(historyFile) ? FormatSize(new FileInfo(historyFile).Length) : "无";
+            var size = $"含索引 {FormatSize(totalSize)}";
             HistoryStoreText.Text = snapshot.UpdatedAtMs > 0
                 ? $"{snapshot.Rows.Count:N0} 条 · {size} · 更新于 {FormatHistoryTime(snapshot.UpdatedAtMs)}"
                 : $"{snapshot.Rows.Count:N0} 条 · {size}";
         }
-        else if (File.Exists(historyFile))
+        else if (totalSize > 0)
         {
-            HistoryStoreText.Text = $"usage-history.json · {FormatSize(new FileInfo(historyFile).Length)}";
+            HistoryStoreText.Text = $"本地用量与索引 · {FormatSize(totalSize)}";
         }
         else
         {

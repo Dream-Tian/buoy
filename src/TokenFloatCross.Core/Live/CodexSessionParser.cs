@@ -61,6 +61,67 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         MalformedLines = 0;
     }
 
+    internal long? FileCreatedMs => _fileCreatedMs;
+    internal long? SubagentStartOrdinal => _subagentStartOrdinal;
+
+    // 断点只含解析下一行所需的结构字段，绝不序列化原始行或解析缓冲区。
+    private sealed record State(
+        long? FileCreatedMs,
+        long? SubagentStartOrdinal,
+        string MyAgentPath,
+        string? MetaThreadId,
+        string? Model,
+        string? Project,
+        long? PendingStartMs,
+        bool Streaming,
+        long? FirstOutputMs,
+        bool SawModernUsage,
+        LegacyTotals? PreviousLegacyTotals,
+        bool IsSubagent,
+        LiveAgentPhase Phase,
+        long? InFlightStartMs,
+        long? LastLineMs,
+        long MalformedLines);
+
+    public string SaveState() => JsonSerializer.Serialize(new State(
+        _fileCreatedMs,
+        _subagentStartOrdinal,
+        _myAgentPath,
+        _metaThreadId,
+        _model,
+        _project,
+        _pendingStartMs,
+        _streaming,
+        _firstOutputMs,
+        _sawModernUsage,
+        _previousLegacyTotals,
+        _isSubagent,
+        _phase,
+        _inFlightStartMs,
+        _lastLineMs,
+        MalformedLines));
+
+    public void RestoreState(string json)
+    {
+        var state = JsonSerializer.Deserialize<State>(json) ?? throw new InvalidDataException();
+        _fileCreatedMs = state.FileCreatedMs;
+        _subagentStartOrdinal = state.SubagentStartOrdinal;
+        _myAgentPath = state.MyAgentPath;
+        _metaThreadId = state.MetaThreadId;
+        _model = state.Model;
+        _project = state.Project;
+        _pendingStartMs = state.PendingStartMs;
+        _streaming = state.Streaming;
+        _firstOutputMs = state.FirstOutputMs;
+        _sawModernUsage = state.SawModernUsage;
+        _previousLegacyTotals = state.PreviousLegacyTotals;
+        _isSubagent = state.IsSubagent;
+        _phase = state.Phase;
+        _inFlightStartMs = state.InFlightStartMs;
+        _lastLineMs = state.LastLineMs;
+        MalformedLines = state.MalformedLines;
+    }
+
     public LiveAgent Snapshot()
     {
         return new LiveAgent(

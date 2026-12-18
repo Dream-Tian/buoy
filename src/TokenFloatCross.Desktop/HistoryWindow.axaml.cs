@@ -14,7 +14,7 @@ namespace Buoy;
 
 /// <summary>
 /// 本机会话的用量历史：每日 token / 请求 / 平均速度 / API 等价费用。
-/// 数据来自 <c>usage-history.json</c> 的每日汇总（按日 × 来源 × 模型），
+/// 数据来自本地 SQLite 索引和兼容 JSON 的每日汇总（按日 × 来源 × 模型），
 /// 由 Codex / DSH 的会话日志回填；日志被清理后仍能看到已有历史。
 /// </summary>
 public partial class HistoryWindow : Window

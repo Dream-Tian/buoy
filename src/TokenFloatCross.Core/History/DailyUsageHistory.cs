@@ -3,21 +3,7 @@ using Buoy.Pricing;
 
 namespace Buoy.History;
 
-/// <summary>
-/// 每日汇总的「扫描 + 合并 + 落盘」协调器。UI 和设置页共用一个实例：
-/// <list type="number">
-/// <item><see cref="LoadAsync"/> 只读 <c>usage-history.json</c>；没有文件就是空历史。</item>
-/// <item><see cref="RefreshAsync"/> 先列会话文件（只取路径 / 长度 / mtime）和上次扫描的游标比较，
-///       一致就完全不读盘（只按保留期限裁剪），不一致才读全部历史并和旧日报表合并。
-///       这样第一次打开会用现有本地日志回填，之后内容没变时不重复扫盘。</item>
-/// <item>扫描结果先从 <see cref="HistoryLogReader.ReadAllAsync"/> 取得（已按 Key 跨文件去重），
-///       再交给 <see cref="DailyUsageAggregator"/> 聚合，最后由 <see cref="DailyUsageMerger"/>
-///       按 (day, source, model) 合并。源日志被删后旧行原样保留。</item>
-/// <item><see cref="ClearAsync"/> 只删汇总文件；之后按现有日志重新 Refresh 就是参考实现意义上的
-///       「清空并回填」，Codex / DSH 的源日志不受影响。</item>
-/// </list>
-/// 所有读写都经同一把信号量串行化，可在后台线程随意调用。
-/// </summary>
+/// <summary>协调 SQLite 事件索引和兼容的每日汇总 JSON。UI 与后台回填共用一个实例。</summary>
 public sealed class DailyUsageHistory
 {
     private readonly DailyUsageStore _store;
@@ -37,12 +23,14 @@ public sealed class DailyUsageHistory
         ArgumentNullException.ThrowIfNull(reader);
         _store = new DailyUsageStore(storePath);
         _reader = reader;
+        _reader.Attach(_store);
         _priceTable = priceTable ?? PriceTable.Bundled;
         _nowMs = nowMs ?? (static () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
     /// <summary>汇总文件的完整路径（默认 <c>数据目录/usage-history.json</c>）。</summary>
     public string StorePath => _store.Path;
+    public string IndexPath => Path.ChangeExtension(_store.Path, ".sqlite3");
 
     /// <summary>最近一次 Load / Refresh 之后内存里的快照；还没加载过时为 null。</summary>
     public DailyUsageSnapshot? CurrentSnapshot => Volatile.Read(ref _snapshot);
@@ -68,7 +56,7 @@ public sealed class DailyUsageHistory
     /// <param name="codexEnabled">是否读取 Codex；关闭时不会扫描它的日志，但已存的 Codex 日行仍保留。</param>
     /// <param name="dshEnabled">是否读取 DSH；同上。</param>
     /// <param name="retentionDays">0 = 永久；正数 = 只保留最近 N 个本地日（含今天）。</param>
-    /// <param name="force">忽略文件游标强制重扫；保留期限变化时调用方不需要手动传 true，服务会自己重扫。</param>
+    /// <param name="force">强制重读已启用来源，常规刷新或调整保留期限不需要传 true。</param>
     public async Task<DailyUsageRefreshResult> RefreshAsync(
         bool codexEnabled,
         bool dshEnabled,
@@ -123,13 +111,12 @@ public sealed class DailyUsageHistory
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await ClearLockedAsync(ct).ConfigureAwait(false);
             return await RefreshLockedAsync(
                 codexEnabled,
                 dshEnabled,
                 DailyUsageRetention.Normalize(retentionDays),
                 force: true,
-                ct).ConfigureAwait(false);
+                ct, clear: true).ConfigureAwait(false);
         }
         finally
         {
@@ -139,6 +126,7 @@ public sealed class DailyUsageHistory
 
     private async Task<DailyUsageSnapshot> ClearLockedAsync(CancellationToken ct)
     {
+        await _reader.ClearHistoryAsync(ct).ConfigureAwait(false);
         await Task.Run(_store.Delete, ct).ConfigureAwait(false);
         var previous = Volatile.Read(ref _snapshot);
         var empty = DailyUsageSnapshot.Empty(previous?.RetentionDays ?? 0, _nowMs());
@@ -151,41 +139,19 @@ public sealed class DailyUsageHistory
         bool dshEnabled,
         int normalizedRetention,
         bool force,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool clear = false)
     {
-        var snapshot = await EnsureLoadedAsync(ct).ConfigureAwait(false);
-        var files = await _reader.ListFilesAsync(codexEnabled, dshEnabled, ct).ConfigureAwait(false);
-        var filesUnchanged = SameFiles(snapshot.Files, files)
-                             && snapshot.RetentionDays == normalizedRetention;
+        var previous = await EnsureLoadedAsync(ct).ConfigureAwait(false);
+        var result = await _reader.RefreshHistoryAsync(codexEnabled, dshEnabled, normalizedRetention,
+            force, _nowMs(), _priceTable, clear, ct).ConfigureAwait(false);
 
-        if (!force && filesUnchanged)
-        {
-            var pruned = DailyUsageRetention.Prune(snapshot.Rows, normalizedRetention, _nowMs());
-            if (!ReferenceEquals(pruned, snapshot.Rows))
-            {
-                snapshot = snapshot with { Rows = pruned, UpdatedAtMs = _nowMs() };
-                _store.Save(snapshot);
-                Volatile.Write(ref _snapshot, snapshot);
-            }
-
-            return new DailyUsageRefreshResult(false, 0, 0, snapshot);
-        }
-
-        var read = await _reader.ReadAllAsync(codexEnabled, dshEnabled, ct).ConfigureAwait(false);
-        var fresh = DailyUsageAggregator.Aggregate(read.Responses, _priceTable);
-        var merged = DailyUsageMerger.Merge(snapshot.Rows, fresh);
-        var retained = DailyUsageRetention.Prune(merged, normalizedRetention, _nowMs());
-        var updated = snapshot with
-        {
-            SchemaVersion = DailyUsageStore.SchemaVersion,
-            UpdatedAtMs = _nowMs(),
-            RetentionDays = normalizedRetention,
-            Rows = retained,
-            Files = read.Files
-        };
-        _store.Save(updated);
-        Volatile.Write(ref _snapshot, updated);
-        return new DailyUsageRefreshResult(true, read.FilesScanned, read.MalformedLines, updated);
+        // JSON 是可重建的兼容副本。事务后崩溃或导出失败时，下次刷新从 SQLite 补齐。
+        if (result.ScannedLogs || !_store.Exists || previous.UpdatedAtMs != result.Snapshot.UpdatedAtMs
+            || !previous.Rows.SequenceEqual(result.Rows) || !previous.Files.SequenceEqual(result.Snapshot.Files))
+            await Task.Run(() => _store.Save(result.Snapshot), ct).ConfigureAwait(false);
+        Volatile.Write(ref _snapshot, result.Snapshot);
+        return result;
     }
 
     private async Task<DailyUsageSnapshot> EnsureLoadedAsync(CancellationToken ct)
@@ -199,37 +165,5 @@ public sealed class DailyUsageHistory
         var loaded = await Task.Run(_store.Load, ct).ConfigureAwait(false);
         Volatile.Write(ref _snapshot, loaded);
         return loaded;
-    }
-
-    private static bool SameFiles(IReadOnlyList<HistoryFileCursor> left, IReadOnlyList<HistoryFileCursor> right)
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left.Count != right.Count)
-        {
-            return false;
-        }
-
-        var byPath = new Dictionary<string, HistoryFileCursor>(left.Count, StringComparer.Ordinal);
-        foreach (var file in left)
-        {
-            byPath[file.Path] = file;
-        }
-
-        foreach (var file in right)
-        {
-            if (!byPath.TryGetValue(file.Path, out var old)
-                || old.Length != file.Length
-                || old.MtimeTicks != file.MtimeTicks
-                || !string.Equals(old.SourceId, file.SourceId, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

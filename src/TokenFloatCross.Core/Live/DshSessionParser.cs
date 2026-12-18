@@ -46,6 +46,46 @@ internal sealed class DshSessionParser : ILiveSessionParser
         MalformedLines = 0;
     }
 
+    // 断点只含解析下一行所需的结构字段，绝不序列化原始行或解析缓冲区。
+    private sealed record State(
+        long? CreatedMs,
+        string? SessionId,
+        bool IsSubagent,
+        string? Project,
+        string? Model,
+        long? PendingStartMs,
+        long? InFlightStartMs,
+        long? LastLineMs,
+        LiveAgentPhase Phase,
+        long MalformedLines);
+
+    public string SaveState() => JsonSerializer.Serialize(new State(
+        _createdMs,
+        _sessionId,
+        _isSubagent,
+        _project,
+        _model,
+        _pendingStartMs,
+        _inFlightStartMs,
+        _lastLineMs,
+        _phase,
+        MalformedLines));
+
+    public void RestoreState(string json)
+    {
+        var state = JsonSerializer.Deserialize<State>(json) ?? throw new InvalidDataException();
+        _createdMs = state.CreatedMs;
+        _sessionId = state.SessionId;
+        _isSubagent = state.IsSubagent;
+        _project = state.Project;
+        _model = state.Model;
+        _pendingStartMs = state.PendingStartMs;
+        _inFlightStartMs = state.InFlightStartMs;
+        _lastLineMs = state.LastLineMs;
+        _phase = state.Phase;
+        MalformedLines = state.MalformedLines;
+    }
+
     public LiveAgent Snapshot()
     {
         return new LiveAgent(

@@ -70,7 +70,8 @@ internal static class LiveZstd
         ReadOnlySpan<byte> data,
         LiveSpanHandler onDecoded,
         ref long malformedFrames,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<int, int>? onFrame = null)
     {
         var position = 0;
         while (position < data.Length)
@@ -105,6 +106,7 @@ internal static class LiveZstd
                     continue;
                 }
 
+                onFrame?.Invoke(position - frameSize, position);
                 if (!TryDecodeFrame(frame, onDecoded))
                 {
                     malformedFrames++;
@@ -146,6 +148,7 @@ internal static class LiveZstd
     /// <summary>解压一个完整帧（帧边界已由 FindFrame 确定）。容量从帧头声明值起，不足时再扩大。</summary>
     public static bool TryDecodeFrame(ReadOnlySpan<byte> frame, LiveSpanHandler onDecoded)
     {
+        ReadOnlySpan<byte> output;
         try
         {
             using var decoder = new Decompressor();
@@ -160,9 +163,8 @@ internal static class LiveZstd
             {
                 try
                 {
-                    var decoded = decoder.Unwrap(frame, capacity);
-                    onDecoded(decoded);
-                    return true;
+                    output = decoder.Unwrap(frame, capacity);
+                    break;
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException && capacity < MaxFrameOutputBytes)
                 {
@@ -174,6 +176,9 @@ internal static class LiveZstd
         {
             return false;
         }
+        // 解析器的取消或存储异常必须向上传递，不能当成解压失败并跳过该帧。
+        onDecoded(output);
+        return true;
     }
 
     /// <summary>整体解压 Codex 的归档 .jsonl.zst；声明大小超过 maxBytes 时放弃，防止一次性占满内存。</summary>

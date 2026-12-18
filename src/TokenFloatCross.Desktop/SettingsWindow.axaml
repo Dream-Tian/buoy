@@ -332,7 +332,7 @@
               <StackPanel Spacing="9">
                 <TextBlock Classes="section-title" Text="用量历史与每日汇总" />
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="历史窗口的日汇总按「日 × 来源 × 模型」保存在本机 usage-history.json，只存计数，不存对话内容。源日志被清理后仍保留；第一次会从现有 Codex / DSH 日志回填。" />
+                           Text="本机 SQLite 保存用量、额度记录和读取进度，重启后可续读。旧版每日汇总会自动备份并迁移，源日志删除后历史仍保留。不保存对话正文。" />
                 <Border Classes="rule" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
@@ -347,7 +347,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="保留期限" Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center" />
-                    <TextBlock Classes="muted" Text="更早的日汇总会在更新历史时删除；不影响原始会话日志。" />
+                    <TextBlock Classes="muted" Text="更新时删除过期的 Codex / DSH 用量和日汇总。源日志与迁移备份保留。" />
                   </StackPanel>
                   <ComboBox x:Name="HistoryRetentionBox" Grid.Column="1" Width="112" MinHeight="26"
                             FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -367,7 +367,7 @@
                 </StackPanel>
                 <StackPanel x:Name="ClearHistoryConfirmPanel" IsVisible="False" Spacing="8">
                   <TextBlock Classes="muted" TextWrapping="Wrap"
-                             Text="会删除已保存的每日汇总，并按现有 Codex / DSH 日志重新回填；已删除日志的日子无法恢复，源日志本身不受影响。" />
+                             Text="将清空 Codex / DSH 用量索引和每日汇总，再按现有日志重建。已删除日志的用量无法自动恢复。源日志、迁移备份和 WorkBuddy 不受影响。" />
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                     <Button Classes="action" Content="取消" Click="ClearHistoryCancel_Click" />
                     <Button Classes="primary" Content="确认清空并回填" Click="ClearHistoryConfirm_Click" />

@@ -27,7 +27,6 @@ public partial class MainWindow : Window
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
     private readonly DispatcherTimer _liveTimer = new();
-    private readonly LiveSessionReader _liveReader = new();
     private readonly LiveSpeedEngine _liveEngine = new();
     private LiveSpeedFrame? _liveFrame;
     private LiveReadResult? _liveRead;
@@ -511,10 +510,10 @@ public partial class MainWindow : Window
                 // 会话记录可能有好几 MB，放到后台解析，别卡住界面。
                 // 窗口给到一年：历史会话的文件很久没写过，但里面的用量仍属于「本月」等时段。
                 var since = DateTime.Now.AddDays(-400);
-                events.AddRange(await Task.Run(() => WorkBuddyUsageReader.ReadRecent(
+                events.AddRange(await App.HistoryReader.ReadWorkBuddyAsync(
                     since,
                     settings.WorkBuddyUsageEnabled,
-                    settings.WorkBuddyCnUsageEnabled)));
+                    settings.WorkBuddyCnUsageEnabled));
             }
 
             _allEvents = events;
@@ -1049,7 +1048,7 @@ public partial class MainWindow : Window
         try
         {
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var result = await _liveReader.RefreshAsync(nowMs, settings.CodexLiveEnabled, settings.DshLiveEnabled);
+            var result = await App.HistoryReader.ReadLiveAsync(nowMs, settings.CodexLiveEnabled, settings.DshLiveEnabled);
             var todayStartMs = LiveTime.LocalDayStartMs(nowMs);
             var frame = _liveEngine.Compute(result.Responses, result.Agents, nowMs, todayStartMs);
             _liveRead = result;

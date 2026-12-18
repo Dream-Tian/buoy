@@ -60,8 +60,8 @@ public sealed record DailyUsageSnapshot(
 }
 
 /// <summary>一次 <see cref="DailyUsageHistory.RefreshAsync"/> 的结果。</summary>
-/// <param name="ScannedLogs">这次是否真的重扫了会话日志；文件游标一致时直接复用已存日报表。</param>
-/// <param name="FilesScanned">本次从磁盘读到的候选会话文件数；跳过扫描时为 0。</param>
+/// <param name="ScannedLogs">这次是否执行了历史更新，可能只汇总其它视图先前已索引的事件。</param>
+/// <param name="FilesScanned">本次检查的候选会话文件数，包含复用断点的文件。跳过更新时为 0。</param>
 /// <param name="MalformedLines">本次扫描遇到的坏 JSON / 坏压缩帧数；跳过扫描时为 0。</param>
 /// <param name="Snapshot">刷新后的完整日报表（已落盘）。</param>
 public sealed record DailyUsageRefreshResult(

@@ -21,11 +21,29 @@ public partial class App : Application
     public static CrossAppSettings Settings { get; set; } = new();
 
     /// <summary>历史读取器带文件级缓存；本窗口和用量历史窗口共用，避免重复扫盘。</summary>
-    public static HistoryLogReader HistoryReader { get; } = new();
+    public static HistoryLogReader HistoryReader { get; } = new(watch: true);
 
     /// <summary>每日汇总的唯一读写入口：历史窗口、设置页和后台回填共用同一个实例。</summary>
     public static DailyUsageHistory UsageHistory { get; } = new(
         Path.Combine(SettingsStore.DataFolder, DailyUsageStore.DefaultFileName), HistoryReader);
+
+    private static int _logUpdateScheduled;
+
+    private static async void ScheduleLogUpdate()
+    {
+        // 一次文件写入常触发多次通知。只排一个后台任务，窗口隐藏时也会保存进度。
+        if (Interlocked.Exchange(ref _logUpdateScheduled, 1) != 0) return;
+        await Task.Delay(1000).ConfigureAwait(false);
+        Interlocked.Exchange(ref _logUpdateScheduled, 0);
+        if (IsExiting) return;
+        try
+        {
+            var settings = Settings;
+            await HistoryReader.ProcessChangesAsync(settings.CodexLiveEnabled, settings.DshLiveEnabled,
+                settings.WorkBuddyUsageEnabled, settings.WorkBuddyCnUsageEnabled).ConfigureAwait(false);
+        }
+        catch (Exception e) { Trace.WriteLine($"日志更新失败 {e.Message}"); }
+    }
 
     private static int _usageHistoryBackfillStarted;
     private static DispatcherTimer? _usageHistoryTimer;
@@ -48,6 +66,12 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            HistoryReader.LogsChanged += ScheduleLogUpdate;
+            desktop.Exit += (_, _) =>
+            {
+                HistoryReader.LogsChanged -= ScheduleLogUpdate;
+                HistoryReader.Dispose();
+            };
             MacWidgetSnapshotPublisher.StartServer();
             desktop.MainWindow = new MainWindow();
             // 应用级菜单（菜单栏第一项）。窗口菜单只负责「窗口」，两者合起来才是完整菜单栏。

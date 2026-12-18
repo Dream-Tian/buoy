@@ -1,632 +1,239 @@
-using System.Security;
-using System.Text.Json;
 using Buoy.History;
+using Buoy.Pricing;
+using Buoy.Usage;
 
 namespace Buoy.Live;
 
+public sealed record LogReadMetrics(long ContentBytes, long VerificationBytes, int RebuiltFiles,
+    int ResumedFiles, int DirectoryScans);
+
 /// <summary>
-/// 按需读取 Codex / DSH 的<b>全部</b>本地会话历史，供用量历史页面使用。
-///
-/// 和 <see cref="LiveSessionReader"/> 的区别：
-/// - 不限制「最近 2 天修改」或「今日 ∪ 最近 30 分钟」，而是扫描所有会话文件；
-/// - 返回完整的 <see cref="LiveResponse"/> 列表（调用方按 EndMs 再按本地日界线聚合）；
-/// - 顺带收集 Codex token_count 行里 rate_limits 的额度观测值（不算 cap）。
-///
-/// 同一个实例会缓存每个文件上一次解析后的结果，按 (Length, LastWriteTimeUtc) 失效；
-/// 日期区间变化时不需要重新读盘。建议 UI 复用一个实例。线程安全：内部用信号量串行化。
+/// 所有本机会话的唯一读取入口。绑定 DailyUsageHistory 后使用磁盘 SQLite，独立调用默认使用内存索引。
+/// 发现、增量解析、保存断点与查询在同一个后台队列中执行。
 /// </summary>
-public sealed class HistoryLogReader
+public sealed class HistoryLogReader : IDisposable
 {
-    private readonly string _codexHome;
-    private readonly string _dshHome;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<string, CachedFile> _cache = new(StringComparer.Ordinal);
-
-    public HistoryLogReader(string? codexHome = null, string? dshHome = null)
+    private readonly Dictionary<string, LogDirectory> _directories = new();
+    private DailyUsageStore? _store;
+    private SessionIndex? _index;
+    private bool _disposed;
+    private LiveCache? _live;
+    private SessionIndex Index => _index ??= new SessionIndex(_store);
+    private sealed record LiveCache(string[] Sources, long Cutoff, long Expires, LiveReadResult Result);
+    private sealed record Batch(HistoryFileCursor[] Files, LogCheckpoint[] States, int Candidates)
     {
-        _codexHome = ResolveHome(codexHome, "CODEX_HOME", ".codex");
-        _dshHome = ResolveHome(dshHome, "DSH_HOME", ".dsh");
+        public long Malformed => States.Sum(s => s.MalformedFrames + s.MalformedLines);
     }
 
-    /// <summary>
-    /// 读取结束时间在 [fromMs, toMs) 内的所有响应，以及同一时间范围内观察到的 Codex 额度快照。
-    /// 返回的列表按时间升序；响应在整个扫描结果上去重（先读到的文件拥有 Key）。
-    /// </summary>
-    public async Task<HistoryReadResult> ReadAsync(
-        long fromMs,
-        long toMs,
-        bool codexEnabled = true,
-        bool dshEnabled = true,
-        CancellationToken ct = default)
+    public LogReadMetrics LastRead { get; private set; } = new(0, 0, 0, 0, 0);
+    public event Action? LogsChanged;
+
+    public HistoryLogReader(string? codexHome = null, string? dshHome = null, bool watch = false,
+        string? userHome = null)
+    {
+        userHome ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string Home(string? path, string variable, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(path)) path = Environment.GetEnvironmentVariable(variable);
+            return Path.GetFullPath(string.IsNullOrWhiteSpace(path) ? Path.Combine(userHome, fallback) : path);
+        }
+
+        var codex = Home(codexHome, "CODEX_HOME", ".codex");
+        var dsh = Home(dshHome, "DSH_HOME", ".dsh");
+        Action? notify = watch ? () => LogsChanged?.Invoke() : null;
+        _directories[LiveSources.Codex] = new(LiveSources.Codex,
+            [Path.Combine(codex, "sessions"), Path.Combine(codex, "archived_sessions")], notify);
+        _directories[LiveSources.Dsh] = new(LiveSources.Dsh, [Path.Combine(dsh, "sessions")], notify);
+        foreach (var item in new[] { WorkBuddyUsageReader.International, WorkBuddyUsageReader.Domestic })
+            _directories[item.HomeFolder] = new(item.HomeFolder,
+                [Path.Combine(userHome, item.HomeFolder, "projects")], notify);
+    }
+
+    internal void Attach(DailyUsageStore store)
+    {
+        _gate.Wait();
+        try
+        {
+            if (_store?.Path == store.Path) return;
+            if (_store != null) throw new InvalidOperationException("日志读取器已绑定其它数据目录");
+            _index?.Dispose();
+            _index = null;
+            _live = null;
+            _store = store;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<T> Run<T>(Func<T> action, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => ReadCore(fromMs, toMs, codexEnabled, dshEnabled, ct), ct)
-                .ConfigureAwait(false);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return await Task.Run(action, ct).ConfigureAwait(false);
         }
-        finally
-        {
-            _gate.Release();
-        }
+        finally { _gate.Release(); }
     }
 
-    /// <summary>
-    /// 只枚举当前候选会话文件（不解析内容），返回路径、来源、长度与 mtime。
-    /// 每日汇总用这份游标和上次扫描结果比较：完全一致就不必重新读盘。
-    /// </summary>
-    public async Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(
-        bool codexEnabled = true,
-        bool dshEnabled = true,
-        CancellationToken ct = default)
+    private static string[] Sources(bool codex, bool dsh) =>
+        LiveSources.All.Where(s => s == LiveSources.Codex ? codex : dsh).ToArray();
+
+    private static string[] WorkSources(bool international, bool domestic) =>
+        new[] { WorkBuddyUsageReader.International, WorkBuddyUsageReader.Domestic }
+            .Where(s => s == WorkBuddyUsageReader.International ? international : domestic)
+            .Select(s => s.HomeFolder).ToArray();
+
+    private LogFile[] Discover(string[] sources, bool force, long sinceTicks, CancellationToken ct) =>
+        sources.SelectMany(s => _directories[s].Collect(force, ct))
+            .Where(item => item.Cursor.MtimeTicks >= sinceTicks)
+            .OrderBy(item => item.Cursor.MtimeTicks)
+            .ThenBy(item => item.Cursor.Path, StringComparer.Ordinal).ToArray();
+
+    public Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(bool codexEnabled = true,
+        bool dshEnabled = true, CancellationToken ct = default) => Run<IReadOnlyList<HistoryFileCursor>>(
+            () => Discover(Sources(codexEnabled, dshEnabled), true, 0, ct).Select(f => f.Cursor).ToArray(), ct);
+
+    private Batch Sync(string[] sources, bool fullCheck, CancellationToken ct, long sinceTicks = 0, bool rebuild = false)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() => DiscoverAll(codexEnabled, dshEnabled, ct), ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    /// <summary>读取全部历史（不设时间范围），供每日汇总首次回填使用。</summary>
-    public Task<HistoryReadResult> ReadAllAsync(
-        bool codexEnabled = true,
-        bool dshEnabled = true,
-        CancellationToken ct = default) =>
-        ReadAsync(long.MinValue, long.MaxValue, codexEnabled, dshEnabled, ct);
-
-    private HistoryReadResult ReadCore(long fromMs, long toMs, bool codexEnabled, bool dshEnabled,
-        CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (toMs <= fromMs)
-        {
-            return new HistoryReadResult(
-                Array.Empty<LiveResponse>(),
-                Array.Empty<LiveQuotaObservation>(),
-                0,
-                0,
-                Array.Empty<HistoryFileCursor>());
-        }
-
-        var discovered = DiscoverAll(codexEnabled, dshEnabled, ct);
-
-        var responses = new List<LiveResponse>();
-        var observations = new List<LiveQuotaObservation>();
-        var readableFiles = new List<HistoryFileCursor>(discovered.Count);
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        var seenObservations = new HashSet<ObservationKey>();
-        long malformed = 0;
-        var filesScanned = 0;
-
-        foreach (var file in discovered)
+        var before = _directories.Values.Sum(s => s.Scans);
+        var candidates = Discover(sources, fullCheck, sinceTicks, ct);
+        var known = Index.Checkpoints();
+        var reader = new LogFileReader();
+        var states = new List<LogCheckpoint>();
+        foreach (var item in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            filesScanned++;
-
-            if (!_cache.TryGetValue(file.Path, out var cached)
-                || cached.Length != file.Length
-                || cached.MtimeTicks != file.MtimeTicks)
-            {
-                try
-                {
-                    cached = ParseFile(file, ct);
-                    _cache[file.Path] = cached;
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception exception) when (IsExpectedIoFailure(exception))
-                {
-                    // 单个文件读失败不影响其它文件。它不进入 Files 游标，所以下次刷新
-                    // 仍会因游标不一致而重试，不会把「没读到的文件」当成已扫描。
-                    continue;
-                }
-            }
-
-            readableFiles.Add(file);
-            malformed += cached.MalformedLines;
-            foreach (var response in cached.Responses)
-            {
-                // 先占 Key 再按时间过滤：跨文件重复即使一份落在范围外也不能算第二份。
-                if (!seenKeys.Add(response.Key))
-                {
-                    continue;
-                }
-
-                if (response.EndMs >= fromMs && response.EndMs < toMs)
-                {
-                    responses.Add(response);
-                }
-            }
-
-            foreach (var observation in cached.QuotaObservations)
-            {
-                if (observation.ObservedMs < fromMs || observation.ObservedMs >= toMs)
-                {
-                    continue;
-                }
-
-                // 同一行被复制到多个文件时，完全相同的观测只留一份。
-                var key = new ObservationKey(
-                    observation.SourceId,
-                    observation.WindowMinutes,
-                    observation.UsedPercent,
-                    observation.ResetAtMs,
-                    observation.ObservedMs,
-                    observation.Plan);
-                if (seenObservations.Add(key))
-                {
-                    observations.Add(observation);
-                }
-            }
+            var file = item.Cursor;
+            known.TryGetValue(file.Path, out var state);
+            if (rebuild || state?.File != file || state.CreatedTicks != item.CreatedTicks)
+                state = Index.IndexFile(file, item.CreatedTicks, rebuild ? null : state, reader, ct);
+            if (state != null) states.Add(state);
         }
 
-        responses.Sort(static (left, right) =>
-        {
-            var byEnd = left.EndMs.CompareTo(right.EndMs);
-            return byEnd != 0 ? byEnd : string.CompareOrdinal(left.Key, right.Key);
-        });
-        observations.Sort(static (left, right) =>
-        {
-            var byObserved = left.ObservedMs.CompareTo(right.ObservedMs);
-            if (byObserved != 0)
-            {
-                return byObserved;
-            }
-
-            var bySource = string.CompareOrdinal(left.SourceId, right.SourceId);
-            if (bySource != 0)
-            {
-                return bySource;
-            }
-
-            var byWindow = left.WindowMinutes.CompareTo(right.WindowMinutes);
-            return byWindow != 0 ? byWindow : left.UsedPercent.CompareTo(right.UsedPercent);
-        });
-
-        return new HistoryReadResult(
-            responses.ToArray(),
-            observations.ToArray(),
-            filesScanned,
-            malformed,
-            readableFiles);
+        LastRead = new LogReadMetrics(reader.BytesRead, reader.VerificationBytes, reader.Rebuilt, reader.Resumed,
+            _directories.Values.Sum(s => s.Scans) - before);
+        return new Batch(states.Select(x => x.File).ToArray(), states.ToArray(), candidates.Length);
     }
 
-    private CachedFile ParseFile(HistoryFileCursor file, CancellationToken ct)
+    private Batch Update(string[] sources, CancellationToken ct, long sinceTicks = 0)
     {
-        var bytes = ReadAllBytesShared(file.Path);
-        var responsesByKey = new Dictionary<string, LiveResponse>(StringComparer.Ordinal);
-        var observations = new List<LiveQuotaObservation>();
-        var dedupe = new LiveDedupe();
-        ILiveSessionParser parser = file.SourceId == LiveSources.Codex
-            ? new CodexSessionParser(file.Path, key => dedupe.TryClaim(key, file.Path))
-            : new DshSessionParser(file.Path, key => dedupe.TryClaim(key, file.Path));
-        var quotaScanner = file.SourceId == LiveSources.Codex ? new CodexQuotaLineScanner() : null;
-        var lines = new LiveLineAccumulator();
-
-        void HandleLine(ReadOnlySpan<byte> line)
-        {
-            ct.ThrowIfCancellationRequested();
-            parser.ApplyLine(line, response => responsesByKey[response.Key] = response);
-            quotaScanner?.Apply(line, observations);
-        }
-
-        long malformedFrames = 0;
-        if (IsZstdFile(file.Path) && file.SourceId == LiveSources.Codex)
-        {
-            if (LiveZstd.TryDecompressWhole(bytes, LiveZstd.MaxWholeFileDecompressedBytes, out var decoded))
-            {
-                lines.Append(decoded, HandleLine);
-            }
-            else
-            {
-                malformedFrames++;
-            }
-        }
-        else if (IsZstdFile(file.Path))
-        {
-            // DSH 的 zstd 是逐帧追加的流。
-            LiveZstd.ScanFrameStream(
-                bytes,
-                decoded => lines.Append(decoded, HandleLine),
-                ref malformedFrames,
-                ct);
-        }
-        else
-        {
-            lines.Append(bytes, HandleLine);
-        }
-
-        // 若文件（或最后一个 zstd 帧）不以换行结尾，把残留在累加器里的最后一行也吐出来。
-        lines.Append("\n"u8, HandleLine);
-
-        return new CachedFile(
-            file.Length,
-            file.MtimeTicks,
-            responsesByKey.Values.ToArray(),
-            observations.ToArray(),
-            parser.MalformedLines + malformedFrames);
+        _live = null;
+        Batch batch = null!;
+        Index.Write(() => batch = Sync(sources, false, ct, sinceTicks), ct);
+        return batch;
     }
 
-    private List<HistoryFileCursor> DiscoverAll(bool codexEnabled, bool dshEnabled, CancellationToken ct)
+    public Task<HistoryReadResult> ReadAllAsync(bool codexEnabled = true, bool dshEnabled = true,
+        CancellationToken ct = default) => ReadAsync(long.MinValue, long.MaxValue, codexEnabled, dshEnabled, ct);
+
+    public Task<HistoryReadResult> ReadAsync(long fromMs, long toMs, bool codexEnabled = true,
+        bool dshEnabled = true, CancellationToken ct = default) => Run(() =>
     {
-        var discovered = new List<HistoryFileCursor>();
-        if (codexEnabled)
-        {
-            discovered.AddRange(Discover(LiveSources.Codex, ct));
-        }
+        if (toMs <= fromMs) return new HistoryReadResult([], [], 0, 0, []);
+        var batch = Update(Sources(codexEnabled, dshEnabled), ct);
+        var responses = Responses(batch, fromMs, toMs);
+        var observations = Index.Read<LiveQuotaObservation>(1, fromMs, toMs, batch.Files)
+            .OrderBy(o => o.ObservedMs).ThenBy(o => o.SourceId, StringComparer.Ordinal)
+            .ThenBy(o => o.WindowMinutes).ThenBy(o => o.UsedPercent).ToArray();
+        return new HistoryReadResult(responses, observations, batch.Candidates, batch.Malformed, batch.Files);
+    }, ct);
 
-        if (dshEnabled)
-        {
-            discovered.AddRange(Discover(LiveSources.Dsh, ct));
-        }
+    private LiveResponse[] Responses(Batch batch, long from, long to) =>
+        Index.Read<LiveResponse>(0, from, to, batch.Files)
+            .OrderBy(r => r.EndMs).ThenBy(r => r.Key, StringComparer.Ordinal).ToArray();
 
-        // 与 LiveSessionReader 相同：修改时间更早的文件先读，跨文件重复 Key 由先读者拥有。
-        discovered.Sort(static (left, right) =>
-        {
-            var byTime = left.MtimeTicks.CompareTo(right.MtimeTicks);
-            return byTime != 0 ? byTime : string.CompareOrdinal(left.Path, right.Path);
-        });
-        return discovered;
-    }
-
-    private List<HistoryFileCursor> Discover(string sourceId, CancellationToken ct)
+    public Task<IReadOnlyList<TokenUsageEvent>> ReadWorkBuddyAsync(DateTime since, bool international,
+        bool domestic, CancellationToken ct = default) => Run(() =>
     {
-        var result = new List<HistoryFileCursor>();
-        var home = sourceId == LiveSources.Codex ? _codexHome : _dshHome;
-        var roots = sourceId == LiveSources.Codex
-            ? new[] { Path.Combine(home, "sessions"), Path.Combine(home, "archived_sessions") }
-            : new[] { Path.Combine(home, "sessions") };
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            ReturnSpecialDirectories = false,
-            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
-        };
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var batch = Update(WorkSources(international, domestic), ct);
+        return Index.Read<TokenUsageEvent>(2, new DateTimeOffset(since).ToUnixTimeMilliseconds(),
+            long.MaxValue, batch.Files);
+    }, ct);
 
-        foreach (var root in roots)
-        {
-            if (!Directory.Exists(root))
-            {
-                continue;
-            }
-
-            string[] paths;
-            try
-            {
-                paths = Directory.GetFiles(root, "*", options);
-            }
-            catch (Exception exception) when (IsExpectedIoFailure(exception))
-            {
-                continue;
-            }
-
-            foreach (var path in paths)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!IsCandidate(sourceId, path) || !seen.Add(path))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    var info = new FileInfo(path);
-                    if (!info.Exists)
-                    {
-                        continue;
-                    }
-
-                    result.Add(new HistoryFileCursor(path, sourceId, info.Length, info.LastWriteTimeUtc.Ticks));
-                }
-                catch (Exception exception) when (IsExpectedIoFailure(exception))
-                {
-                    // 文件在枚举期间消失或无权访问时不纳入本次结果。
-                }
-            }
-        }
-
-        return result;
-    }
-
-    private static bool IsCandidate(string sourceId, string path)
+    /// <summary>后台合并收到的变更。禁用的目录不参与读取。</summary>
+    public Task ProcessChangesAsync(bool codex, bool dsh, bool international, bool domestic,
+        CancellationToken ct = default) => Run(() =>
     {
-        var name = Path.GetFileName(path);
-        if (sourceId == LiveSources.Codex)
-        {
-            return name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
-                   || name.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase)
-                   || name.EndsWith(".jsonl.zstd", StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (sourceId == LiveSources.Dsh)
-        {
-            return name.EndsWith(".jsonl.zstd", StringComparison.OrdinalIgnoreCase)
-                   || name.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase)
-                   || name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
-    }
-
-    private static bool IsZstdFile(string path) =>
-        path.EndsWith(".zst", StringComparison.OrdinalIgnoreCase)
-        || path.EndsWith(".zstd", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsExpectedIoFailure(Exception exception) =>
-        exception is IOException or UnauthorizedAccessException or NotSupportedException
-            or SecurityException or FileNotFoundException or DirectoryNotFoundException;
-
-    private static string ResolveHome(string? specified, string environmentVariable, string defaultFolder)
-    {
-        var value = !string.IsNullOrWhiteSpace(specified)
-            ? specified
-            : Environment.GetEnvironmentVariable(environmentVariable);
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            return Path.GetFullPath(value);
-        }
-
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(userProfile))
-        {
-            userProfile = Environment.GetEnvironmentVariable("HOME") ?? string.Empty;
-        }
-
-        return Path.Combine(userProfile, defaultFolder);
-    }
-
-    private static byte[] ReadAllBytesShared(string path)
-    {
-        using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
-        var length = stream.Length;
-        if (length > int.MaxValue)
-        {
-            throw new IOException("session file is too large");
-        }
-
-        var buffer = new byte[(int)length];
-        var read = 0;
-        while (read < buffer.Length)
-        {
-            var count = stream.Read(buffer, read, buffer.Length - read);
-            if (count <= 0)
-            {
-                break;
-            }
-
-            read += count;
-        }
-
-        if (read != buffer.Length)
-        {
-            Array.Resize(ref buffer, read);
-        }
-
-        return buffer;
-    }
-
-    private sealed record CachedFile(
-        long Length,
-        long MtimeTicks,
-        IReadOnlyList<LiveResponse> Responses,
-        IReadOnlyList<LiveQuotaObservation> QuotaObservations,
-        long MalformedLines);
-
-    private readonly record struct ObservationKey(
-        string SourceId,
-        int WindowMinutes,
-        double UsedPercent,
-        long? ResetAtMs,
-        long ObservedMs,
-        string? Plan);
-}
-
-/// <summary>
-/// 从 Codex 的 event_msg/token_count 行抽取 rate_limits（QUOTAS 3）。
-/// 只处理额度观测，不产出响应；响应由同一个文件里的 CodexSessionParser 负责。
-/// </summary>
-internal sealed class CodexQuotaLineScanner
-{
-    private const long CopiedHistoryToleranceMs = 2000;
-
-    private long? _fileCreatedMs;
-    private long? _subagentStartOrdinal;
-
-    public void Apply(ReadOnlySpan<byte> line, List<LiveQuotaObservation> output)
-    {
-        // 不相关的大多数行直接跳过，避免为了额度再解析所有行。
-        if (line.IndexOf("rate_limits"u8) < 0 && line.IndexOf("session_meta"u8) < 0)
-        {
-            return;
-        }
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(line.ToArray(), new JsonDocumentOptions { MaxDepth = 256 });
-        }
-        catch (JsonException)
-        {
-            // 坏行由 CodexSessionParser 计入 MalformedLines，这里不重复计数。
-            return;
-        }
-
-        using (document)
-        {
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return;
-            }
-
-            if (!root.TryGetProperty("timestamp", out var timestampValue)
-                || !LiveJson.TryTimestamp(timestampValue, out var ts))
-            {
-                return;
-            }
-
-            var type = LiveJson.String(root, "type");
-            if (string.Equals(type, "session_meta", StringComparison.Ordinal))
-            {
-                ApplySessionMeta(root, ts);
-                return;
-            }
-
-            if (_fileCreatedMs is { } created && ts < created - CopiedHistoryToleranceMs)
-            {
-                return;
-            }
-
-            if (_subagentStartOrdinal is { } start
-                && LiveJson.Ordinal(root) is { } ordinal
-                && ordinal < start)
-            {
-                return;
-            }
-
-            if (!string.Equals(type, "event_msg", StringComparison.Ordinal)
-                || !root.TryGetProperty("payload", out var payload)
-                || payload.ValueKind != JsonValueKind.Object
-                || !string.Equals(LiveJson.String(payload, "type"), "token_count", StringComparison.Ordinal)
-                || !payload.TryGetProperty("rate_limits", out var limits)
-                || limits.ValueKind != JsonValueKind.Object)
-            {
-                return;
-            }
-
-            if (limits.TryGetProperty("limit_id", out var limitId))
-            {
-                if (limitId.ValueKind == JsonValueKind.Null)
-                {
-                    // null / 缺省：只按旧的 codex 桶处理。
-                }
-                else if (limitId.ValueKind != JsonValueKind.String
-                         || !string.Equals(limitId.GetString(), "codex", StringComparison.Ordinal))
-                {
-                    return;
-                }
-            }
-
-            var plan = LiveJson.String(limits, "plan_type");
-            if (plan is not null)
-            {
-                plan = plan.Trim();
-                if (plan.Length == 0)
-                {
-                    plan = null;
-                }
-            }
-
-            // 两个窗口同类时只保留 primary（QUOTAS 3）。
-            var seenKinds = new HashSet<int>();
-            foreach (var name in new[] { "primary", "secondary" })
-            {
-                if (!limits.TryGetProperty(name, out var window) || window.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                if (!TryNumber(window, "used_percent", out var usedPercent)
-                    || !TryNumber(window, "window_minutes", out var windowMinutes)
-                    || windowMinutes <= 0
-                    || windowMinutes > int.MaxValue)
-                {
-                    continue;
-                }
-
-                var minutes = (int)Math.Round(windowMinutes);
-                if (minutes <= 0 || !seenKinds.Add(WindowKind(minutes)))
-                {
-                    continue;
-                }
-
-                output.Add(new LiveQuotaObservation(
-                    LiveSources.Codex,
-                    minutes,
-                    usedPercent,
-                    ReadResetAtMs(window, ts),
-                    ts,
-                    plan));
-            }
-        }
-    }
-
-    private void ApplySessionMeta(JsonElement root, long ts)
-    {
-        if (_fileCreatedMs is not null
-            || !root.TryGetProperty("payload", out var payload)
-            || payload.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        _fileCreatedMs = ts;
-        if (payload.TryGetProperty("subagent_history_start_ordinal", out var startOrdinal))
-        {
-            _subagentStartOrdinal = LiveJson.OrdinalValue(startOrdinal);
-        }
-    }
-
-    private static int WindowKind(int windowMinutes) => windowMinutes switch
-    {
-        >= 290 and <= 310 => 300,
-        >= 10000 and <= 10160 => 10080,
-        _ => windowMinutes
-    };
-
-    private static bool TryNumber(JsonElement parent, string name, out double value)
-    {
-        value = 0;
-        if (!parent.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Number)
-        {
-            return false;
-        }
-
-        if (!element.TryGetDouble(out value) || !double.IsFinite(value))
-        {
-            value = 0;
-            return false;
-        }
-
+        var sources = Sources(codex, dsh).Concat(WorkSources(international, domestic))
+            .Where(s => _directories[s].IsDirty).ToArray();
+        if (sources.Length > 0) Update(sources, ct);
         return true;
-    }
+    }, ct);
 
-    private static long? ReadResetAtMs(JsonElement window, long observedMs)
+    public Task<LiveReadResult> ReadLiveAsync(long nowMs, bool codexEnabled, bool dshEnabled,
+        CancellationToken ct = default) => Run(() =>
     {
-        if (TryNumber(window, "resets_at", out var resetAt))
+        const long window = 2 * 86_400_000L;
+        var sources = Sources(codexEnabled, dshEnabled);
+        var cutoff = Math.Min(LiveTime.LocalDayStartMs(nowMs), nowMs - LiveSpeedEngine.FallbackWindowMs);
+        if (_live is { } cache && cache.Sources.SequenceEqual(sources) && nowMs < cache.Expires
+            && cutoff >= cache.Cutoff && sources.All(s => !_directories[s].NeedsCheck))
         {
-            return SafeUnixMs(resetAt * 1000d);
+            LastRead = new(0, 0, 0, 0, 0);
+            // 午夜后的前 30 分钟，时间窗口每帧向前滑动。只在有响应过期时裁剪内存快照。
+            var cached = cache.Result;
+            if (cached.Responses.Count == 0 || cached.Responses[0].EndMs >= cutoff) return cached;
+            var retained = cached.Responses.Where(r => r.EndMs >= cutoff).ToArray();
+            var trimmed = cached with
+            {
+                Responses = retained,
+                Sources = cached.Sources.Select(s => s with
+                    { ResponseCount = retained.Count(r => r.SourceId == s.SourceId) }).ToArray()
+            };
+            _live = cache with { Cutoff = cutoff, Result = trimmed };
+            return trimmed;
         }
 
-        if (TryNumber(window, "resets_in_seconds", out var resetsIn))
-        {
-            return SafeUnixMs(observedMs + resetsIn * 1000d);
-        }
+        var since = DateTimeOffset.FromUnixTimeMilliseconds(nowMs - window).UtcTicks;
+        var batch = Update(sources, ct, since);
+        var responses = Responses(batch, cutoff, long.MaxValue);
+        var agents = batch.States.Select(s => s.Agent!).OrderBy(a => a.SourceId, StringComparer.Ordinal)
+            .ThenBy(a => a.Id, StringComparer.Ordinal).ToArray();
+        var status = LiveSources.All.Select(id => new LiveSourceStatus(id, sources.Contains(id),
+            _directories[id].Exists, batch.Files.Count(f => f.SourceId == id),
+            responses.Count(r => r.SourceId == id), agents.Count(a => a.SourceId == id),
+            batch.States.Where(s => s.File.SourceId == id).Sum(s => s.MalformedFrames + s.MalformedLines))).ToArray();
+        var result = new LiveReadResult(responses, agents, status);
+        var expires = batch.Files.Length == 0 ? long.MaxValue :
+            new DateTimeOffset(batch.Files[0].MtimeTicks, TimeSpan.Zero).ToUnixTimeMilliseconds() + window + 1;
+        if (batch.Candidates == batch.Files.Length) _live = new LiveCache(sources, cutoff, expires, result);
+        return result;
+    }, ct);
 
-        return null;
-    }
-
-    private static long? SafeUnixMs(double value)
+    internal Task<DailyUsageRefreshResult> RefreshHistoryAsync(bool codex, bool dsh, int retention,
+        bool force, long now, PriceTable prices, bool clear, CancellationToken ct) => Run(() =>
     {
-        if (!double.IsFinite(value))
+        _live = null;
+        DailyUsageRefreshResult result = null!;
+        Index.Write(() =>
         {
-            return null;
-        }
+            if (clear) Index.ClearHistory();
+            var pruning = Index.ApplyRetention(retention, now);
+            var batch = Sync(Sources(codex, dsh), true, ct, rebuild: force);
+            result = Index.Summarize(batch.Files, batch.Candidates, batch.Malformed, prices, retention, now,
+                force || pruning || LastRead.RebuiltFiles > 0 || LastRead.ResumedFiles > 0, ct);
+        }, ct);
+        return result;
+    }, ct);
 
-        const double Max = long.MaxValue;
-        const double Min = long.MinValue;
-        return (long)Math.Truncate(Math.Clamp(value, Min, Max));
+    internal Task ClearHistoryAsync(CancellationToken ct) => Run(() =>
+    {
+        _live = null;
+        Index.Write(Index.ClearHistory, ct);
+        return true;
+    }, ct);
+
+    public void Dispose()
+    {
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            foreach (var directory in _directories.Values) directory.Dispose();
+            _index?.Dispose();
+        }
+        finally { _gate.Release(); }
     }
 }

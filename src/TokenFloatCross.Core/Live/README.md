@@ -1,15 +1,16 @@
 # Buoy.Live — 实时速度 Core API
 
-`Buoy.Live` 只做本地只读：读取 Codex / DSH 本机会话 → 计算 3 秒实时速度、今日汇总与
-300 秒曲线；`HistoryLogReader` 还负责为 `Buoy.History` 的全量回填提供历史读取。
-不依赖 Avalonia，不读对话内容，不写磁盘。
+`Buoy.Live` 从本机 Codex / DSH 日志计算 3 秒实时速度、今日汇总与 300 秒曲线。
+桌面应用调用 `App.HistoryReader.ReadLiveAsync`，与额度估算、历史、WorkBuddy 共享
+[本地 SQLite 索引](../History/README.md)。独立使用 `LiveSessionReader` 时采用内存索引。
+源日志始终只读。
 
 ## 最小用法
 
 ```csharp
 using Buoy.Live;
 
-var reader = new LiveSessionReader();   // 默认 $CODEX_HOME|~/.codex、$DSH_HOME|~/.dsh
+using var reader = new LiveSessionReader();   // 默认 $CODEX_HOME|~/.codex、$DSH_HOME|~/.dsh
 var engine = new LiveSpeedEngine();     // 每个窗口一个实例
 
 var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -104,59 +105,27 @@ public sealed record LiveSourceFrame(
 - 今日峰值是逐秒实测桶（覆盖整天）的 3 桶滑动平均最大值，再与运行期实测的 live 峰值取大。
 - Engine 也会按 `Key` 去重（保留先出现的），即使 Reader 已经全局去重。
 
-## Reader 行为
+## 读取、断点和缓存
 
-- 目录：`<codexHome>/sessions`、`<codexHome>/archived_sessions`（`.jsonl`、`.jsonl.zst`）；
-  `<dshHome>/sessions`（递归，`session.v4.jsonl.zstd` 和兼容 `.jsonl`）。
-- 只发现最近 2 天修改过且匹配文件名的文件；每轮 stat 已发现文件，内容未变不重读；支持追加。
-- DSH `.zstd` 逐帧解码（多帧独立压缩）。不完整尾帧保留字节等下一轮；坏帧/坏行跳过并计入 `MalformedLines`。
-- Codex `.jsonl.zst` 是归档，整份解压并在文件变化时重置重读；`.jsonl` 追加读取。
-- 跨文件全局 `Key` 先到先得：先读 mtime 更早的文件（同 mtime 按路径 ordinal）。文件被截断/替换重读会释放它先前的 key。
-- 返回 `Responses` 为 `EndMs >= min(todayStart, now-30min)`；按 EndMs 升序、Key ordinal。`Agents` 是本轮发现并启用来源的全部会话，
-  按 SourceId、Id ordinal。
-- 单个文件读失败/目录不可读不抛出，不拖垮其它来源；`Sources[].MalformedLines` 汇总该来源的坏帧与坏行。
-- 只读取结构字段（时间、token、模型、来源、项目名、阶段）；不保存或输出对话/提示词/工具内容。
-
-## 全量历史读取：HistoryLogReader
-
-用量历史的回填用 `HistoryLogReader`：它不限制「最近 2 天修改」，会扫描启用来源下的全部
-候选会话文件；返回的 `HistoryReadResult.Files` 是本轮成功读取（或命中解析缓存）的会话
-文件游标（`Buoy.History.HistoryFileCursor`：`path` / `source` / `length` / `mtime_ticks`）；
-读失败的文件不在里面，下次刷新会因游标不一致而重试。
-
-```csharp
-public sealed class HistoryLogReader {
-    public HistoryLogReader(string? codexHome = null, string? dshHome = null);
-    public Task<HistoryReadResult> ReadAsync(long fromMs, long toMs,
-        bool codexEnabled = true, bool dshEnabled = true, CancellationToken ct = default);
-    public Task<IReadOnlyList<HistoryFileCursor>> ListFilesAsync(
-        bool codexEnabled = true, bool dshEnabled = true, CancellationToken ct = default);
-    public Task<HistoryReadResult> ReadAllAsync(
-        bool codexEnabled = true, bool dshEnabled = true, CancellationToken ct = default);
-}
-
-public sealed record HistoryReadResult(
-    IReadOnlyList<LiveResponse> Responses,
-    IReadOnlyList<LiveQuotaObservation> QuotaObservations,
-    int FilesScanned, long MalformedLines,
-    IReadOnlyList<HistoryFileCursor> Files);
-```
-
-- `ListFilesAsync` 只枚举候选会话文件（不解析内容），返回路径、来源、长度与 mtime；
-  `DailyUsageHistory` 用它和上次存下的 `files` 游标比较，完全一致就不必重读日志。
-- `ReadAllAsync` 等价于 `ReadAsync(long.MinValue, long.MaxValue, ...)`，用于首次回填。
-  `Responses` 仍按 EndMs 升序，并在整个扫描结果上按 `Key` 去重（先读 mtime 更早的文件）；
-  按本地日、来源、模型聚合交给 `Buoy.History.DailyUsageAggregator`。
-- `HistoryReadResult.Files` 是本次成功读取的会话文件游标（读失败的不写入，下次会重试）；
-  `ReadAsync` 的 `Responses` / `QuotaObservations` 仍只含 `[fromMs, toMs)` 内的记录
-  （后者按 `ObservedMs`）。
-- 和 `LiveSessionReader` 一样，实例内按 (Length, mtime) 缓存每个文件的解析结果，线程安全
-  （内部信号量）；同一实例再次读取未变化的文件不会重复解析。
+- `HistoryLogReader` 支持 `ReadLiveAsync`、`ReadAsync(fromMs, toMs)`、`ReadAllAsync`、
+  `ReadWorkBuddyAsync` 和仅枚举文件的 `ListFilesAsync`。调用方负责 Dispose。
+- Codex 发现 `sessions` 与 `archived_sessions`，DSH 发现 `sessions`。
+  实时只用最近两天修改的文件，返回今日或最近 30 分钟的响应。历史按结束时间、
+  额度观测按观测时间筛选，时间范围左闭右开。
+- 启用 `watch: true` 时，桌面端合并一秒内的通知，调用 `ProcessChangesAsync`。
+  无变更的实时帧复用快照。读取时每隔 30 秒重新核对目录，监听创建失败时缩短为 3 秒。
+  打开历史和后台每 10 分钟的刷新都会主动核对文件清单。
+- 文件变化后校验创建时间以及原文件头尾各至多 1 KiB 的摘要。
+  对正常追加的 JSONL 只解析新增字节，半行从上个完整行末尾重读。
+  DSH zstd 从未完成帧或跨帧行起点继续，Codex 压缩归档发生变化时整份解压。
+  截断、同长度但修改时间变化或校验失败只重建相应文件。
+- 首次发现按修改时间和路径排序。相同请求只选最早入库的可用副本。
+  磁盘索引返回的 `LiveResponse.Key` 是请求键摘要。解析状态不含对话正文和半行文本。
+- `LastRead` 区分日志内容字节、验证字节、重建文件数、续读文件数及目录扫描次数。
+  `FilesScanned` 包含检查过的候选文件，不等于从头读取的文件数。
 
 ## 测试
 
 ```sh
-export PATH="$HOME/.dotnet:$PATH"
-export NUGET_PACKAGES="$PWD/.nuget/packages"
-dotnet test tests/Buoy.Core.Tests/Buoy.Core.Tests.csproj -p:NuGetAudit=false
+dotnet test tests/Buoy.Core.Tests/Buoy.Core.Tests.csproj -c Release
 ```

@@ -36,7 +36,12 @@ public sealed class DailyUsageStore
     public bool Exists => File.Exists(Path);
 
     /// <summary>读取汇总；文件不存在、损坏、版本不认识时返回空快照。</summary>
-    public DailyUsageSnapshot Load()
+    public DailyUsageSnapshot Load() => Load(false);
+
+    // 文件暂不可访问时不能把空白快照当成已经成功迁移的历史。
+    internal DailyUsageSnapshot LoadForMigration() => Load(true);
+
+    private DailyUsageSnapshot Load(bool strictIo)
     {
         lock (_ioGate)
         {
@@ -63,8 +68,8 @@ public sealed class DailyUsageStore
 
                 return Sanitize(snapshot);
             }
-            catch (Exception exception) when (exception is JsonException or IOException
-                                                  or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception exception) when (exception is JsonException || (!strictIo &&
+                exception is IOException or UnauthorizedAccessException or NotSupportedException))
             {
                 Trace.WriteLine($"Buoy usage history load failed: {exception.GetType().Name}: {exception.Message}");
                 return DailyUsageSnapshot.Empty();
