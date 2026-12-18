@@ -59,11 +59,20 @@ struct ChatGptWindowSnapshot: Decodable {
     let resetAtUnixSeconds: Int64?
 
     var label: String {
-        guard let duration = windowSeconds, duration > 0 else { return "当前" }
-        if duration == 604_800 { return "每周" }
-        if duration.isMultiple(of: 86_400) { return "\(duration / 86_400) 天" }
-        if duration.isMultiple(of: 3_600) { return "\(duration / 3_600) 小时" }
-        return "\(max(1, duration / 60)) 分钟"
+        guard var remaining = windowSeconds, remaining > 0 else { return "当前" }
+        if remaining == 604_800 { return "每周" }
+
+        let units: [(Int64, String)] = [(86_400, "天"), (3_600, "小时"), (60, "分钟"), (1, "秒")]
+        var parts: [String] = []
+        for (unitSeconds, unit) in units {
+            // 保留常见的「24 小时」表示；多天周期拆分为天和剩余时长。
+            if unitSeconds == 86_400 && remaining < 172_800 { continue }
+            if remaining >= unitSeconds {
+                parts.append("\(remaining / unitSeconds) \(unit)")
+                remaining %= unitSeconds
+            }
+        }
+        return parts.joined(separator: " ")
     }
 
     func remaining(at date: Date) -> Double? {

@@ -43,6 +43,18 @@
                 <StackPanel x:Name="LiveSourcesPanel" Spacing="8" />
               </StackPanel>
             </Border>
+
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="section-title" Text="Codex 本地用量" VerticalAlignment="Center" />
+                  <CheckBox x:Name="CodexLocalUsageBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
+                            Click="CodexLocalUsageBox_Click" />
+                </Grid>
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="默认关闭。开启后在「配额」页按官方重置窗口汇总本机 Codex 日志的 Token 与 API 等价成本；只读用量字段，不上传日志，不代表官方剩余额度。" />
+              </StackPanel>
+            </Border>
           </StackPanel>
 
           <StackPanel x:Name="GeneralPage" IsVisible="False">

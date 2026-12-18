@@ -33,7 +33,8 @@ public sealed record CrossAppSettings(
     IReadOnlyList<string>? DetectedLiveSources = null,
     string? UsageSyncFolder = null,
     bool UsageSyncEnabled = false,
-    string? DeviceName = null)
+    string? DeviceName = null,
+    bool CodexLocalUsageEnabled = false)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -271,7 +272,8 @@ public sealed class CrossSettingsStore
             ExplicitlyEnabledLiveSources = NormalizeSourceIds(settings.ExplicitlyEnabledLiveSources),
             UsageSyncFolder = settings.NormalizedUsageSyncFolder,
             UsageSyncEnabled = settings.UsageSyncEnabled,
-            DeviceName = string.IsNullOrWhiteSpace(settings.DeviceName) ? null : settings.DeviceName.Trim()
+            DeviceName = string.IsNullOrWhiteSpace(settings.DeviceName) ? null : settings.DeviceName.Trim(),
+            CodexLocalUsageEnabled = settings.CodexLocalUsageEnabled
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -348,7 +350,8 @@ public sealed class CrossSettingsStore
         null,
         string.IsNullOrWhiteSpace(stored.UsageSyncFolder) ? null : stored.UsageSyncFolder.Trim(),
         stored.UsageSyncEnabled,
-        string.IsNullOrWhiteSpace(stored.DeviceName) ? null : stored.DeviceName.Trim());
+        string.IsNullOrWhiteSpace(stored.DeviceName) ? null : stored.DeviceName.Trim(),
+        stored.CodexLocalUsageEnabled);
 
     private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
     {
@@ -437,6 +440,8 @@ public sealed class CrossSettingsStore
         public bool UsageSyncEnabled { get; set; }
 
         public string? DeviceName { get; set; }
+
+        public bool CodexLocalUsageEnabled { get; set; }
     }
 
     /// <summary>
