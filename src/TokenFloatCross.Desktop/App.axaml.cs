@@ -151,19 +151,12 @@ public partial class App : Application
                     tray.ToolTipText = "今日 0 · 0次 · 费用 $0.00";
                 }
                 var menu = new NativeMenu();
-                var show = new NativeMenuItem("显示");
-                show.Click += (_, _) => ShowMain();
-                var settings = new NativeMenuItem("设置");
-                settings.Click += (_, _) => ShowSettings();
-                var exit = new NativeMenuItem("退出");
-                exit.Click += (_, _) =>
-                {
-                    IsExiting = true;
-                    desktop.Shutdown();
-                };
-                menu.Add(show);
-                menu.Add(settings);
-                menu.Add(exit);
+                menu.Add(MenuItem("显示主窗口", null, ShowMain));
+                menu.Add(MenuItem("用量历史…", null, ShowHistory));
+                menu.Add(MenuItem("设置…", null, () => ShowSettings()));
+                menu.Add(MenuItem("刷新", null, RefreshFromMenu));
+                menu.Add(new NativeMenuItemSeparator());
+                menu.Add(MenuItem("退出", null, ExitApp));
                 tray.Menu = menu;
                 tray.Clicked += (_, _) => ShowMain();
                 TrayIcon.SetIcons(this, new TrayIcons { tray });
@@ -247,28 +240,155 @@ public partial class App : Application
     public static NativeMenu BuildAppMenu()
     {
         var menu = new NativeMenu();
-        menu.Add(MenuItem("设置…", new KeyGesture(Key.OemComma, KeyModifiers.Meta), ShowSettings));
+        menu.Add(MenuItem("关于 Buoy", null, ShowAbout));
         menu.Add(new NativeMenuItemSeparator());
-        menu.Add(MenuItem("隐藏 Buoy", new KeyGesture(Key.H, KeyModifiers.Meta), HideWindows));
+        menu.Add(MenuItem("设置…", new KeyGesture(Key.OemComma, KeyModifiers.Meta), () => ShowSettings()));
+        if (OperatingSystem.IsMacOS() && CreateServicesMenuItem() is { } services)
+        {
+            menu.Add(new NativeMenuItemSeparator());
+            menu.Add(services);
+        }
+
+        menu.Add(new NativeMenuItemSeparator());
+        menu.Add(MenuItem("隐藏 Buoy", new KeyGesture(Key.H, KeyModifiers.Meta), HideApplication));
+        if (OperatingSystem.IsMacOS())
+        {
+            menu.Add(MenuItem("隐藏其他", new KeyGesture(Key.H, KeyModifiers.Meta | KeyModifiers.Alt),
+                HideOtherApplications));
+            menu.Add(MenuItem("全部显示", null, ShowAllApplications));
+        }
+
         menu.Add(new NativeMenuItemSeparator());
         menu.Add(MenuItem("退出 Buoy", new KeyGesture(Key.Q, KeyModifiers.Meta), ExitApp));
         return menu;
     }
 
-    /// <summary>窗口菜单栏里除应用菜单之外的那几项。</summary>
-    public static NativeMenu BuildWindowMenu()
+    private static NativeMenuItem? CreateServicesMenuItem()
+    {
+        try
+        {
+            var type = Type.GetType("Avalonia.Native.MacOSNativeMenuCommands, Avalonia.Native");
+            var property = type?.GetField("IsServicesSubmenuProperty",
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static)
+                ?.GetValue(null) as AvaloniaProperty;
+            if (property is null) return null;
+            var submenu = new NativeMenu();
+            submenu[property] = true;
+            return new NativeMenuItem("服务") { Menu = submenu };
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>窗口级菜单：编辑与窗口。每次打开菜单 / 触发快捷键前重建，以反映当前焦点和窗口。</summary>
+    public static NativeMenu BuildWindowMenu(Window owner)
     {
         var menu = new NativeMenu();
-        var windowMenu = new NativeMenuItem("窗口") { Menu = new NativeMenu() };
-        windowMenu.Menu.Add(MenuItem("显示主窗口", new KeyGesture(Key.D0, KeyModifiers.Meta), ShowMain));
-        windowMenu.Menu.Add(MenuItem("关闭窗口", new KeyGesture(Key.W, KeyModifiers.Meta), HideWindows));
-        menu.Add(windowMenu);
+        void Populate()
+        {
+            menu.Items.Clear();
+            if (OperatingSystem.IsMacOS())
+            {
+                var editMenu = new NativeMenuItem("编辑") { Menu = new NativeMenu() };
+                PopulateEditMenu(editMenu.Menu!, owner);
+                menu.Add(editMenu);
+            }
+
+            var windowMenu = new NativeMenuItem("窗口") { Menu = new NativeMenu() };
+            PopulateWindowMenu(windowMenu.Menu!, owner);
+            menu.Add(windowMenu);
+        }
+
+        menu.NeedsUpdate += (_, _) => Populate();
+        Populate();
         return menu;
     }
 
-    private static NativeMenuItem MenuItem(string header, KeyGesture gesture, Action action)
+    private static void PopulateEditMenu(NativeMenu menu, Window owner)
     {
-        var item = new NativeMenuItem(header) { Gesture = gesture };
+        var box = owner.FocusManager?.GetFocusedElement() as TextBox;
+        void Add(string header, KeyGesture gesture, Action<TextBox> action, bool enabled)
+        {
+            var target = box;
+            var item = MenuItem(header, gesture, () =>
+            {
+                if (target is not null) action(target);
+            });
+            item.IsEnabled = enabled;
+            menu.Add(item);
+        }
+
+        Add("撤销", new KeyGesture(Key.Z, KeyModifiers.Meta), target => target.Undo(),
+            box is { CanUndo: true });
+        Add("重做", new KeyGesture(Key.Z, KeyModifiers.Meta | KeyModifiers.Shift), target => target.Redo(),
+            box is { CanRedo: true });
+        menu.Add(new NativeMenuItemSeparator());
+        Add("剪切", new KeyGesture(Key.X, KeyModifiers.Meta), target => target.Cut(),
+            box is { CanCut: true });
+        Add("复制", new KeyGesture(Key.C, KeyModifiers.Meta), target => target.Copy(),
+            box is { CanCopy: true });
+        Add("粘贴", new KeyGesture(Key.V, KeyModifiers.Meta), target => target.Paste(),
+            box is { CanPaste: true });
+        menu.Add(new NativeMenuItemSeparator());
+        Add("全选", new KeyGesture(Key.A, KeyModifiers.Meta), target => target.SelectAll(),
+            box is not null && !string.IsNullOrEmpty(box.Text));
+    }
+
+    private static void PopulateWindowMenu(NativeMenu menu, Window owner)
+    {
+        menu.Add(MenuItem("关闭窗口", new KeyGesture(Key.W, KeyModifiers.Meta), () => CloseWindow(owner)));
+        menu.Add(MenuItem("用量历史…", new KeyGesture(Key.Y, KeyModifiers.Meta), ShowHistory));
+        menu.Add(new NativeMenuItemSeparator());
+        menu.Add(MenuItem("最小化", new KeyGesture(Key.M, KeyModifiers.Meta), () => MinimizeWindow(owner)));
+        var zoom = MenuItem("缩放", null, () => ToggleZoom(owner));
+        zoom.IsEnabled = owner.CanResize;
+        menu.Add(zoom);
+        menu.Add(new NativeMenuItemSeparator());
+        menu.Add(MenuItem("前置全部窗口", null, BringAllWindowsToFront));
+        menu.Add(new NativeMenuItemSeparator());
+
+        var entries = new List<(string Title, Window Window, Action Show, KeyGesture? Gesture)>();
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            if (desktop.MainWindow is MainWindow main)
+            {
+                entries.Add(("主窗口", main, () => ShowMain(),
+                    new KeyGesture(Key.D0, KeyModifiers.Meta)));
+            }
+
+            if (_settingsWindow is { IsVisible: true } settings)
+            {
+                entries.Add(("设置", settings, () => ShowSettings(), null));
+            }
+
+            foreach (var history in desktop.Windows.OfType<HistoryWindow>().Where(window => window.IsVisible))
+            {
+                entries.Add(("用量历史", history, () => ShowHistory(), null));
+            }
+        }
+
+        if (!entries.Any(entry => ReferenceEquals(entry.Window, owner)))
+        {
+            entries.Add((string.IsNullOrWhiteSpace(owner.Title) ? "窗口" : owner.Title!, owner,
+                () => ActivateWindow(owner), null));
+        }
+
+        foreach (var entry in entries)
+        {
+            var item = MenuItem(entry.Title, entry.Gesture, entry.Show);
+            item.ToggleType = NativeMenuItemToggleType.Radio;
+            item.IsChecked = ReferenceEquals(entry.Window, owner);
+            menu.Add(item);
+        }
+    }
+
+    private static NativeMenuItem MenuItem(string header, KeyGesture? gesture, Action action)
+    {
+        var item = new NativeMenuItem(header);
+        if (gesture is not null) item.Gesture = gesture;
         item.Click += (_, _) => action();
         return item;
     }
@@ -288,6 +408,84 @@ public partial class App : Application
         }
 
         SyncActivationPolicySoon();
+    }
+
+    private static void HideApplication()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            MacWindowLevel.HideApplication();
+        }
+        else
+        {
+            HideWindows();
+        }
+    }
+
+    private static void HideOtherApplications()
+    {
+        if (OperatingSystem.IsMacOS()) MacWindowLevel.HideOtherApplications();
+    }
+
+    private static void ShowAllApplications()
+    {
+        if (OperatingSystem.IsMacOS()) MacWindowLevel.ShowAllApplications();
+    }
+
+    private static void ShowAbout() => ShowSettings("About");
+
+    private static void CloseWindow(Window window)
+    {
+        if (window is MainWindow main)
+        {
+            main.Hide();
+            SyncActivationPolicySoon();
+        }
+        else
+        {
+            window.Close();
+        }
+    }
+
+    private static void MinimizeWindow(Window window)
+    {
+        if (window.WindowState != WindowState.Minimized)
+        {
+            window.WindowState = WindowState.Minimized;
+        }
+    }
+
+    private static void ToggleZoom(Window window)
+    {
+        if (!window.CanResize) return;
+        window.WindowState = window.WindowState == WindowState.Maximized
+            ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private static void BringAllWindowsToFront()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            SetRegularApplication(true);
+            MacWindowLevel.ActivateApplication();
+            MacWindowLevel.BringAllWindowsToFront();
+            return;
+        }
+
+        if (Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
+        foreach (var window in desktop.Windows.Where(window => window.IsVisible))
+        {
+            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+            window.Activate();
+        }
+    }
+
+    public static void RefreshFromMenu()
+    {
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main })
+        {
+            _ = main.RefreshFromMenuAsync();
+        }
     }
 
     /// <summary>
@@ -396,10 +594,11 @@ public partial class App : Application
         }
 
         var window = desktop.MainWindow ?? new MainWindow();
+        var showNow = !window.IsVisible;
         desktop.MainWindow = window;
-        if (window is MainWindow main)
+        if (window is MainWindow main && showNow)
         {
-            // 每次点「显示」都回到「现在」，不沿用上次停留的那个页签。
+            // 隐藏后重新显示时回到「现在」；已经在前台时只激活窗口，不改当前页签。
             main.ShowPage("Now");
         }
 
@@ -432,7 +631,7 @@ public partial class App : Application
     /// <summary>
     /// 设置窗口按独立窗口显示，不阻塞主窗口；点主窗口可以把它抬到设置上面。
     /// </summary>
-    public static void ShowSettings()
+    public static void ShowSettings(string? tab = null)
     {
         if (Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -441,25 +640,15 @@ public partial class App : Application
 
         if (_settingsWindow is { } existing)
         {
-            if (existing.IsVisible)
-            {
-                MacWindowLevel.ActivateApplication();
-                existing.Activate();
-            }
-            else
-            {
-                SetRegularApplication(true);
-                existing.Show();
-                MacWindowLevel.ActivateApplication();
-                existing.Activate();
-            }
-
+            if (tab is not null) existing.ShowTab(tab);
+            ActivateWindow(existing);
             return;
         }
 
         var main = desktop.MainWindow as MainWindow;
         var window = new SettingsWindow(main);
         _settingsWindow = window;
+        if (tab is not null) window.ShowTab(tab);
         window.Closed += async (_, _) =>
         {
             _settingsWindow = null;
@@ -469,10 +658,46 @@ public partial class App : Application
                 await main.RefreshAfterSettingsAsync();
             }
         };
+        ActivateWindow(window);
+    }
+
+    /// <summary>打开或激活「用量历史」窗口；不强制显示已经隐藏的主窗口。</summary>
+    public static void ShowHistory()
+    {
+        if (Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            return;
+        }
+
+        var existing = desktop.Windows.OfType<HistoryWindow>().FirstOrDefault(window => window.IsVisible);
+        if (existing is not null)
+        {
+            ActivateWindow(existing);
+            return;
+        }
+
+        var main = desktop.MainWindow as MainWindow;
+        if (main is null)
+        {
+            ShowMain();
+            main = desktop.MainWindow as MainWindow;
+            if (main is null) return;
+        }
+
         SetRegularApplication(true);
-        window.Show();
+        main.ShowHistoryWindow();
+        var shown = desktop.Windows.OfType<HistoryWindow>().FirstOrDefault(window => window.IsVisible);
+        if (shown is not null) ActivateWindow(shown);
+    }
+
+    private static void ActivateWindow(Window window)
+    {
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        SetRegularApplication(true);
         MacWindowLevel.ActivateApplication();
+        if (!window.IsVisible) window.Show();
         window.Activate();
+        SyncActivationPolicy();
     }
 
     private static TrayMenuWindow? _trayMenu;

@@ -21,6 +21,9 @@ internal static class MacWindowLevel
     private static extern void SendInteger(IntPtr receiver, IntPtr selector, long value);
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static extern void SendPointerVoid(IntPtr receiver, IntPtr selector, IntPtr argument);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern void SendUnsignedInteger(IntPtr receiver, IntPtr selector, ulong value);
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
@@ -52,12 +55,51 @@ internal static class MacWindowLevel
                 return;
             }
 
+            if (RespondsTo(nsApplication, sel_registerName("unhide:")))
+            {
+                SendPointerVoid(nsApplication, sel_registerName("unhide:"), IntPtr.Zero);
+            }
+
             // BOOL 参数只有最低位有效，传 1 就够了。
             SendInteger(nsApplication, sel_registerName("activateIgnoringOtherApps:"), 1);
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
             // 原生调用失败时退回普通窗口，不影响主流程。
+        }
+    }
+
+    public static void HideApplication() =>
+        SendApplicationMessage("hide:");
+
+    public static void HideOtherApplications() =>
+        SendApplicationMessage("hideOtherApplications:");
+
+    public static void ShowAllApplications() =>
+        SendApplicationMessage("unhideAllApplications:");
+
+    public static void BringAllWindowsToFront() =>
+        SendApplicationMessage("arrangeInFront:");
+
+    private static void SendApplicationMessage(string selectorName)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        try
+        {
+            var nsApplication = SendPointer(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+            if (nsApplication == IntPtr.Zero) return;
+            var selector = sel_registerName(selectorName);
+            if (RespondsTo(nsApplication, selector))
+            {
+                SendPointerVoid(nsApplication, selector, IntPtr.Zero);
+            }
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
+        {
         }
     }
 

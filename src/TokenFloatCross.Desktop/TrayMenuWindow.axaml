@@ -3,7 +3,7 @@
         x:Class="Buoy.TrayMenuWindow"
         Title="Buoy"
         FontFamily="{DynamicResource AppFontFamily}"
-        Width="112"
+        Width="120"
         SizeToContent="Height"
         CanResize="False"
         ShowInTaskbar="False"
@@ -17,8 +17,11 @@
           CornerRadius="9"
           Padding="4,4">
     <StackPanel Spacing="0">
-      <Button x:Name="ShowButton" Classes="tray" Content="显示" Click="ShowButton_Click" />
-      <Button x:Name="SettingsButton" Classes="tray" Content="设置" Click="SettingsButton_Click" />
+      <Button x:Name="ShowButton" Classes="tray" Content="显示主窗口" Click="ShowButton_Click" />
+      <Button x:Name="HistoryButton" Classes="tray" Content="用量历史…" Click="HistoryButton_Click" />
+      <Button x:Name="SettingsButton" Classes="tray" Content="设置…" Click="SettingsButton_Click" />
+      <Button x:Name="RefreshButton" Classes="tray" Content="刷新" Click="RefreshButton_Click" />
+      <Border Classes="rule" Margin="6,3" />
       <Button x:Name="ExitButton" Classes="tray" Content="退出" Click="ExitButton_Click" />
     </StackPanel>
   </Border>

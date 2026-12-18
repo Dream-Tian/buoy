@@ -32,7 +32,7 @@ public partial class SettingsWindow : Window
     {
         _mainWindow = mainWindow;
         InitializeComponent();
-        NativeMenu.SetMenu(this, App.BuildWindowMenu());
+        NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         Opened += (_, _) => ApplyShellStyle();
 
         PointerPressed += (_, eventArgs) =>
@@ -100,9 +100,16 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void TabButton_Click(object? sender, RoutedEventArgs e)
+    private void TabButton_Click(object? sender, RoutedEventArgs e) =>
+        ShowTab(sender is Button { Tag: string value } ? value : "Source");
+
+    public void ShowTab(string tag)
     {
-        var tag = sender is Button { Tag: string value } ? value : "Source";
+        if (tag is not ("Source" or "General" or "Appearance" or "Filter" or "About"))
+        {
+            tag = "Source";
+        }
+
         SourcePage.IsVisible = tag == "Source";
         GeneralPage.IsVisible = tag == "General";
         AppearancePage.IsVisible = tag == "Appearance";

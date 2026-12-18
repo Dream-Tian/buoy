@@ -57,7 +57,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
-        NativeMenu.SetMenu(this, App.BuildWindowMenu());
+        NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         PositionChanged += (_, _) =>
         {
             // 只有真实位置和当前顶角不再重合时才取消固定。程序自己摆窗口时
@@ -437,6 +437,8 @@ public partial class MainWindow : Window
     // 冷启动由 Opened 负责。已驻留菜单栏时，点小组件可主动重新读数。
     public Task RefreshFromWidgetAsync() =>
         _lastRefreshUtc == DateTimeOffset.MinValue ? Task.CompletedTask : RefreshAsync(forceWidgetReload: true);
+
+    public Task RefreshFromMenuAsync() => RefreshAsync(forceWidgetReload: true);
 
     private async Task RefreshAsync(bool forceWidgetReload = false)
     {

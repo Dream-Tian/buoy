@@ -34,10 +34,10 @@ public partial class TrayMenuWindow : Window
                 (primary?.WorkingArea.Bottom ?? 1080) - 40);
         var screen = Screens.ScreenFromPoint(cursor) ?? primary;
 
-        // 按布局估算先摆一次，Show 之后再拿实际尺寸校正。估算值 = 三个 24 高按钮 +
-        // 4,4 内边距 + 1px 边框；只用于避免第一帧落在屏幕外。
+        // 按布局估算先摆一次，Show 之后再拿实际尺寸校正。估算值 = 五个 24 高按钮 +
+        // 4,4 内边距 + 1px 边框 + 一条分隔线；只用于避免第一帧落在屏幕外。
         var scaling = screen?.Scaling ?? 1;
-        Position = Place(cursor, Scale(new Size(Width, 82), scaling), screen);
+        Position = Place(cursor, Scale(new Size(Width, 137), scaling), screen);
         Show();
         UpdateLayout();
         Position = Place(cursor, Scale(ClientSize, scaling), screen);
@@ -81,6 +81,18 @@ public partial class TrayMenuWindow : Window
     {
         Close();
         App.ShowSettings();
+    }
+
+    private void HistoryButton_Click(object? sender, RoutedEventArgs e)
+    {
+        Close();
+        App.ShowHistory();
+    }
+
+    private void RefreshButton_Click(object? sender, RoutedEventArgs e)
+    {
+        Close();
+        App.RefreshFromMenu();
     }
 
     private void ExitButton_Click(object? sender, RoutedEventArgs e)

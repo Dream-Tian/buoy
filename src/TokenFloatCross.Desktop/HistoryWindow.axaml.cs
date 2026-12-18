@@ -63,7 +63,7 @@ public partial class HistoryWindow : Window
     public HistoryWindow(string? initialSource)
     {
         InitializeComponent();
-        NativeMenu.SetMenu(this, App.BuildWindowMenu());
+        NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         if (LiveSources.IsKnown(initialSource))
         {
             _sourceKey = initialSource!;
