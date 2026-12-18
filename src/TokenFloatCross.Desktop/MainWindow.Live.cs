@@ -178,7 +178,6 @@ public partial class MainWindow
                     Classes = { "liveRow" }, Width = 20, Height = 20,
                     Content = new TextBlock { FontSize = 13, TextAlignment = TextAlignment.Center }
                 };
-                ToolTip.SetTip(_toggle, "展开或收起会话");
                 _toggle.Click += (_, _) =>
                 {
                     if (!owner._expandedSources.Add(scope.Source))
@@ -236,7 +235,6 @@ public partial class MainWindow
                 ? (meter.EstimatedShare > 0 ? "≈ " : "") + FormatRate(meter.OutputSpeed)
                 : meter.IsGenerating ? "等待样本" : meter.WaitingAgents > 0 ? "等待日志" : meter.ToolAgents > 0 ? "工具中" : "–";
             _speed.Foreground = owner.Brush(meter.OutputSpeed > 0.05 ? "AppTextBrush" : "AppMutedBrush");
-            ToolTip.SetTip(_select, $"{name} · 今日 {meter.RequestsToday:N0} 次请求，点击单独查看");
         }
     }
 }

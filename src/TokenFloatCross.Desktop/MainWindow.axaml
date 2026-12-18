@@ -166,8 +166,7 @@
             <Grid Grid.Row="2" Margin="14,2,14,0" RowDefinitions="Auto,*">
               <Grid ColumnDefinitions="22,*,80,88,78">
                 <TextBlock Grid.Column="1" Classes="micro" Text="来源 / 会话" />
-                <TextBlock Grid.Column="2" Classes="micro" Text="输入 TPM" TextAlignment="Right"
-                           ToolTip.Tip="最近 60 秒记录的输入 token 总量，含缓存" />
+                <TextBlock Grid.Column="2" Classes="micro" Text="输入 TPM" TextAlignment="Right" />
                 <TextBlock Grid.Column="3" Classes="micro" Text="输出 tok/s" TextAlignment="Right" />
                 <TextBlock Grid.Column="4" Classes="micro" Text="今日输出" TextAlignment="Right" />
               </Grid>
