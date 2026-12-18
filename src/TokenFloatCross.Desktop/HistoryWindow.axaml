@@ -167,6 +167,7 @@
           </Grid>
           <Grid Grid.Row="1" Margin="0,8,0,0">
             <Canvas x:Name="HistoryChartCanvas" ClipToBounds="True" Background="Transparent" />
+            <Canvas x:Name="HistoryChartOverlay" ClipToBounds="True" IsHitTestVisible="False" />
             <TextBlock x:Name="ChartEmptyText" IsVisible="False" HorizontalAlignment="Center"
                        VerticalAlignment="Center" FontSize="12"
                        Foreground="{DynamicResource AppMutedBrush}" Text="正在统计…" />

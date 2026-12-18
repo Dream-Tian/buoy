@@ -20,6 +20,13 @@ namespace Buoy;
 /// </summary>
 public partial class HistoryWindow : Window
 {
+    private const double ChartLeft = 46;
+    private const double ChartRight = 42;
+    private const double ChartTop = 16;
+    private const double ChartBottom = 24;
+    private const double ChartTooltipWidth = 224;
+    private const double ChartTooltipContentWidth = 204;
+
     private string _rangeKey = "30d";
     private string _sourceKey = "all";
     private string _chartMetric = "output";
@@ -37,6 +44,17 @@ public partial class HistoryWindow : Window
     private IReadOnlyList<DailyUsageDay> _days = [];
     private string? _loadError;
     private string? _refreshNote;
+    private double _chartWidth;
+    private double _chartHeight;
+    private double _chartPlotLeft;
+    private double _chartPlotTop;
+    private double _chartPlotWidth;
+    private double _chartPlotHeight;
+    private double _chartStep;
+    private double _chartMaxSpeed;
+    private List<string> _chartSourceIds = [];
+    private Point? _chartPointer;
+    private int _hoveredDayIndex = -1;
 
     public HistoryWindow() : this(null)
     {
@@ -71,6 +89,8 @@ public partial class HistoryWindow : Window
             await LoadAsync();
         };
         SizeChanged += (_, _) => DrawChart();
+        HistoryChartCanvas.PointerMoved += HistoryChartCanvas_PointerMoved;
+        HistoryChartCanvas.PointerExited += HistoryChartCanvas_PointerExited;
         Closed += (_, _) =>
         {
             App.ThemeApplied -= ApplySourcePopupMaterial;
@@ -547,8 +567,13 @@ public partial class HistoryWindow : Window
     private void DrawChart()
     {
         HistoryChartCanvas.Children.Clear();
+        HistoryChartOverlay.Children.Clear();
+        _hoveredDayIndex = -1;
+        _chartStep = 0;
         var width = HistoryChartCanvas.Bounds.Width;
         var height = HistoryChartCanvas.Bounds.Height;
+        _chartWidth = width;
+        _chartHeight = height;
         if (width < 100 || height < 80)
         {
             return;
@@ -580,10 +605,10 @@ public partial class HistoryWindow : Window
 
         ChartEmptyText.IsVisible = false;
 
-        const double left = 46;
-        const double right = 42;
-        const double top = 16;
-        const double bottom = 24;
+        const double left = ChartLeft;
+        const double right = ChartRight;
+        const double top = ChartTop;
+        const double bottom = ChartBottom;
         var plotWidth = width - left - right;
         var plotHeight = height - top - bottom;
         if (plotWidth < 10 || plotHeight < 10)
@@ -599,6 +624,11 @@ public partial class HistoryWindow : Window
 
         var maxSpeed = _days.Where(day => day.Totals.AverageSpeed is not null)
             .Select(day => day.Totals.AverageSpeed!.Value).DefaultIfEmpty(0).Max();
+        _chartPlotLeft = left;
+        _chartPlotTop = top;
+        _chartPlotWidth = plotWidth;
+        _chartPlotHeight = plotHeight;
+        _chartMaxSpeed = maxSpeed;
 
         // 横向网格与左轴标签。
         for (var i = 0; i <= 3; i++)
@@ -644,6 +674,8 @@ public partial class HistoryWindow : Window
         var step = plotWidth / _days.Count;
         var barWidth = Math.Clamp(step * 0.58, 2, 22);
         var sourceIds = _sourceKey == "all" ? SourcesIn(_days) : new List<string> { _sourceKey };
+        _chartStep = step;
+        _chartSourceIds = sourceIds;
 
         for (var index = 0; index < _days.Count; index++)
         {
@@ -713,7 +745,247 @@ public partial class HistoryWindow : Window
             Canvas.SetTop(label, top + plotHeight + 4);
             HistoryChartCanvas.Children.Add(label);
         }
+
+        if (_chartPointer is { } pointer) UpdateChartHover(pointer);
     }
+
+    private void HistoryChartCanvas_PointerMoved(object? sender, PointerEventArgs e)
+    {
+        _chartPointer = e.GetPosition(HistoryChartCanvas);
+        UpdateChartHover(_chartPointer.Value);
+    }
+
+    private void HistoryChartCanvas_PointerExited(object? sender, PointerEventArgs e)
+    {
+        _chartPointer = null;
+        ClearChartHover();
+    }
+
+    private void UpdateChartHover(Point pointer)
+    {
+        if (_chartStep <= 0 || _days.Count == 0
+            || pointer.X < _chartPlotLeft || pointer.X >= _chartPlotLeft + _chartPlotWidth
+            || pointer.Y < 0 || pointer.Y > _chartHeight)
+        {
+            ClearChartHover();
+            return;
+        }
+
+        var index = (int)Math.Floor((pointer.X - _chartPlotLeft) / _chartStep);
+        if (index < 0 || index >= _days.Count)
+        {
+            ClearChartHover();
+            return;
+        }
+
+        if (index == _hoveredDayIndex) return;
+        _hoveredDayIndex = index;
+        DrawChartHover(index);
+    }
+
+    private void ClearChartHover()
+    {
+        if (_hoveredDayIndex < 0 && HistoryChartOverlay.Children.Count == 0) return;
+        _hoveredDayIndex = -1;
+        HistoryChartOverlay.Children.Clear();
+    }
+
+    private void DrawChartHover(int index)
+    {
+        HistoryChartOverlay.Children.Clear();
+        if (index < 0 || index >= _days.Count || _chartStep <= 0 || _chartPlotWidth <= 0) return;
+
+        var day = _days[index];
+        var centerX = _chartPlotLeft + (index + 0.5) * _chartStep;
+        var top = _chartPlotTop;
+        var bottom = top + _chartPlotHeight;
+
+        var band = new Rectangle
+        {
+            Width = _chartStep,
+            Height = _chartPlotHeight,
+            Fill = Brush("AppMutedBrush"),
+            Opacity = 0.08
+        };
+        Canvas.SetLeft(band, _chartPlotLeft + index * _chartStep);
+        Canvas.SetTop(band, top);
+        HistoryChartOverlay.Children.Add(band);
+
+        HistoryChartOverlay.Children.Add(new Line
+        {
+            StartPoint = new Point(centerX, top),
+            EndPoint = new Point(centerX, bottom),
+            Stroke = Brush("AppMutedBrush"),
+            StrokeThickness = 1,
+            Opacity = 0.55
+        });
+
+        if (day.Totals.AverageSpeed is { } speed && _chartMaxSpeed > 0)
+        {
+            var y = top + _chartPlotHeight * (1 - speed / _chartMaxSpeed);
+            var dot = new Ellipse
+            {
+                Width = 9,
+                Height = 9,
+                Fill = Brush("AppTextBrush"),
+                Stroke = Brush("AppBackgroundBrush"),
+                StrokeThickness = 1.5
+            };
+            Canvas.SetLeft(dot, centerX - 4.5);
+            Canvas.SetTop(dot, y - 4.5);
+            HistoryChartOverlay.Children.Add(dot);
+        }
+
+        var tooltip = CreateChartTooltip(day);
+        var tipLeft = centerX + 12;
+        if (tipLeft + ChartTooltipWidth > _chartWidth - 4)
+        {
+            tipLeft = centerX - ChartTooltipWidth - 12;
+        }
+
+        tipLeft = Math.Clamp(tipLeft, 4, Math.Max(4, _chartWidth - ChartTooltipWidth - 4));
+        Canvas.SetLeft(tooltip, tipLeft);
+        Canvas.SetTop(tooltip, Math.Max(4, top + 4));
+        HistoryChartOverlay.Children.Add(tooltip);
+    }
+
+    private Border CreateChartTooltip(DailyUsageDay day)
+    {
+        var content = new StackPanel { Spacing = 4, Width = ChartTooltipContentWidth };
+        content.Children.Add(new TextBlock
+        {
+            Text = $"{day.Day:yyyy/MM/dd} · {WeekdayName(day.Day)}",
+            FontSize = 11,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = Brush("AppTextBrush")
+        });
+
+        if (day.Totals.Requests == 0)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = "无记录",
+                FontSize = 10,
+                Foreground = Brush("AppMutedBrush")
+            });
+        }
+        else
+        {
+            content.Children.Add(CreateTooltipDivider());
+            content.Children.Add(CreateTooltipRow("输出", FormatCount(day.Totals.OutputTokens)));
+            content.Children.Add(CreateTooltipRow("输入（含缓存）", FormatCount(day.Totals.InputTokens)));
+            content.Children.Add(CreateTooltipRow("请求", day.Totals.Requests.ToString("N0")));
+            content.Children.Add(CreateTooltipRow("平均速度",
+                day.Totals.AverageSpeed is { } speed ? $"{FormatRate(speed)} tok/s" : "—"));
+            content.Children.Add(CreateTooltipRow("费用（API 等值）",
+                FormatCost(day.Totals.CostMicroUsd, day.Totals.PricedRequests, day.Totals.UnpricedRequests)));
+
+            var activeSources = _chartSourceIds
+                .Where(sourceId => SourceTotals(day, sourceId).Requests > 0)
+                .ToList();
+            if (_sourceKey == "all" && activeSources.Count > 1)
+            {
+                content.Children.Add(CreateTooltipDivider());
+                content.Children.Add(new TextBlock
+                {
+                    Text = _chartMetric == "cost" ? "各来源费用" : "各来源输出",
+                    FontSize = 9,
+                    Foreground = Brush("AppMutedBrush")
+                });
+                foreach (var sourceId in activeSources.Take(4))
+                {
+                    var totals = SourceTotals(day, sourceId);
+                    var value = _chartMetric == "cost"
+                        ? FormatCost(totals.CostMicroUsd, totals.PricedRequests, totals.UnpricedRequests)
+                        : FormatCount(totals.OutputTokens);
+                    content.Children.Add(CreateTooltipRow(LiveSources.DisplayName(sourceId), value,
+                        Brush(LiveSources.BrushKey(sourceId))));
+                }
+
+                if (activeSources.Count > 4)
+                {
+                    content.Children.Add(new TextBlock
+                    {
+                        Text = $"… 另 {activeSources.Count - 4} 个来源",
+                        FontSize = 9,
+                        Foreground = Brush("AppMutedBrush")
+                    });
+                }
+            }
+        }
+
+        return new Border
+        {
+            Width = ChartTooltipWidth,
+            Padding = new Thickness(10, 8),
+            Background = Brush("AppPanelBrush"),
+            BorderBrush = Brush("AppBorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Child = content
+        };
+    }
+
+    private Border CreateTooltipDivider() => new()
+    {
+        Height = 1,
+        Background = Brush("AppBorderBrush"),
+        Margin = new Thickness(0, 2, 0, 2)
+    };
+
+    private Grid CreateTooltipRow(string label, string value, IBrush? dotBrush = null)
+    {
+        var grid = new Grid
+        {
+            Width = ChartTooltipContentWidth,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
+        };
+        var labelColumn = 0;
+        if (dotBrush is not null)
+        {
+            grid.Children.Add(new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = dotBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            });
+            labelColumn = 1;
+        }
+
+        var labelBlock = new TextBlock
+        {
+            Text = label,
+            FontSize = 10,
+            Foreground = Brush("AppMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(labelBlock, labelColumn);
+        grid.Children.Add(labelBlock);
+        var valueBlock = new TextBlock
+        {
+            Text = value,
+            FontSize = 10,
+            Foreground = Brush("AppTextBrush"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(valueBlock, 2);
+        grid.Children.Add(valueBlock);
+        return grid;
+    }
+
+    private static string WeekdayName(DateOnly day) => day.DayOfWeek switch
+    {
+        DayOfWeek.Monday => "周一",
+        DayOfWeek.Tuesday => "周二",
+        DayOfWeek.Wednesday => "周三",
+        DayOfWeek.Thursday => "周四",
+        DayOfWeek.Friday => "周五",
+        DayOfWeek.Saturday => "周六",
+        _ => "周日"
+    };
 
     private double DrawBarSegment(double x, double bottomY, double barWidth, double value, double maxValue,
         double plotHeight, string brushKey, DateOnly date)
