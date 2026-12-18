@@ -38,6 +38,9 @@ public partial class MainWindow
         }
 
         LiveMeterFrame? meter = session ?? (LiveMeterFrame?)source ?? frame;
+        NowTodayInputText.Text = meter is null ? "—" : FormatCount(meter.InputTokensToday);
+        NowTodayOutputText.Text = meter is null ? "—" : FormatCount(meter.OutputTokensToday);
+        NowTodayRequestsText.Text = meter?.RequestsToday.ToString("N0") ?? "—";
         NowOverviewButton.IsVisible = _liveScope.HasValue;
         NowChartStartLabel.Text = ChartRangeLabel();
         NowSparkline.Measured = meter?.MeasuredOutputBuckets.TakeLast(_liveChartSeconds).ToArray() ?? [];
@@ -66,30 +69,28 @@ public partial class MainWindow
                 : "在设置 → 来源里开启本机会话来源";
             NowAveragesText.Text = "";
             NowPeakText.Text = "今日实测峰值 —";
-            NowTodayText.Text = "今日 —";
             return;
         }
 
         NowStatusText.Text = meter.IsGenerating ? hasSpeed ? "生成中" : "等待样本"
             : meter.ToolAgents > 0 ? "调用工具" : meter.WaitingAgents > 0 ? "等待日志"
             : hasSpeed ? "刚刚输出" : "空闲";
-        var title = source is null ? "全部来源 · 合计" : LiveSources.DisplayName(source.SourceId);
+        var title = source is null ? "全部来源" : LiveSources.DisplayName(source.SourceId);
         if (session is not null) title += $" · {SessionName(session)}";
         else if (meter.IsGenerating) title += $" · {meter.GeneratingAgents} 个会话生成中";
         else if (meter.ToolAgents > 0) title += $" · {meter.ToolAgents} 个会话调用工具";
+        else if (source is null) title += " · 合计";
         NowActiveTitleText.Text = title;
         ToolTip.SetTip(NowActiveTitleText, title);
         NowActiveDetailText.Text = _liveRead is not null && _liveRead.Sources.Where(s => s.Enabled).All(s => !s.RootExists)
                 ? "未找到已开启来源的会话目录"
                 : $"近 1 分钟输入 {FormatCount(meter.InputTokensLastMinute)} token"
                     + (meter.WaitingAgents > 0 ? $"  ·  {meter.WaitingAgents} 个会话等待日志" : "");
-        NowAveragesText.Text = $"今日均速 (tok/s)     全程 {Rate(meter.AverageToday)}    ·    生成 {Rate(meter.GenerationAverageToday)}";
+        NowAveragesText.Text = $"今日均速 (tok/s)   全程 {Rate(meter.AverageToday)}  ·  生成 {Rate(meter.GenerationAverageToday)}";
         ToolTip.SetTip(NowAveragesText, $"全程含首字等待。生成均速有 {meter.GenerationSamplesToday} 条有效样本，按生成时长加权。");
         NowPeakText.Text = meter.PeakToday is { } peak && meter.PeakAtMs is { } at
             ? $"今日实测峰值 {FormatRate(peak)} tok/s · {DateTimeOffset.FromUnixTimeMilliseconds(at).LocalDateTime:HH:mm}"
             : "今日实测峰值 —";
-        NowTodayText.Text = meter.RequestsToday == 0 ? "今日暂无会话记录"
-            : $"今日  输入 {FormatCount(meter.InputTokensToday)}  ·  输出 {FormatCount(meter.OutputTokensToday)}  ·  请求 {meter.RequestsToday:N0}";
 
         static string Rate(double? value) => value.HasValue ? FormatRate(value.Value) : "–";
     }

@@ -42,6 +42,7 @@
             <Button x:Name="UsageTab" Classes="segment tab" Content="用量" Click="TabButton_Click" Tag="Usage" />
             <Button x:Name="ModelTab" Classes="segment tab" Content="模型" Click="TabButton_Click" Tag="Model" />
             <Button x:Name="QuotaTab" Classes="segment tab" Content="配额" Click="TabButton_Click" Tag="Quota" />
+            <Button x:Name="HistoryButton" Classes="segment tab" Content="历史" Click="HistoryButton_Click" />
           </StackPanel>
         </Border>
         <Border x:Name="PeriodTrack" Grid.Column="1" Classes="track" VerticalAlignment="Center"
@@ -82,8 +83,8 @@
       <Grid Grid.Row="1" Margin="0,8,0,0">
         <!-- 现在：实时速度表盘、曲线、活跃来源。 -->
         <Border x:Name="NowPage" Classes="card" Padding="0">
-          <Grid RowDefinitions="Auto,Auto,*,Auto">
-            <Grid Margin="14,8,14,0" ColumnDefinitions="Auto,*">
+          <Grid RowDefinitions="Auto,Auto,*">
+            <Grid Margin="14,8,14,0" ColumnDefinitions="Auto,*,122">
               <Grid Width="124" Height="124">
                 <controls:SpeedRing x:Name="NowRing" Width="124" Height="124"
                                     RingThickness="11" IsIdle="True"
@@ -103,7 +104,7 @@
                              IsVisible="False" />
                 </StackPanel>
               </Grid>
-              <StackPanel Grid.Column="1" Margin="12,8,0,0" Spacing="5">
+              <StackPanel Grid.Column="1" Margin="12,8,10,0" Spacing="5">
                 <Grid ColumnDefinitions="Auto,*,Auto">
                   <Border x:Name="NowStatusPill" CornerRadius="10" Padding="8,3"
                           Background="{DynamicResource AppLiveSoftBrush}">
@@ -125,9 +126,35 @@
                            Foreground="{DynamicResource AppTextBrush}" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="NowActiveDetailText" Text="只读本机会话" FontSize="11"
                            Foreground="{DynamicResource AppMutedBrush}" TextTrimming="CharacterEllipsis" />
-                <TextBlock x:Name="NowAveragesText" FontSize="11" Foreground="{DynamicResource AppTextBrush}"
-                           TextTrimming="CharacterEllipsis" />
+                <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                  <TextBlock x:Name="NowAveragesText" FontSize="11" Foreground="{DynamicResource AppTextBrush}" />
+                </Viewbox>
               </StackPanel>
+
+              <Border Grid.Column="2" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1,0,0,0"
+                      Margin="0,9,0,15" Padding="14,0,0,0">
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="22,*,*,*">
+                  <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
+                          Data="M5 5 H19 Q21 5 21 7 V19 Q21 21 19 21 H5 Q3 21 3 19 V7 Q3 5 5 5 Z M7 3 V7 M17 3 V7 M3 10 H21"
+                          Stroke="{DynamicResource AppLiveStartBrush}" StrokeThickness="1.4"
+                          StrokeLineCap="Round" StrokeJoin="Round" />
+                    <TextBlock Classes="section-title" Text="今日用量" VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Grid.Row="1" Classes="muted" Text="输入" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="2" Classes="muted" Text="输出" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="3" Classes="muted" Text="请求" VerticalAlignment="Center" />
+                  <Viewbox Grid.Row="1" Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Right">
+                    <TextBlock x:Name="NowTodayInputText" Classes="value" Text="—" />
+                  </Viewbox>
+                  <Viewbox Grid.Row="2" Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Right">
+                    <TextBlock x:Name="NowTodayOutputText" Classes="value" Text="—" />
+                  </Viewbox>
+                  <Viewbox Grid.Row="3" Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Right">
+                    <TextBlock x:Name="NowTodayRequestsText" Classes="value" Text="—" />
+                  </Viewbox>
+                </Grid>
+              </Border>
             </Grid>
 
             <Grid Grid.Row="1" Margin="14,2,14,0" RowDefinitions="Auto,Auto,Auto">
@@ -163,7 +190,7 @@
               </Grid>
             </Grid>
 
-            <Grid Grid.Row="2" Margin="14,2,14,0" RowDefinitions="Auto,*">
+            <Grid Grid.Row="2" Margin="14,2,14,8" RowDefinitions="Auto,*">
               <Grid ColumnDefinitions="22,*,80,88,78">
                 <TextBlock Grid.Column="1" Classes="micro" Text="来源 / 会话" />
                 <TextBlock Grid.Column="2" Classes="micro" Text="输入 TPM" TextAlignment="Right" />
@@ -175,17 +202,6 @@
                 <StackPanel x:Name="NowSourcesPanel" Spacing="0" />
               </ScrollViewer>
             </Grid>
-
-            <Border Grid.Row="3" Margin="14,3,14,7" Padding="0,5,0,0"
-                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock x:Name="NowTodayText" Text="今日 —" FontSize="11"
-                           Foreground="{DynamicResource AppTextBrush}" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
-                <Button Grid.Column="1" Classes="plain" Content="历史"
-                        FontSize="10" Padding="6,0" MinHeight="20" Click="HistoryButton_Click" />
-              </Grid>
-            </Border>
           </Grid>
         </Border>
 
