@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.8.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.8.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -36,7 +36,7 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
   - 全程均速包含首字等待。生成均速只统计首段输出到结束至少 0.5 秒的有效请求，缺少样本时显示“–”。
   - 进行中的输出只参考同会话同模型的近期实测，以 `≈` 和虚线标出。无新日志 10 秒后估算逐渐降低，满 30 秒停止。今日峰值只统计已完成的实测输出。
   - 只读时间、模型、token 数等结构字段，不读取对话内容。来源按本机自动检测结果启用：只在检测到已安装或使用过时默认开启，设置页会显示检测到的安装 / 数据路径，也可逐一手动开启或关闭。实时速度和用量历史都来自本机会话日志，但按各自口径展示，不会重复相加。
-- **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。默认打开「今天」，覆盖所有已开启的本机会话来源，按本地日汇总。可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线。悬停查看当天输出量最高的三个模型及其占比。占比以当前设备和来源范围内的当日全部输出为分母。底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。默认打开「7 天」，覆盖所有已开启的本机会话来源，按本地日汇总。可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线。悬停查看当天输出量最高的三个模型，以输出量、百分比和进度条展示占比。占比以当前设备和来源范围内的当日全部输出为分母。底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `KoiDialSync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。远端配额快照超过 24 小时未更新时仍会参与估算，但备注会提示最近花费可能未计入。「现在」实时速度、今日摘要、托盘、迷你卡片和小组件仍只显示本机。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自今日用过的模型，不勾选表示统计全部；托盘提示、迷你卡片和系统小组件一起生效。

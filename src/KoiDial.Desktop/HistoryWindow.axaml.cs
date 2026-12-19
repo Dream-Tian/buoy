@@ -995,8 +995,7 @@ public partial class HistoryWindow : Window
                 AddSection(models.Count == 3 ? "模型输出占比 · 前三" : "模型输出占比");
                 foreach (var (model, tokens, share) in models)
                 {
-                    var percent = share < 0.001 ? "<0.1%" : $"{share * 100:0.#}%";
-                    content.Children.Add(CreateTooltipRow(model, FormatCount(tokens), share: percent));
+                    content.Children.Add(CreateModelOutputRow(model, FormatCount(tokens), share));
                 }
             }
             else if (_chartMetric == "cost" && _sourceKey == "all" && day.Sources.Count > 1)
@@ -1048,12 +1047,66 @@ public partial class HistoryWindow : Window
         Margin = new Thickness(0, 2, 0, 2)
     };
 
-    private Grid CreateTooltipRow(string label, string value, IBrush? dotBrush = null, string? share = null)
+    private Grid CreateModelOutputRow(string label, string value, double share)
     {
         var grid = new Grid
         {
             Width = ChartTooltipContentWidth,
-            ColumnDefinitions = new ColumnDefinitions(share is null ? "Auto,*,Auto" : "Auto,*,Auto,44")
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,44")
+        };
+        grid.Children.Add(new TextBlock
+        {
+            Text = label,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 6, 0),
+            FontSize = 10,
+            Foreground = Brush("AppMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var valueBlock = new TextBlock
+        {
+            Text = value,
+            FontSize = 10,
+            Foreground = Brush("AppTextBrush"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        Grid.SetColumn(valueBlock, 1);
+        grid.Children.Add(valueBlock);
+        var percentage = new TextBlock
+        {
+            Text = share < 0.001 ? "<0.1%" : $"{share * 100:0.#}%",
+            FontSize = 10,
+            Foreground = Brush("AppTextBrush"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(percentage, 2);
+        grid.Children.Add(percentage);
+        var bar = new Controls.QuotaBar
+        {
+            Value = Math.Clamp(share * 100, 0, 100),
+            Height = 4,
+            MinHeight = 4,
+            Margin = new Thickness(0, 3, 0, 0),
+            TrackBrush = Brush("AppBorderBrush"),
+            FillBrush = Brush("AppAccentBrush"),
+            IsHitTestVisible = false
+        };
+        Grid.SetRow(bar, 1);
+        Grid.SetColumnSpan(bar, 3);
+        grid.Children.Add(bar);
+        return grid;
+    }
+
+    private Grid CreateTooltipRow(string label, string value, IBrush? dotBrush = null)
+    {
+        var grid = new Grid
+        {
+            Width = ChartTooltipContentWidth,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
         };
         if (dotBrush is not null)
         {
@@ -1088,16 +1141,6 @@ public partial class HistoryWindow : Window
         };
         Grid.SetColumn(valueBlock, 2);
         grid.Children.Add(valueBlock);
-        if (share is not null)
-        {
-            var percentage = new TextBlock
-            {
-                Text = share, FontSize = 10, Foreground = Brush("AppTextBrush"),
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(percentage, 3);
-            grid.Children.Add(percentage);
-        }
         return grid;
     }
 
