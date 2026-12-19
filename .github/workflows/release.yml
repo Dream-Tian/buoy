@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to validate and build (for example v1.5.0)'
+        description: 'Tag to validate and build (for example v1.6.0)'
         required: true
         type: string
 
@@ -30,7 +30,7 @@ jobs:
         run: |
           tag="$RELEASE_TAG"
           version="${tag#v}"
-          expected=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj | head -1)
+          expected=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/KoiDial.Desktop/KoiDial.Desktop.csproj | head -1)
           if [ "$version" != "$expected" ]; then
             echo "::error::Tag $tag does not match project version $expected"
             exit 1
@@ -53,8 +53,8 @@ jobs:
         with:
           name: release-macos
           path: |
-            artifacts/Buoy.dmg
-            artifacts/Buoy-${{ needs.version.outputs.version }}-macos-arm64.zip
+            artifacts/KoiDial.dmg
+            artifacts/KoiDial-${{ needs.version.outputs.version }}-macos-arm64.zip
 
   windows:
     needs: version
@@ -72,7 +72,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: artifacts/Buoy-Setup-${{ needs.version.outputs.version }}.exe
+          path: artifacts/KoiDial-Setup-${{ needs.version.outputs.version }}.exe
 
   release:
     needs: [version, macos, windows]
@@ -96,7 +96,7 @@ jobs:
             --tag "$RELEASE_TAG" \
             --artifacts dist \
             --require-all \
-            --notes "自动更新与 Windows 安装器。"
+            --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         with:
           name: release-dist
@@ -109,9 +109,10 @@ jobs:
           RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           gh release create "$RELEASE_TAG" \
-            "dist/Buoy.dmg" \
-            "dist/Buoy-$VERSION-macos-arm64.zip" \
-            "dist/Buoy-Setup-$VERSION.exe" \
+            "dist/KoiDial.dmg" \
+            "dist/KoiDial-$VERSION-macos-arm64.zip" \
+            "dist/KoiDial-Setup-$VERSION.exe" \
             "dist/update-manifest.json" \
-            --title "Buoy $VERSION" \
+            --title "KoiDial $VERSION" \
+            --notes "$(jq -r .notes dist/update-manifest.json)" \
             --generate-notes

@@ -24,9 +24,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Run core tests
-        run: dotnet test tests/Buoy.Core.Tests/Buoy.Core.Tests.csproj -c Release --nologo
+        run: dotnet test tests/KoiDial.Core.Tests/KoiDial.Core.Tests.csproj -c Release --nologo
       - name: Build desktop app
-        run: dotnet build src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj -c Release --nologo
+        run: dotnet build src/KoiDial.Desktop/KoiDial.Desktop.csproj -c Release --nologo
 
   widget:
     name: macOS widget checks
@@ -53,3 +53,23 @@ jobs:
         run: choco install innosetup --yes --no-progress
       - name: Build Windows installer
         run: ./scripts/package-windows.ps1
+      - name: Install and launch KoiDial on Windows
+        shell: pwsh
+        run: |
+          $installer = Get-Item 'artifacts/KoiDial-Setup-*.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'KoiDial install'
+          # Simulate files left by a legacy installation in a custom directory.
+          New-Item -ItemType Directory -Path $target | Out-Null
+          'Buoy.exe', 'Buoy.dll', 'Buoy.Core.dll' | ForEach-Object {
+            New-Item -ItemType File -Path (Join-Path $target $_) | Out-Null
+          }
+          $setup = Start-Process -FilePath $installer.FullName -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
+          if (!$setup.WaitForExit(90000) -or $setup.ExitCode -ne 0) { throw "Installer failed: $($setup.ExitCode)" }
+          if (Get-ChildItem $target -Filter 'Buoy*') { throw 'Legacy app files remain' }
+          $exe = Join-Path $target 'KoiDial.exe'
+          if (!(Test-Path $exe)) { throw 'Missing installed executable' }
+          Start-Sleep -Seconds 5
+          $app = Get-Process KoiDial -ErrorAction SilentlyContinue | Where-Object Path -eq $exe
+          if (!$app) { throw 'Silent install did not launch KoiDial' }
+          Write-Host "Installed and started $exe"
+          $app | Stop-Process

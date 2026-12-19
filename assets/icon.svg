@@ -1,59 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>KoiDial · 有余</title>
   <defs>
-    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#D6D6D6"/>
+    <path id="tile" d="M379 100H645C738 100 785 100 836 133C860 148 876 164 891 188C924 239 924 286 924 379V645C924 738 924 785 891 836C876 860 860 876 836 891C785 924 738 924 645 924H379C286 924 239 924 188 891C164 876 148 860 133 836C100 785 100 738 100 645V379C100 286 100 239 133 188C148 164 164 148 188 133C239 100 286 100 379 100Z"/>
+    <radialGradient id="enamel" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+                    gradientTransform="translate(174 92) rotate(44) scale(977 820)">
+      <stop stop-color="#11C8B5"/>
+      <stop offset=".24" stop-color="#07968F"/>
+      <stop offset=".54" stop-color="#045561"/>
+      <stop offset=".8" stop-color="#043847"/>
+      <stop offset="1" stop-color="#032333"/>
+    </radialGradient>
+    <linearGradient id="rim" x1=".2" y1="0" x2=".66" y2="1">
+      <stop stop-color="#D4FFF7" stop-opacity=".9"/>
+      <stop offset=".34" stop-color="#61FFF0" stop-opacity=".24"/>
+      <stop offset=".77" stop-color="#5BE6DC" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#63D7CC" stop-opacity=".35"/>
     </linearGradient>
-    <radialGradient id="aura" cx="0.5" cy="0.45" r="0.55">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    <radialGradient id="body" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+                    gradientTransform="translate(502 546) rotate(-32) scale(301 329)">
+      <stop stop-color="#86BFB6"/>
+      <stop offset=".51" stop-color="#B6DAD1"/>
+      <stop offset=".71" stop-color="#E2F0EA"/>
+      <stop offset=".92" stop-color="#FFFFFC"/>
+      <stop offset="1" stop-color="#E5EFEA"/>
     </radialGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    <radialGradient id="crown" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+                    gradientTransform="translate(666 338) rotate(45) scale(163 128)">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".54" stop-color="#FAFCF8"/>
+      <stop offset="1" stop-color="#FAFCF8" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="gloss" cx="0.3" cy="0.18" r="0.75">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="bodyClip">
-      <path d="M452 390 C452 354 572 354 572 390 L632 630 C640 676 582 700 512 708 C442 700 384 676 392 630 Z"/>
-    </clipPath>
-    <clipPath id="squircle">
-      <rect x="100" y="100" width="824" height="824" rx="186"/>
-    </clipPath>
-  </defs>
-
-  <g clip-path="url(#squircle)">
-    <rect x="100" y="100" width="824" height="824" fill="#000000"/>
-    <rect x="100" y="100" width="824" height="824" fill="url(#gloss)"/>
-    <circle cx="512" cy="470" r="340" fill="url(#aura)"/>
-
-    <path d="M100 690 C190 660 260 722 350 700 C440 678 500 636 590 664 C680 692 760 720 924 684 L924 924 L100 924 Z" fill="#141414"/>
-    <path d="M100 690 C190 660 260 722 350 700 C440 678 500 636 590 664 C680 692 760 720 924 684" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="10"/>
-
-    <ellipse cx="512" cy="708" rx="160" ry="28" fill="#000000" opacity="0.55"/>
-    <ellipse cx="512" cy="716" rx="124" ry="18" fill="#000000" opacity="0.6"/>
-
-    <rect x="500" y="326" width="24" height="70" rx="12" fill="#FFFFFF"/>
-    <circle cx="512" cy="306" r="72" fill="url(#glow)"/>
-    <circle cx="512" cy="306" r="30" fill="#FFFFFF"/>
-    <path d="M472 280 A 52 52 0 0 1 552 280" stroke="#FFFFFF" stroke-width="8" fill="none" opacity="0.38" stroke-linecap="round"/>
-    <path d="M456 264 A 72 72 0 0 1 568 264" stroke="#FFFFFF" stroke-width="6" fill="none" opacity="0.16" stroke-linecap="round"/>
-
-    <path d="M452 390 C452 354 572 354 572 390 L632 630 C640 676 582 700 512 708 C442 700 384 676 392 630 Z" fill="url(#body)"/>
-    <g clip-path="url(#bodyClip)">
-      <rect x="376" y="522" width="272" height="64" fill="#000000"/>
-      <rect x="376" y="522" width="272" height="14" fill="#FFFFFF" opacity="0.85"/>
-      <rect x="376" y="572" width="272" height="14" fill="#FFFFFF" opacity="0.22"/>
+    <linearGradient id="tancho" x1=".18" y1="0" x2=".73" y2="1">
+      <stop stop-color="#FF683D"/>
+      <stop offset=".52" stop-color="#FF4921"/>
+      <stop offset="1" stop-color="#EC3218"/>
+    </linearGradient>
+    <linearGradient id="fin" x1=".18" y1="0" x2=".24" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".55" stop-color="#DBEBE5"/>
+      <stop offset="1" stop-color="#8BBAAD"/>
+    </linearGradient>
+    <linearGradient id="pectoral" x1=".76" y1="0" x2=".41" y2="1">
+      <stop stop-color="#70A598"/>
+      <stop offset=".38" stop-color="#B6D8CD"/>
+      <stop offset=".83" stop-color="#FBFFF9"/>
+      <stop offset="1" stop-color="#CBE5DD"/>
+    </linearGradient>
+    <linearGradient id="tail" x1=".15" y1=".75" x2=".78" y2=".17">
+      <stop stop-color="#9CCCBF"/>
+      <stop offset=".28" stop-color="#DBEDE6"/>
+      <stop offset=".64" stop-color="#FFF"/>
+      <stop offset="1" stop-color="#D2E9E1"/>
+    </linearGradient>
+    <linearGradient id="tip" x1=".8" y1="0" x2=".26" y2=".89">
+      <stop stop-color="#FBFFF8"/>
+      <stop offset=".45" stop-color="#EBF6F1"/>
+      <stop offset="1" stop-color="#AAD2C6"/>
+    </linearGradient>
+    <linearGradient id="milk" x1=".35" y1="0" x2=".59" y2="1">
+      <stop stop-color="#F4FFFC"/>
+      <stop offset="1" stop-color="#AEF7E1"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <filter id="lift" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="17"/>
+    </filter>
+    <clipPath id="frame"><use xlink:href="#tile"/></clipPath>
+    <path id="fish" d="M278 687
+      C249 635 212 590 212 513
+      C212 348 357 224 516 224
+      C663 224 771 311 771 411
+      C771 444 756 466 728 466
+      C699 466 657 437 615 404
+      C586 381 549 365 508 365
+      C405 365 278 451 278 570
+      C278 623 309 664 359 678
+      C399 689 456 684 482 777
+      Q484 784 478 781
+      C438 754 390 777 350 740
+      C389 777 385 801 407 831
+      Q411 837 403 835
+      C340 817 310 745 278 687Z"/>
+    <clipPath id="silhouette"><use xlink:href="#fish"/></clipPath>
+    <path id="outer-fin" d="M516 234C486 231 480 203 450 187Q445 184 451 181C516 149 580 185 630 252Z"/>
+    <path id="inner-fin" d="M495 353C469 362 458 403 420 418Q415 421 422 424C457 442 496 434 535 409C561 392 574 381 610 400L538 349Z"/>
+    <path id="lower-fin" d="M329 428C303 482 369 503 337 597Q335 603 331 597C318 572 274 575 276 510Z"/>
+    <g id="dial" fill="none" stroke-width="31" stroke-linecap="round">
+      <path d="M739 512L789 505 M727 610L774 626 M680 693L716 730"/>
     </g>
-    <path d="M452 390 C452 354 572 354 572 390 L632 630 C640 676 582 700 512 708 C442 700 384 676 392 630 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="10"/>
-
-    <path d="M100 742 C190 706 272 762 372 732 C472 702 542 668 632 700 C722 732 832 752 924 724 L924 924 L100 924 Z" fill="#4A4A4A"/>
-    <path d="M100 742 C190 706 272 762 372 732 C472 702 542 668 632 700 C722 732 832 752 924 724" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="16"/>
-
-    <circle cx="352" cy="664" r="9" fill="#FFFFFF" opacity="0.26"/>
-    <circle cx="676" cy="648" r="6" fill="#FFFFFF" opacity="0.22"/>
+    <g id="relief">
+      <use xlink:href="#outer-fin"/><use xlink:href="#inner-fin"/>
+      <use xlink:href="#lower-fin"/><use xlink:href="#fish"/>
+    </g>
+  </defs>
+  <use xlink:href="#tile" fill="url(#enamel)"/>
+  <g clip-path="url(#frame)" fill="none">
+    <use xlink:href="#tile" stroke="url(#rim)" stroke-width="16" filter="url(#soft)"/>
+    <use xlink:href="#tile" stroke="url(#rim)" stroke-width="4"/>
   </g>
-  <rect x="101" y="101" width="822" height="822" rx="185" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="2"/>
+  <g transform="translate(10 -1)">
+    <g fill="#00171F" opacity=".46" transform="translate(3 16)" filter="url(#lift)">
+      <use xlink:href="#relief"/>
+      <use xlink:href="#dial" stroke="#00171F"/>
+    </g>
+    <use xlink:href="#relief" fill="#001920" opacity=".32" transform="translate(1 6)" filter="url(#soft)"/>
+    <use xlink:href="#outer-fin" fill="url(#fin)"/>
+    <use xlink:href="#inner-fin" fill="url(#pectoral)"/>
+    <use xlink:href="#lower-fin" fill="url(#pectoral)"/>
+    <use xlink:href="#fish" fill="url(#body)"/>
+    <g clip-path="url(#silhouette)">
+      <path d="M165 460H363L505 814L389 898L173 799Z" fill="url(#tail)" filter="url(#lift)"/>
+      <path d="M290 614C356 724 356 752 501 813L489 648Z" fill="url(#tip)" filter="url(#soft)"/>
+      <use xlink:href="#fish" fill="url(#crown)"/>
+      <use xlink:href="#fish" fill="none" stroke="#528979" stroke-width="18" opacity=".24" transform="translate(-4 -6)" filter="url(#soft)"/>
+      <use xlink:href="#fish" fill="none" stroke="white" stroke-width="8" opacity=".81" transform="translate(3 4)" filter="url(#soft)"/>
+    </g>
+    <circle cx="694" cy="355" r="36" fill="url(#tancho)" stroke="#FFF" stroke-width="1.5"/>
+    <g fill="#132F30">
+      <ellipse cx="668" cy="425" rx="12" ry="7.4" transform="rotate(45 668 425)"/>
+      <ellipse cx="760" cy="404" rx="6.6" ry="12" transform="rotate(3 760 404)"/>
+    </g>
+    <use xlink:href="#dial" stroke="url(#milk)"/>
+  </g>
 </svg>

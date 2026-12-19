@@ -21,19 +21,31 @@ struct WidgetChecks {
         {"totalTokens":20,"requestCount":2,"averageRpm":1.1,"averageTpm":11.0,
         "updatedAtUnixSeconds":1797571200,"isConfigured":true,"hasError":false,"topModels":[],"costUsd":0}
         """.utf8)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("Buoy")
+        let current = root.appendingPathComponent("KoiDial")
+        for dir in [old, current] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        try Data().write(to: old.appendingPathComponent("device-id.txt"))
+        try legacy.write(to: old.appendingPathComponent("widget-snapshot.json"))
+        precondition(cachedData(in: root) == legacy)
+        try Data().write(to: current.appendingPathComponent("app-settings.json"))
+        precondition(cachedData(in: root) == nil)
         let broken = Data("{}".utf8)
-        let cached = BuoyProvider.entry(live: broken, cache: legacy)
+        try broken.write(to: current.appendingPathComponent("widget-snapshot.json"))
+        precondition(cachedData(in: root) == broken)
+        let cached = KoiDialProvider.entry(live: broken, cache: legacy)
         precondition(cached.fromCache && cached.snapshot?.totalTokens == 20)
-        let live = BuoyProvider.entry(live: legacy, cache: broken)
+        let live = KoiDialProvider.entry(live: legacy, cache: broken)
         precondition(!live.fromCache && live.snapshot?.totalTokens == 20)
-        precondition(BuoyProvider.entry(live: nil, cache: broken).snapshot == nil)
+        precondition(KoiDialProvider.entry(live: nil, cache: broken).snapshot == nil)
         let fixture = try Data(contentsOf: URL(fileURLWithPath: "artifacts/preview/widget-example.json"))
         let published = try JSONDecoder().decode(UsageSnapshot.self, from: fixture)
         precondition(published.chatgptQuota?.primaryWindow?.usedPercent == 40)
         precondition(published.isFiltered == true && published.topModels.first?.unpricedRequests == 1)
         precondition(published.inputTokens == 21 && published.outputTokens == 2 && published.totalTokens == 23)
 
-        let demo = BuoyEntry(date: date, snapshot: example)
+        let demo = KoiDialEntry(date: date, snapshot: example)
         try render("widgets", content: VStack(spacing: 16) {
             pair(demo, dark: false)
             pair(demo, quota: true, dark: false)
@@ -52,9 +64,9 @@ struct WidgetChecks {
             unpricedRequests: 24_017, isFiltered: true)
         month.chatgptQuota = ChatGptQuotaSnapshot(message: "", planName: "Plus",
             primaryWindow: window, secondaryWindow: nil)
-        let offline = BuoyEntry(date: date, snapshot: month, fromCache: true)
-        let expired = BuoyEntry(date: date.addingTimeInterval(301), snapshot: month, fromCache: true)
-        let empty = BuoyEntry(date: date, snapshot: nil)
+        let offline = KoiDialEntry(date: date, snapshot: month, fromCache: true)
+        let expired = KoiDialEntry(date: date.addingTimeInterval(301), snapshot: month, fromCache: true)
+        let empty = KoiDialEntry(date: date, snapshot: nil)
         try render("widget-states", content: VStack(spacing: 16) {
             pair(offline, dark: false)
             pair(expired, quota: true, dark: true)
@@ -74,7 +86,7 @@ struct WidgetChecks {
         print("WidgetKit 检查通过")
     }
 
-    @MainActor static func pair(_ entry: BuoyEntry, quota: Bool = false, dark: Bool, height: CGFloat = 164) -> some View {
+    @MainActor static func pair(_ entry: KoiDialEntry, quota: Bool = false, dark: Bool, height: CGFloat = 164) -> some View {
         HStack(spacing: 16) {
             ForEach([WidgetFamily.systemSmall, .systemMedium], id: \.self) { size in
                 WidgetSurface(size: size) { medium in

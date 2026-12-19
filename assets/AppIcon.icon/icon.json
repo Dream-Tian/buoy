@@ -17,10 +17,10 @@
       "layers": [
         {
           "glass": false,
-          "image-name": "artwork.svg",
+          "image-name": "KoiDial.png",
           "name": "artwork",
           "position": {
-            "scale": 1.2427184466019416,
+            "scale": 1,
             "translation-in-points": [
               0,
               0

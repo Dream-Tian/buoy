@@ -1,18 +1,20 @@
-# Buoy
+# KoiDial（有余）
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.5.0-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
-[![CI](https://github.com/Dream-Tian/buoy/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/buoy/actions/workflows/ci.yml)
-[![Stars](https://img.shields.io/github/stars/Dream-Tian/buoy?style=flat)](https://github.com/Dream-Tian/buoy/stargazers)
+[![Version](https://img.shields.io/badge/version-1.6.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
-用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和用量历史索引放在不依赖系统的核心库里。
+![KoiDial 有余，应用图标和深浅色菜单栏预览](docs/screenshots/koidial.png)
 
-关闭主窗口后，macOS 留在菜单栏，Windows 留在托盘。macOS 平时只驻留菜单栏：不显示 Dock 图标，也不会出现在 Cmd+Tab 列表里；主窗口或设置窗口打开期间临时作为普通应用出现（Dock 里有 Buoy、菜单栏有「Buoy」「编辑」「窗口」菜单），窗口全部收起后回到只占菜单栏。Buoy 支持 16 种本地会话来源，提供实时速度、用量历史和通过 Codex 官方登录读取的 ChatGPT 额度，还能估算 5h / 7d 额度金额。托盘提示、迷你卡片和系统小组件统一使用本地用量历史。
+**AI 编程助手现在生成得多快，今天用了多少 Token，额度还剩多少？** KoiDial 把这些数字放在一个小浮窗里。关掉窗口后，点击 macOS 菜单栏或 Windows 托盘里的锦鲤就能再打开。
 
-原来的 Windows 版 TokenFloat 配置会在第一次启动时导入。
+KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。它从本机日志统计生成速度、用量和 API 等价费用，可按来源、模型和设备查看历史。使用 Codex 官方登录的用户还可以查看 ChatGPT 配额与 5 小时、7 天的额度估算。
+
+> **从 Buoy 升级**　1.6.0 起项目更名为 KoiDial（有余）。Buoy 1.5.0 的更新器可能在下载后报告文件被占用。请按[安装说明](#安装)手动升级一次，保留原数据目录和同步文件夹。
 
 ## 目录
 
@@ -35,13 +37,13 @@
   - 进行中的输出只参考同会话同模型的近期实测，以 `≈` 和虚线标出。无新日志 10 秒后估算逐渐降低，满 30 秒停止。今日峰值只统计已完成的实测输出。
   - 只读时间、模型、token 数等结构字段，不读取对话内容。来源按本机自动检测结果启用：只在检测到已安装或使用过时默认开启，设置页会显示检测到的安装 / 数据路径，也可逐一手动开启或关闭。实时速度和用量历史都来自本机会话日志，但按各自口径展示，不会重复相加。
 - **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。覆盖所有已开启的本机会话来源，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
-- **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `BuoySync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。远端配额快照超过 24 小时未更新时仍会参与估算，但备注会提示最近花费可能未计入。「现在」实时速度、今日摘要、托盘、迷你卡片和小组件仍只显示本机。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
+- **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `KoiDialSync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。远端配额快照超过 24 小时未更新时仍会参与估算，但备注会提示最近花费可能未计入。「现在」实时速度、今日摘要、托盘、迷你卡片和小组件仍只显示本机。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自今日用过的模型，不勾选表示统计全部；托盘提示、迷你卡片和系统小组件一起生效。
 - **ChatGPT 配额与 5h / 7d 金额估算**：检测到 Codex 的 ChatGPT 官方登录（`~/.codex/auth.json`）时自动读取 5 小时和每周用量窗口，不需要开关；没有官方登录（例如只用 API Key）时整块不显示。每个窗口显示官方已用百分比、进度条（细刻度是窗口已过时间）、重置时间，以及按 Codex 花费和官方 API 列表价折算的 `US$已用 / ≈上限`。上限是从多个历史窗口的官方百分比和 API 等价花费反推的**估算**；启用多设备同步且登录同一个 ChatGPT 账号时，会合并各设备的 Codex 花费与额度观测（按账号指纹隔离）。悬停可看区间与置信度；没有证据时不编数字。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **系统小组件**：随 macOS `.app` 打包的 WidgetKit 小组件（macOS 14+），使用本地用量历史显示所选时间段的 Token、请求数、模型和 API 等价费用。
 - **迷你模式**：双击窗口缩成一张只显示「今日 Token」和 API 等价费用的卡片，再双击回到标准窗口，状态会记住。
-- **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 Buoy 图标、菜单栏提供「Buoy」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 Buoy」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。托盘右键菜单提供显示主窗口、用量历史、设置、刷新和退出。
+- **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 KoiDial 图标、菜单栏提供「KoiDial」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 KoiDial」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。托盘右键菜单提供显示主窗口、用量历史、设置、刷新和退出。
 - **外观**：浅色 / 深色、系统默认 / 圆体 / 宋体 / 思源宋体 / 思源黑体 / 楷体 / 等宽七套字体、窗口置顶、贴到屏幕四角之一。思源两款取系统里装的 Noto Serif / Noto Sans SC（macOS 上是 Source Han Serif / Sans SC），没装时退回宋体或系统黑体。macOS 上开启系统材质时，macOS 26 及以上用 Liquid Glass（`NSGlassEffectView`），更早的系统回退 `NSVisualEffectView`。
 - **窗口样式** 在「设置 → 外观」中可调整窗口圆角、主窗口不透明度、背景色和文字色。macOS 27 及以上开启系统玻璃材质时，可以单独关闭「点击放大效果」，保留玻璃背景。颜色支持 `#RRGGBB`，留空跟随浅色或深色主题。面板、边框和控件明暗会按底色自动调整，文字色和背景色太接近时会被拒绝。
 - **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新。
@@ -49,9 +51,9 @@
 
 ## 支持的 agent 来源
 
-本机实时速度与用量历史目前支持以下来源（参考 [Agent Speed](https://github.com/zoefix/agent-speed) 的读取口径，按 Buoy 的轻量定位取子集）。环境变量没设时使用括号里的默认目录；所有来源都只读。
+本机实时速度与用量历史目前支持以下来源（参考 [Agent Speed](https://github.com/zoefix/agent-speed) 的读取口径，按 KoiDial 的轻量定位取子集）。环境变量没设时使用括号里的默认目录；所有来源都只读。
 
-启动和打开设置页时，Buoy 会检查 PATH 与常见安装目录中的 CLI / 应用，以及各来源的数据目录或数据库文件。只有检测到已安装或已经使用过的来源才会默认启用；在设置里手动勾选 / 取消后会固定保存该选择，自动检测不会覆盖。设置页会显示检测到的安装路径或数据路径，未检测到的来源会按路径提示标记。
+启动和打开设置页时，KoiDial 会检查 PATH 与常见安装目录中的 CLI / 应用，以及各来源的数据目录或数据库文件。只有检测到已安装或已经使用过的来源才会默认启用；在设置里手动勾选 / 取消后会固定保存该选择，自动检测不会覆盖。设置页会显示检测到的安装路径或数据路径，未检测到的来源会按路径提示标记。
 
 | 来源 | 读取位置 | 说明 |
 | --- | --- | --- |
@@ -82,19 +84,28 @@ ZCode 从本机 SQLite 的 `model_usage` 读取用量，输入已包含缓存，
 
 | | 要求 |
 | --- | --- |
-| macOS | 12 或更高；系统小组件需要 14 或更高 |
+| macOS | 12 或更高，发布包适用于 Apple 芯片，系统小组件需要 14 或更高 |
 | Windows | 10 / 11，x64 |
 | 从源码构建 | .NET 8 SDK |
 
 ## 安装
 
-从 [Releases](https://github.com/Dream-Tian/buoy/releases) 下载 `Buoy.dmg`，把 `Buoy` 拖进「应用程序」。
+在 [Releases](https://github.com/Dream-Tian/koidial/releases) 选择对应平台的安装包。
 
-安装包目前用 `Apple Development` 证书签名，没有做公证。首次打开如果提示「无法验证开发者」，在「系统设置 → 隐私与安全性」里点「仍要打开」，或者执行：
+| 平台 | 安装包 | 安装方式 |
+| --- | --- | --- |
+| macOS · Apple 芯片 | `KoiDial.dmg` | 打开磁盘映像，将 `KoiDial.app` 拖到「应用程序」。 |
+| Windows · x64 | `KoiDial-Setup-<版本>.exe` | 运行安装器。默认安装在当前用户目录，无需管理员权限。 |
 
-```sh
-xattr -dr com.apple.quarantine /Applications/Buoy.app
-```
+### 从 Buoy 或 TokenFloat 升级
+
+1. 在菜单栏或托盘选择「退出」，关掉旧版进程。只关闭浮窗会让程序留在后台。
+2. macOS 用户先将旧的 `Buoy.app` 移出「应用程序」作为备份，再放入 `KoiDial.app`。Windows 用户直接运行新版安装器，已通过安装器安装的用户可沿用原安装位置。
+3. 打开 KoiDial，在「设置 → 关于」核对版本、历史与本地数据目录。已启用多设备同步的用户，可在「设备」页核对原来的共享路径。无需重命名 `BuoySync` 或重新创建设备。
+
+KoiDial 优先使用已有的 KoiDial 配置。若仅检测到 Buoy 数据，会在旧目录直接读取和保存设置、SQLite 索引、历史与设备 ID。两个目录都有数据时不会自动合并或覆盖。仍支持导入 TokenFloatCross 和 Windows 版 TokenFloat 的旧设置。
+
+GitHub Actions 构建的 macOS 包使用临时签名，未经公证，系统小组件需要使用开发证书在本地重新打包。Windows 安装器未签名。首次打开时系统可能提示验证开发者或发布者，请核对下载来源。
 
 启动后会自动检测本机已安装或使用过的来源，并读取对应会话日志。点工具栏右侧的 ⚙ 可在设置的「来源」页查看检测到的安装 / 数据路径，并手动开启或关闭来源。
 
@@ -107,14 +118,14 @@ xattr -dr com.apple.quarantine /Applications/Buoy.app
 
 ## macOS 系统小组件
 
-在 macOS 14 或更高版本的桌面进入「编辑小组件」，搜索 Buoy。两种组件都有小号和中号，支持浅色、深色与系统着色。
+在 macOS 14 或更高版本的桌面进入「编辑小组件」，搜索 KoiDial。两种组件都有小号和中号，支持浅色、深色与系统着色。
 
-- **Buoy 用量**显示所选时段的 Token 总数、请求数和 API 等价费用。今日视图会显示模型占比，中号还列出输入、输出、平均 RPM/TPM 及最多三个模型的费用。跨多天时用柱状图显示每日总量。启用模型筛选时，标题前会出现筛选图标。部分请求未定价时费用标为 `≥`，全部未定价时显示 `—`。
-- **Buoy ChatGPT 配额**显示 Codex 官方登录各窗口的**剩余**百分比和重置时间。未收到使用率或窗口已过期时，百分比显示 `—`。
+- **KoiDial 用量**显示所选时段的 Token 总数、请求数和 API 等价费用。今日视图会显示模型占比，中号还列出输入、输出、平均 RPM/TPM 及最多三个模型的费用。跨多天时用柱状图显示每日总量。启用模型筛选时，标题前会出现筛选图标。部分请求未定价时费用标为 `≥`，全部未定价时显示 `—`。
+- **KoiDial ChatGPT 配额**显示 Codex 官方登录各窗口的**剩余**百分比和重置时间。未收到使用率或窗口已过期时，百分比显示 `—`。
 
-读取离线快照时，标题旁会标明「缓存」。点小组件可打开 Buoy 并重新取数。主程序会分别通知用量和配额组件更新，连续的用量变化合并到约一分钟一次。切换统计时段、筛选模型或手动刷新时会立即请求更新，实际显示时间由 WidgetKit 调度。开启「仅窗口可见时刷新」后，隐藏主窗口会暂停定时取数。
+读取离线快照时，标题旁会标明「缓存」。点小组件可打开 KoiDial 并重新取数。主程序会分别通知用量和配额组件更新，连续的用量变化合并到约一分钟一次。切换统计时段、筛选模型或手动刷新时会立即请求更新，实际显示时间由 WidgetKit 调度。开启「仅窗口可见时刷新」后，隐藏主窗口会暂停定时取数。
 
-主程序在本机回环地址 `127.0.0.1:47821/usage.json` 提供最新快照。接口不可用时，扩展通过只读的 `temporary-exception` 权限读取 `~/Library/Application Support/Buoy/widget-snapshot.json`。快照也不可用时会提示打开 Buoy。
+主程序在本机回环地址 `127.0.0.1:47821/usage.json` 提供最新快照。接口不可用时，扩展通过只读的 `temporary-exception` 权限读取数据目录下的 `widget-snapshot.json`，兼容已有 Buoy 目录。快照也不可用时会提示打开 KoiDial。
 
 在 macOS 运行 `scripts/check-widget.sh` 可检查刷新策略、C# 和 Swift 的快照兼容性，以及缓存和配额边界。浅色、深色和异常状态预览保存在 `artifacts/preview/widgets.png` 和 `artifacts/preview/widget-states.png`。新版主程序运行时，附加 `--live` 还会验证本机接口。
 
@@ -130,10 +141,11 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 
 ## 数据与隐私
 
-- 设置、快照和每日汇总放在 `~/Library/Application Support/Buoy/`（Windows 是 `%LOCALAPPDATA%\Buoy\`），`app-settings.json` 只存配置，不含用量明细；同目录的 `usage-history.json` 存用量历史的每日汇总（见下）。
+- 新安装的设置、快照和每日汇总放在 `~/Library/Application Support/KoiDial/`（Windows 是 `%LOCALAPPDATA%\KoiDial\`），`app-settings.json` 只存配置，不含用量明细；同目录的 `usage-history.json` 存用量历史的每日汇总（见下）。
 - 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本机会话目录。可在「来源」页逐个关闭。
+- 已有 Buoy 数据时，继续使用 `~/Library/Application Support/Buoy/` 或 `%LOCALAPPDATA%\Buoy\`。在「设置 → 关于 → 本地数据」可打开实际目录。
 - `usage-history.sqlite3` 保存读取位置、文件校验摘要、会话状态、请求标识的 SHA-256 摘要、时间、模型、用量和日志中的额度观测。对话正文、提示词和工具输出不会写入索引或上传。首次建立索引时会先备份现有的 `usage-history.json` 到同目录的 `usage-history.json.pre-sqlite.bak`。
-- 多设备同步默认关闭。启用后只由 Buoy 读写你选择的同步文件夹下的 `devices/device-<本机 uuid>.json`（另在数据目录保存 `device-id.txt`）。除每日统计计数和模型 / 来源名外，同步文件还包含用于配额估算的最近 30 天 Codex 响应时间、模型、token 计数、官方额度观测，以及当前账号 id 的 SHA-256 指纹；不含对话正文、原始日志、本机路径、文件游标、token 或账号 id 原文。「现在」页、今日摘要、托盘、迷你卡片和系统小组件仍只使用本机数据；Codex 配额页只合并账号指纹相同的设备。
+- 多设备同步默认关闭。启用后只由 KoiDial 读写你选择的同步文件夹下的 `devices/device-<本机 uuid>.json`（另在数据目录保存 `device-id.txt`）。除每日统计计数和模型 / 来源名外，同步文件还包含用于配额估算的最近 30 天 Codex 响应时间、模型、token 计数、官方额度观测，以及当前账号 id 的 SHA-256 指纹；不含对话正文、原始日志、本机路径、文件游标、token 或账号 id 原文。「现在」页、今日摘要、托盘、迷你卡片和系统小组件仍只使用本机数据；Codex 配额页只合并账号指纹相同的设备。
 - 首次索引后，普通日志从断点继续读取，文件监听配合定期检查。源日志被清理后，已保存的本机会话用量仍计入历史。改写、截断或变更的 Codex 压缩归档需要重新读取相应文件。OpenCode 每次按数据库当前快照重放，数据库文件或 WAL 变化时整体替换它的事件。
 - 在设置「关于」页管理本机会话历史。默认永久保留，也可只保留最近 30 / 90 / 180 / 365 / 730 天。清空后按现有日志重建，已删除日志的日子无法自动恢复。原始会话日志和一次性迁移备份不受此操作影响。
 - 除 Codex 官方登录的 ChatGPT 额度查询与更新检查外，不访问外部网络；系统小组件的本机回环接口 `127.0.0.1:47821` 只监听本机。
@@ -144,12 +156,12 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 需要 .NET 8 SDK。
 
 ```sh
-dotnet run --project src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj
+dotnet run --project src/KoiDial.Desktop/KoiDial.Desktop.csproj
 ```
 
 `dotnet run` 起的是普通窗口：菜单栏常驻（不占 Dock）、迷你卡片都可用，但不会有 WidgetKit 扩展和对应的代码签名 —— 系统小组件只随 macOS `.app` 出现。
 
-Dock 隐藏由 `Program.cs` 里的 `MacOSPlatformOptions.ShowInDock = false` 完成：应用平时是菜单栏身份，有可见窗口时 `App.SyncActivationPolicy()` 临时切回普通应用（菜单栏才会显示 Buoy 的菜单；切换放在窗口显示之前 / 隐藏之后，避免 macOS 重新摆放窗口），窗口全部收起后再切回去。所以 `.app` 和 `dotnet run` 表现一致。**不要**在 `Info.plist` 里加 `LSUIElement`：声明成 UIElement 后 ExtensionKit 会把小组件扩展当成 “restricted or unknown” 忽略掉，小组件库和系统小组件会整块消失。代价是打包版在启动瞬间可能闪过一下 Dock 图标，窗口起来后不占 Dock、也不进 Cmd+Tab。
+Dock 隐藏由 `Program.cs` 里的 `MacOSPlatformOptions.ShowInDock = false` 完成：应用平时是菜单栏身份，有可见窗口时 `App.SyncActivationPolicy()` 临时切回普通应用（菜单栏才会显示 KoiDial 的菜单；切换放在窗口显示之前 / 隐藏之后，避免 macOS 重新摆放窗口），窗口全部收起后再切回去。所以 `.app` 和 `dotnet run` 表现一致。**不要**在 `Info.plist` 里加 `LSUIElement`：声明成 UIElement 后 ExtensionKit 会把小组件扩展当成 “restricted or unknown” 忽略掉，小组件库和系统小组件会整块消失。代价是打包版在启动瞬间可能闪过一下 Dock 图标，窗口起来后不占 Dock、也不进 Cmd+Tab。
 
 ## 打包
 
@@ -160,7 +172,7 @@ scripts\package-windows.ps1
 ```
 
 需要 Windows 上已安装 .NET 8 SDK、[Inno Setup 6](https://jrsoftware.org/isinfo.php) 和 Python 3（用于生成清单）。脚本产出
-`artifacts/Buoy-Setup-<version>.exe`；默认按用户安装到 `%LOCALAPPDATA%\Programs\Buoy`，不需要管理员权限。
+`artifacts/KoiDial-Setup-<version>.exe`；默认按用户安装到 `%LOCALAPPDATA%\Programs\KoiDial`，不需要管理员权限。
 
 macOS（在 macOS 上执行）：
 
@@ -169,16 +181,16 @@ scripts/package-mac.sh
 ```
 
 脚本会发布 `osx-arm64` 自包含版本、用 actool 生成图标、编译并嵌入 WidgetKit 扩展、签名，最后产出
-`artifacts/Buoy.app`、`artifacts/Buoy.dmg` 和供自动更新使用的
-`artifacts/Buoy-<version>-macos-arm64.zip`。需要 `xcrun`、`swiftc`、`codesign`、Python 3，以及钥匙串里至少一张 `Apple Development` 证书；缺 `swiftc` 时跳过扩展，缺证书时退回 ad-hoc 签名（小组件不可用）。
+`artifacts/KoiDial.app`、`artifacts/KoiDial.dmg` 和供自动更新使用的
+`artifacts/KoiDial-<version>-macos-arm64.zip`。需要 `xcrun`、`swiftc`、`codesign`、Python 3，以及钥匙串里至少一张 `Apple Development` 证书；缺 `swiftc` 时跳过扩展，缺证书时退回 ad-hoc 签名（小组件不可用）。
 
 ## 发版
 
-1. 版本号要一起改：`TokenFloatCross.Desktop.csproj` 的 `<Version>`、`macos-widget/Widget-Info.plist` 的
-   `CFBundleShortVersionString` / `CFBundleVersion`（build 号）、`installer/Buoy.iss` 的默认版本（仅本地无参数编译会用到），以及 README 的版本徽章。
+1. 版本号要一起改：`KoiDial.Desktop.csproj` 的 `<Version>`、`macos-widget/Widget-Info.plist` 的
+   `CFBundleShortVersionString` / `CFBundleVersion`（build 号）、`installer/KoiDial.iss` 的默认版本（仅本地无参数编译会用到），以及 README 的版本徽章。
 2. 本地验证可以跑 `scripts/package-mac.sh` 和 `scripts/package-windows.ps1`。清单由
    `scripts/make-update-manifest.py` 根据两个平台的产物生成；`--require-all` 要求两个平台的包都在。
-3. 提交并推送 `main` 后，打版本标签：`git tag v1.5.0 && git push origin v1.5.0`。
+3. 可先在 GitHub Actions 手动运行 Release 并输入 `v1.6.0`，该方式只构建和校验产物。准备发布后，在目标提交打版本标签：`git tag v1.6.0 && git push origin v1.6.0`。
 4. `.github/workflows/release.yml` 会在标签上构建 macOS 包和 Windows 安装器，生成
    `update-manifest.json`，创建 GitHub Release 并上传 DMG、macOS 更新 zip、Windows 安装器和清单。
    只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内检查更新依赖这一点。
@@ -191,4 +203,4 @@ scripts/package-mac.sh
 
 ## 反馈
 
-问题、建议或新需求请到 [Issues](https://github.com/Dream-Tian/buoy/issues) 提出。反馈时附上系统版本（macOS / Windows）、Buoy 版本号和是否使用了系统小组件，排查会快很多。
+问题、建议或新需求请到 [Issues](https://github.com/Dream-Tian/koidial/issues) 提出。反馈时附上系统版本（macOS / Windows）、KoiDial 版本号和是否使用了系统小组件，排查会快很多。

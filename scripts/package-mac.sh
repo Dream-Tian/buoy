@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
+if ! command -v dotnet >/dev/null 2>&1; then PATH="$HOME/.dotnet:$PATH"; fi
 root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
-version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj" | head -1)"
+version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/src/KoiDial.Desktop/KoiDial.Desktop.csproj" | head -1)"
 widget_info="$root/macos-widget/Widget-Info.plist"
 widget_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$widget_info" 2>/dev/null || true)"
 build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$widget_info" 2>/dev/null || true)"
@@ -13,9 +14,9 @@ if [ "$version" != "$widget_version" ]; then
   echo "版本号不一致：csproj=$version，Widget-Info.plist=$widget_version" >&2
   exit 1
 fi
-publish="$root/artifacts/osx-arm64"
-app="$root/artifacts/Buoy.app"
-dmg="$root/artifacts/Buoy.dmg"
+publish="$root/artifacts/koidial-osx-arm64"
+app="$root/artifacts/KoiDial.app"
+dmg="$root/artifacts/KoiDial.dmg"
 widget="$root/macos-widget"
 swift_cache="$root/artifacts/swift-module-cache"
 
@@ -37,14 +38,16 @@ if [ -n "$icon_source" ]; then
     app_icon="$car_out/AppIcon.icns"
     echo "已生成图标资源 Assets.car"
   else
-    echo "警告：actool 失败，回退到 Buoy.icns"
+    echo "警告：actool 失败，回退到 KoiDial.icns"
   fi
 fi
 if [ -z "$app_icon" ]; then
-  app_icon="$root/assets/Buoy.icns"
+  app_icon="$root/assets/KoiDial.icns"
 fi
 
-dotnet publish "$root/src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj" \
+# 防止增量发布把旧版本的程序集打入新安装包。
+rm -rf "$publish"
+dotnet publish "$root/src/KoiDial.Desktop/KoiDial.Desktop.csproj" \
   -c Release -r osx-arm64 --self-contained true -o "$publish"
 
 rm -rf "$app"
@@ -58,11 +61,11 @@ cat > "$app/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Buoy</string>
-  <key>CFBundleDisplayName</key><string>Buoy</string>
+  <key>CFBundleName</key><string>KoiDial</string>
+  <key>CFBundleDisplayName</key><string>KoiDial</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
-  <key>CFBundleExecutable</key><string>Buoy</string>
+  <key>CFBundleExecutable</key><string>KoiDial</string>
   <key>CFBundleIdentifier</key><string>app.buoy.desktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
@@ -76,53 +79,57 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
-      <key>CFBundleURLName</key><string>Buoy</string>
-      <key>CFBundleURLSchemes</key><array><string>buoy</string></array>
+      <key>CFBundleURLName</key><string>KoiDial</string>
+      <key>CFBundleURLSchemes</key><array><string>koidial</string><string>buoy</string></array>
     </dict>
   </array>
 </dict>
 </plist>
 EOF
-chmod +x "$app/Contents/MacOS/Buoy"
+chmod +x "$app/Contents/MacOS/KoiDial"
+# Buoy 1.5.0 的更新器查找旧路径并校验原 bundle id。保留相对链接，不打包第二个程序。
+ln -s KoiDial "$app/Contents/MacOS/Buoy"
 cp "$app_icon" "$app/Contents/Resources/AppIcon.icns"
 if [ -n "$assets_car" ]; then cp "$assets_car" "$app/Contents/Resources/Assets.car"; fi
 
+KOIDIAL_WIDGET_PROVISIONING_PROFILE="${KOIDIAL_WIDGET_PROVISIONING_PROFILE:-${BUOY_WIDGET_PROVISIONING_PROFILE:-}}"
+KOIDIAL_APP_PROVISIONING_PROFILE="${KOIDIAL_APP_PROVISIONING_PROFILE:-${BUOY_APP_PROVISIONING_PROFILE:-}}"
 if command -v swiftc >/dev/null 2>&1; then
-  widget_app="$app/Contents/PlugIns/BuoyWidget.appex"
+  widget_app="$app/Contents/PlugIns/KoiDialWidget.appex"
   mkdir -p "$widget_app/Contents/MacOS" "$swift_cache"
   swiftc \
     -parse-as-library \
     -application-extension \
     -target arm64-apple-macosx14.0 \
-    -module-name BuoyWidget \
+    -module-name KoiDialWidget \
     -module-cache-path "$swift_cache" \
     -O \
     -Xlinker -e -Xlinker _NSExtensionMain \
-    -o "$widget_app/Contents/MacOS/BuoyWidget" \
-    "$widget/BuoyWidget.swift" \
+    -o "$widget_app/Contents/MacOS/KoiDialWidget" \
+    "$widget/KoiDialWidget.swift" \
     -framework WidgetKit \
     -framework SwiftUI \
     -framework Foundation
-  sed 's/$(PRODUCT_MODULE_NAME)/BuoyWidget/g' "$widget/Widget-Info.plist" > "$widget_app/Contents/Info.plist"
+  sed 's/$(PRODUCT_MODULE_NAME)/KoiDialWidget/g' "$widget/Widget-Info.plist" > "$widget_app/Contents/Info.plist"
   mkdir -p "$widget_app/Contents/Resources"
   cp "$app_icon" "$widget_app/Contents/Resources/AppIcon.icns"
   if [ -n "$assets_car" ]; then cp "$assets_car" "$widget_app/Contents/Resources/Assets.car"; fi
-  if [ -n "${BUOY_WIDGET_PROVISIONING_PROFILE:-}" ]; then
-    cp "$BUOY_WIDGET_PROVISIONING_PROFILE" "$widget_app/Contents/embedded.provisionprofile"
+  if [ -n "${KOIDIAL_WIDGET_PROVISIONING_PROFILE:-}" ]; then
+    cp "$KOIDIAL_WIDGET_PROVISIONING_PROFILE" "$widget_app/Contents/embedded.provisionprofile"
   fi
 
   swiftc \
     -emit-library \
     -target arm64-apple-macosx14.0 \
-    -module-name BuoyWidgetBridge \
+    -module-name KoiDialWidgetBridge \
     -module-cache-path "$swift_cache" \
     -O \
-    -o "$app/Contents/MacOS/libBuoyWidgetBridge.dylib" \
-    "$widget/BuoyWidgetBridge.swift" \
+    -o "$app/Contents/MacOS/libKoiDialWidgetBridge.dylib" \
+    "$widget/KoiDialWidgetBridge.swift" \
     -framework WidgetKit \
     -framework Foundation
-  if [ -n "${BUOY_APP_PROVISIONING_PROFILE:-}" ]; then
-    cp "$BUOY_APP_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
+  if [ -n "${KOIDIAL_APP_PROVISIONING_PROFILE:-}" ]; then
+    cp "$KOIDIAL_APP_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
   fi
 else
   echo "警告：未找到 swiftc，跳过 WidgetKit 扩展。"
@@ -138,19 +145,19 @@ if command -v codesign >/dev/null 2>&1; then
     identity="-"
   fi
   echo "使用签名身份：$identity"
-  if [ -d "$app/Contents/PlugIns/BuoyWidget.appex" ]; then
+  if [ -d "$app/Contents/PlugIns/KoiDialWidget.appex" ]; then
     codesign --force --deep --sign "$identity" "$app"
-    codesign --force --sign "$identity" --entitlements "$widget/BuoyWidget.entitlements" "$app/Contents/PlugIns/BuoyWidget.appex"
+    codesign --force --sign "$identity" --entitlements "$widget/KoiDialWidget.entitlements" "$app/Contents/PlugIns/KoiDialWidget.appex"
     codesign --force --sign "$identity" --entitlements "$widget/App.entitlements" "$app"
   else
     codesign --force --deep --sign "$identity" --entitlements "$widget/App.entitlements" "$app"
   fi
 fi
 rm -f "$dmg"
-if ! hdiutil create -volname Buoy -srcfolder "$app" -ov -format UDZO "$dmg"; then
-  echo "警告：hdiutil 生成 DMG 失败，Buoy.app 仍然可用。"
+if ! hdiutil create -volname KoiDial -srcfolder "$app" -ov -format UDZO "$dmg"; then
+  echo "警告：hdiutil 生成 DMG 失败，KoiDial.app 仍然可用。"
 fi
-update_zip="$root/artifacts/Buoy-$version-macos-arm64.zip"
+update_zip="$root/artifacts/KoiDial-$version-macos-arm64.zip"
 rm -f "$update_zip"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$update_zip"
 echo "已生成 $update_zip"

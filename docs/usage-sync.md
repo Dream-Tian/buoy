@@ -1,27 +1,27 @@
 # 多设备用量同步
 
-> 2026-12-18 · 需要 Windows / macOS 新版本 Buoy
+> 已经在使用 BuoySync 的用户请保留原文件夹。KoiDial 继续使用已有设备 ID 和共享路径，下面的 KoiDialSync 只作为新安装的示例。
 
-Buoy 的多设备同步把每台电脑自己的每日用量汇总放进一个由用户选择的共享文件夹。最省事的用法是
+KoiDial 的多设备同步把每台电脑自己的每日用量汇总放进一个由用户选择的共享文件夹。最省事的用法是
 在 Windows 和 macOS 都装 OneDrive，登录同一个 Microsoft 账号，在 OneDrive 里建一个
-`BuoySync` 文件夹，然后在两台 Buoy 的设置 →「设备」页选择同一个文件夹。
+`KoiDialSync` 文件夹，然后在两台 KoiDial 的设置 →「设备」页选择同一个文件夹。
 
 ## 设置步骤
 
-1. Windows 和 macOS 都安装 OneDrive 并登录同一账号。个人免费账号有 5 GB 空间，Buoy 的
+1. Windows 和 macOS 都安装 OneDrive 并登录同一账号。个人免费账号有 5 GB 空间，KoiDial 的
    快照很小，一般不需要 Microsoft 365 会员。
-2. 在 OneDrive 根目录新建 `BuoySync`（名字随意），等两台电脑都出现这个文件夹。
+2. 在 OneDrive 根目录新建 `KoiDialSync`（名字随意），等两台电脑都出现这个文件夹。
    OneDrive 的 Files On-Demand 建议把该文件夹设为「始终保留在此设备」，离线时也能读。
-3. 两台电脑都打开 Buoy → 设置 →「设备」：
+3. 两台电脑都打开 KoiDial → 设置 →「设备」：
    - 确认「本机名称」（默认是机器名，可以改成「MacBook」「办公室 Windows」）；
-   - 点「选择文件夹…」，选择刚才的 `OneDrive/BuoySync` 或它在 Mac 上的
-     `~/Library/CloudStorage/.../BuoySync` 等实际本机路径；
+   - 点「选择文件夹…」，选择刚才的 `OneDrive/KoiDialSync` 或它在 Mac 上的
+     `~/Library/CloudStorage/.../KoiDialSync` 等实际本机路径；
    - 等状态显示「已同步 N 台设备」。
 4. 打开用量历史，在「来源」旁的下拉框里选择「全部设备」或某一台设备。
 5. 若要让「配额」页的 `已用 / ≈上限` 也计入另一台电脑，两台都需要更新到包含
    Codex 配额同步的版本，并在 Codex 中登录**同一个 ChatGPT 账号**。
 
-两台电脑不必同时在线：本机先写快照，OneDrive 会在之后同步；下次 Buoy 刷新时会重新读取目录。
+两台电脑不必同时在线：本机先写快照，OneDrive 会在之后同步；下次 KoiDial 刷新时会重新读取目录。
 如果目录不可访问（OneDrive 未运行、占位文件未下载、目录被移动），历史窗口仍显示本机数据并在
 底部提示同步失败。
 
@@ -30,7 +30,7 @@ Buoy 的多设备同步把每台电脑自己的每日用量汇总放进一个由
 共享文件夹结构：
 
 ```text
-BuoySync/
+KoiDialSync/
   devices/
     device-<本机-uuid>.json
     device-<另一台-uuid>.json
@@ -107,8 +107,8 @@ BuoySync/
 
 ## 相关实现
 
-- 核心快照与文件读写：`src/TokenFloatCross.Core/History/UsageSync.cs`
-- 应用级同步状态与定时刷新：`src/TokenFloatCross.Desktop/App.axaml.cs`
-- 设置页「设备」：`src/TokenFloatCross.Desktop/SettingsWindow.axaml(.cs)`
-- 历史窗口设备筛选：`src/TokenFloatCross.Desktop/HistoryWindow.axaml(.cs)`
-- 核心测试：`tests/Buoy.Core.Tests/UsageSyncTests.cs`
+- 核心快照与文件读写：`src/KoiDial.Core/History/UsageSync.cs`
+- 应用级同步状态与定时刷新：`src/KoiDial.Desktop/App.axaml.cs`
+- 设置页「设备」：`src/KoiDial.Desktop/SettingsWindow.axaml(.cs)`
+- 历史窗口设备筛选：`src/KoiDial.Desktop/HistoryWindow.axaml(.cs)`
+- 核心测试：`tests/KoiDial.Core.Tests/UsageSyncTests.cs`

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RootNamespace>KoiDial</RootNamespace>
+    <AssemblyName>KoiDial</AssemblyName>
+    <RuntimeIdentifiers>win-x64;osx-arm64;osx-x64</RuntimeIdentifiers>
+    <!-- 不设这一项，exe 里就没有 RT_GROUP_ICON，资源管理器、任务栏和新建的快捷方式
+         都会退回系统通用的空白图标。 -->
+    <ApplicationIcon>..\..\assets\KoiDial.ico</ApplicationIcon>
+    <Product>KoiDial（有余）</Product>
+    <Version>1.6.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.4" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.4" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.4" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KoiDial.Core\KoiDial.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="..\..\assets\KoiDial.iconset\icon_128x128.png" Link="Assets\KoiDial.png" />
+    <AvaloniaResource Include="Assets\SourceIcons\*.png" />
+  </ItemGroup>
+
+</Project>

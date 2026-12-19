@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$project = Join-Path $root "src\TokenFloatCross.Desktop\TokenFloatCross.Desktop.csproj"
+$project = Join-Path $root "src\KoiDial.Desktop\KoiDial.Desktop.csproj"
 
 if (-not $Version) {
     $xml = [xml](Get-Content -LiteralPath $project -Raw)
@@ -30,12 +30,12 @@ if (-not $InnoCompiler) {
     throw "找不到 Inno Setup 6 的 ISCC.exe。请先安装 Inno Setup 6，或用 -InnoCompiler 指定路径。"
 }
 
-$iss = Join-Path $root "installer\Buoy.iss"
+$iss = Join-Path $root "installer\KoiDial.iss"
 $output = Join-Path $root "artifacts"
 & $InnoCompiler "/DAppVersion=$Version" "/DAppBuildDir=$publish" "/DOutputDir=$output" $iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
 
-$installer = Join-Path $output "Buoy-Setup-$Version.exe"
+$installer = Join-Path $output "KoiDial-Setup-$Version.exe"
 if (-not (Test-Path -LiteralPath $installer)) { throw "没有找到生成的安装器：$installer" }
 Write-Host "已生成 $installer"
 

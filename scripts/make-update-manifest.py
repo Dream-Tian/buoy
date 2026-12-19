@@ -11,9 +11,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
     parser.add_argument("--artifacts", default="artifacts")
-    parser.add_argument("--repo", default="Dream-Tian/buoy")
+    parser.add_argument("--repo", default="Dream-Tian/koidial")
     parser.add_argument("--tag", default="")
-    parser.add_argument("--notes", default="自动更新与 Windows 安装器。")
+    parser.add_argument("--notes", default=None)
     parser.add_argument("--notes-file", default="")
     parser.add_argument("--require-all", action="store_true")
     return parser.parse_args()
@@ -32,12 +32,15 @@ def main() -> int:
     artifacts = Path(args.artifacts).resolve()
     tag = args.tag or f"v{args.version}"
     notes = args.notes
+    if notes is None:
+        notes = ("Buoy 现已更名为 KoiDial（有余）。1.5.0 用户请退出旧版，从 GitHub Releases 手动安装一次。原设置和历史会自动沿用。"
+                 if args.version == "1.6.0" else f"KoiDial {args.version}")
     if args.notes_file:
         notes = Path(args.notes_file).read_text(encoding="utf-8").strip()
 
     filenames = {
-        "macos-arm64": f"Buoy-{args.version}-macos-arm64.zip",
-        "windows-x64": f"Buoy-Setup-{args.version}.exe",
+        "macos-arm64": f"KoiDial-{args.version}-macos-arm64.zip",
+        "windows-x64": f"KoiDial-Setup-{args.version}.exe",
     }
     platforms: dict[str, dict[str, object]] = {}
     for platform_key, filename in filenames.items():

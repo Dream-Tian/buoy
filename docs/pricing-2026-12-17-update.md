@@ -50,8 +50,8 @@
 ## 复现与测试
 
 ```sh
-python3 -m json.tool src/TokenFloatCross.Core/Pricing/prices.json >/dev/null
-dotnet test tests/Buoy.Core.Tests/Buoy.Core.Tests.csproj --no-restore -p:NuGetAudit=false
+python3 -m json.tool src/KoiDial.Core/Pricing/prices.json >/dev/null
+dotnet test tests/KoiDial.Core.Tests/KoiDial.Core.Tests.csproj --no-restore -p:NuGetAudit=false
 ```
 
 `PricingTests` 新增了对 8 个新模型、`deepseek-v4.1-flash-1214` 别名和

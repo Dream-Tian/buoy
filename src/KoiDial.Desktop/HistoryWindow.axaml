@@ -1,0 +1,193 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:KoiDial.Controls"
+        x:Class="KoiDial.HistoryWindow"
+        Classes="shell"
+        FontFamily="{DynamicResource AppFontFamily}"
+        Icon="avares://KoiDial/Assets/KoiDial.png"
+        Title="用量历史"
+        ShowInTaskbar="False"
+        Width="960"
+        Height="700"
+        MinWidth="860"
+        MinHeight="580"
+        CanResize="True"
+        WindowStartupLocation="CenterScreen">
+  <Window.Styles>
+    <Style Selector="Border.stat">
+      <Setter Property="Background" Value="{DynamicResource AppGroupBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="12,9" />
+    </Style>
+    <Style Selector="TextBlock.stat-title">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.stat-value">
+      <Setter Property="FontSize" Value="22" />
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="TextBlock.stat-sub">
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="Border.chart-card">
+      <Setter Property="Background" Value="{DynamicResource AppGroupBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14,10" />
+    </Style>
+    <!-- 来源下拉框的列表不再是一个独立的不透明窗口：放到窗口自己的 OverlayLayer 上，
+         背景换成跟卡片一致的半透明材质，跟随浅色 / 深色 / 自定义底色。 -->
+    <Style Selector="ComboBox#SourceBox /template/ Popup#PART_Popup">
+      <Setter Property="ShouldUseOverlayLayer" Value="True" />
+    </Style>
+    <Style Selector="ComboBox#DeviceBox /template/ Popup#PART_Popup">
+      <Setter Property="ShouldUseOverlayLayer" Value="True" />
+    </Style>
+  </Window.Styles>
+
+  <Border x:Name="ShellBorder" Classes="shell" Padding="20,16">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="2">
+          <TextBlock Text="用量历史" FontSize="22" FontWeight="Normal"
+                     Foreground="{DynamicResource AppTextBrush}" />
+          <TextBlock x:Name="RangeText" Classes="muted" Text="—" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button x:Name="ExportButton" Classes="action" Content="导出 CSV" Click="ExportButton_Click" />
+          <Button Classes="icon" Click="CloseButton_Click" ToolTip.Tip="关闭">
+            <Path Data="M2,2 L10,10 M10,2 L2,10" Stroke="{DynamicResource AppMutedBrush}"
+                  StrokeThickness="1.3" Width="12" Height="12" Stretch="Uniform" />
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <Grid Grid.Row="1" Margin="0,12,0,0" ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <ComboBox x:Name="SourceBox" Width="142" MinHeight="26" FontSize="11"
+                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                    SelectionChanged="SourceBox_SelectionChanged" />
+          <ComboBox x:Name="DeviceBox" Width="132" MinHeight="26" FontSize="11"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" IsVisible="False"
+                    SelectionChanged="DeviceBox_SelectionChanged" />
+          <Border Classes="track" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="RangeTodayButton" Classes="segment" Content="今天"
+                      Click="RangeButton_Click" Tag="today" />
+              <Button x:Name="RangeYesterdayButton" Classes="segment" Content="昨天"
+                      Click="RangeButton_Click" Tag="yesterday" />
+              <Button x:Name="Range7Button" Classes="segment" Content="7 天"
+                      Click="RangeButton_Click" Tag="7d" />
+              <Button x:Name="Range30Button" Classes="segment active" Content="30 天"
+                      Click="RangeButton_Click" Tag="30d" />
+              <Button x:Name="Range90Button" Classes="segment" Content="90 天"
+                      Click="RangeButton_Click" Tag="90d" />
+              <Button x:Name="RangeYearButton" Classes="segment" Content="今年"
+                      Click="RangeButton_Click" Tag="year" />
+              <Button x:Name="RangeAllButton" Classes="segment" Content="全部"
+                      Click="RangeButton_Click" Tag="all" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <TextBlock x:Name="ScopeNoteText" Grid.Column="2" Classes="muted" FontSize="10"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+      </Grid>
+
+      <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="*,*,*,*,*">
+        <Border Grid.Column="0" Classes="stat" Margin="0,0,3,0">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="stat-title" Text="输出 token" />
+            <TextBlock x:Name="OutputValueText" Classes="stat-value" Text="--" />
+            <controls:LiveSparkline x:Name="OutputSparkline" Height="24" LineThickness="1.3"
+                                    GridBrush="Transparent"
+                                    LineBrush="{DynamicResource AppLiveStartBrush}" />
+            <TextBlock x:Name="OutputSubText" Classes="stat-sub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="1" Classes="stat" Margin="3,0">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="stat-title" Text="输入 token（含缓存）" />
+            <TextBlock x:Name="InputValueText" Classes="stat-value" Text="--" />
+            <controls:LiveSparkline x:Name="InputSparkline" Height="24" LineThickness="1.3"
+                                    GridBrush="Transparent"
+                                    LineBrush="{DynamicResource AppBlueBrush}" />
+            <TextBlock x:Name="InputSubText" Classes="stat-sub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="2" Classes="stat" Margin="3,0">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="stat-title" Text="请求" />
+            <TextBlock x:Name="RequestsValueText" Classes="stat-value" Text="--" />
+            <controls:LiveSparkline x:Name="RequestsSparkline" Height="24" LineThickness="1.3"
+                                    GridBrush="Transparent"
+                                    LineBrush="{DynamicResource AppAccentBrush}" />
+            <TextBlock x:Name="RequestsSubText" Classes="stat-sub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="3" Classes="stat" Margin="3,0">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="stat-title" Text="平均速度" />
+            <TextBlock x:Name="SpeedValueText" Classes="stat-value" Text="--" />
+            <controls:LiveSparkline x:Name="SpeedSparkline" Height="24" LineThickness="1.3"
+                                    GridBrush="Transparent"
+                                    LineBrush="{DynamicResource AppVioletBrush}" />
+            <TextBlock x:Name="SpeedSubText" Classes="stat-sub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="4" Classes="stat" Margin="3,0,0,0">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="stat-title" Text="费用（API 等值）" />
+            <TextBlock x:Name="CostValueText" Classes="stat-value" Text="--" />
+            <controls:LiveSparkline x:Name="CostSparkline" Height="24" LineThickness="1.3"
+                                    GridBrush="Transparent"
+                                    LineBrush="{DynamicResource AppOrangeBrush}" />
+            <TextBlock x:Name="CostSubText" Classes="stat-sub" Text=" " />
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <Border Grid.Row="3" Classes="chart-card" Margin="0,12,0,0">
+        <Grid RowDefinitions="Auto,*">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Border Classes="track" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="ChartOutputButton" Classes="segment active" Content="每日输出"
+                        Click="ChartMetricButton_Click" Tag="output" />
+                <Button x:Name="ChartCostButton" Classes="segment" Content="费用"
+                        Click="ChartMetricButton_Click" Tag="cost" />
+              </StackPanel>
+            </Border>
+            <WrapPanel x:Name="ChartLegend" Grid.Column="1" Orientation="Horizontal"
+                       Margin="14,0,0,0" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <Border Width="18" Height="2" Background="{DynamicResource AppMutedBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="平均速度 · tok/s" FontSize="10" Foreground="{DynamicResource AppMutedBrush}" />
+            </StackPanel>
+          </Grid>
+          <Grid Grid.Row="1" Margin="0,8,0,0">
+            <Canvas x:Name="HistoryChartCanvas" ClipToBounds="True" Background="Transparent" />
+            <Canvas x:Name="HistoryChartOverlay" ClipToBounds="True" IsHitTestVisible="False" />
+            <TextBlock x:Name="ChartEmptyText" IsVisible="False" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" FontSize="12"
+                       Foreground="{DynamicResource AppMutedBrush}" Text="正在统计…" />
+          </Grid>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="4" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="UnpricedNoteText" Classes="muted" FontSize="10" Text=""
+                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Classes="muted" FontSize="10"
+                   Text="每日汇总保存在本机 · 多设备同步统计与配额计数" VerticalAlignment="Center" />
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

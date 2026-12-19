@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/TokenFloatCross.Desktop/MacWidgetSnapshotPublisher.cs" />
+    <Compile Include="../../src/KoiDial.Core/Settings/AppDataPaths.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/MacWidgetSnapshotPublisher.cs" />
   </ItemGroup>
 </Project>
