@@ -1,8 +1,9 @@
 # Buoy.QuotaEstimate — Codex 5h / 7d 额度上限估算
 
-参考 Agent Speed `QUOTAS.md` §10 / `CapVote.cs` 的**单机、单账号、只做 Codex**简化实现：
-用历史额度观测与本机 API 等价 spend 给未知额度上限 K 投票，算出 `US$… / ≈$…` 这种展示数据。
-纯函数、**不写任何磁盘文件**；observations 和 responses 由调用方每次传入。
+参考 Agent Speed `QUOTAS.md` §10 / `CapVote.cs` 的**只做 Codex**简化实现：
+用历史额度观测与 API 等价 spend 给未知额度上限 K 投票，算出 `US$… / ≈$…` 这种展示数据。
+估算器本身是单账号纯函数；多设备同账号数据的合并由 Desktop / UsageSync 层完成，
+合并后的 observations / responses 每次传入。**不写任何磁盘文件**。
 
 ## 用法
 
@@ -40,13 +41,14 @@ var rows = new QuotaEstimator(prices).Estimate(read.QuotaObservations, read.Resp
 | `UsedPercent` | 调用方给的 **厂商** 百分比，原样返回（不做实时百分点外推） |
 | `ResetAtMs` | 窗口重置时间（Unix ms） |
 | `Plan` | 厂商套餐字符串（原样返回；参与类别键时 trim + 小写） |
-| `UsedUsd` | 本机在这个窗口实例内 `[ResetAtMs − WindowMinutes, now]` 的 API 等价费用（USD）。按分钟桶“相交”口径 **C⁺**，略保守 |
+| `UsedUsd` | 调用方传入数据在这个窗口实例内 `[ResetAtMs − WindowMinutes, now]` 的 API 等价费用（USD）。单机时为本地，多设备合并时为同账号合计；按分钟桶“相交”口径 **C⁺**，略保守 |
 | `UnpricedRequests` | 同一窗口内算不出价格的响应数（不计入 UsedUsd） |
 | `CapUsd?` | 上限估计的几何均值；**没有证据时为 null**，不编造 |
 | `LowUsd?`, `HighUsd?` | 参考实现的公开区间（cap 的 98%～102% 与投票区间取并）；无 cap 只有下界时 High=null |
 | `Confidence` | `EstimateConfidence`: `None` / `Low` / `Medium` / `High` |
 | `Windows` | 参与投票的窗口实例数（权重 ≥0.05） |
 | `AtLeast` | 只有下界：`CapUsd == null && LowUsd != null && Confidence != None` |
+| `DeviceCount` | 调用方合并的同账号设备数；估算器默认 1，仅用于展示口径，不参与投票计算 |
 
 只有 `Confidence == None` 时所有 cap 字段为 null。`AtLeast` 时界面可显示 `≥ $LowUsd`，不要显示 `/ ≈$…` 的 cap。
 若只有旧窗口观测而没有当前窗口：`UsedPercent` 等用传入的 current；没传时可能与真实当前不符，所以推荐传。
@@ -79,7 +81,8 @@ var rows = new QuotaEstimator(prices).Estimate(read.QuotaObservations, read.Resp
   文件/缓存由 `HistoryLogReader` 负责。
 - `LiveQuotaObservation` 没有个别来源的 `tLo`（参考实现是“这条 token_count 所跟随的 response 开始时间”），
   这里用 run 的最后一个 `ObservedMs` 作近似；`UsedPercent` 只有 double，分辨率由数值推断（丢失原始文本精度）。
-  没有做 account 合并、`λ` 之外的特殊滞后；`UsedUsd` 是保守的分钟桶上界，不是账单。
+  估算器不读取账号 / 设备身份；同账号设备的数据由调用方按账号指纹合并后传入。
+  没有做 `λ` 之外的特殊滞后；`UsedUsd` 是保守的分钟桶上界，不是账单。
 - 参考实现的 `QuotaWindowEstimate.LivePercent`、`PlanInferred`、`Coverage` 等未实现；见字段表为准。
 - 观测过旧（>8 天）会被丢弃；如果 `CurrentWindows` 来自当前 quota API，`UsedUsd` 的 start 由当前 Reset 计算。
 - 不能把本地 Claude/远程 spend 算入 ChatGPT 的额度；没有历史观测时 `CapUsd=null`，仅显示用量/比例。

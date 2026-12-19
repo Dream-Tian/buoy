@@ -185,7 +185,7 @@
         <TextBlock x:Name="UnpricedNoteText" Classes="muted" FontSize="10" Text=""
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Classes="muted" FontSize="10"
-                   Text="每日汇总保存在本机 · 多设备只同步统计计数" VerticalAlignment="Center" />
+                   Text="每日汇总保存在本机 · 多设备同步统计与配额计数" VerticalAlignment="Center" />
       </Grid>
     </Grid>
   </Border>

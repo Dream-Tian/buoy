@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -34,6 +35,19 @@ public sealed class ChatGptQuotaClient
     /// 也不需要用户去设置里开关；纯 API Key 登录不算官方 ChatGPT 登录。
     /// </summary>
     public static bool HasOfficialLogin => ReadAuthTokens() is not null;
+
+    /// <summary>
+    /// 当前 Codex 官方登录的账号指纹（账号 id 的 SHA-256），用于多设备配额估算时只合并
+    /// 同一个 ChatGPT 账号的数据。原始账号 id 和 token 都不进入同步快照。
+    /// </summary>
+    public static string? CurrentAccountKey => AccountKeyFor(ReadAuthTokens()?.AccountId);
+
+    public static string? AccountKeyFor(string? accountId)
+    {
+        var normalized = (accountId ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalized.Length == 0) return null;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized))).ToLowerInvariant();
+    }
 
     public async Task<ChatGptQuotaSnapshot> ReadAsync(CancellationToken cancellationToken = default)
     {

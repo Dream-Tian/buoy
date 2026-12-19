@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private readonly ChatGptQuotaClient _chatGptClient = new();
     private readonly QuotaEstimator _quotaEstimator = new();
     private IReadOnlyList<QuotaWindowEstimate> _chatGptQuotaEstimates = [];
+    private int _chatGptQuotaDeviceCount = 1;
+    private string? _chatGptQuotaScopeHint;
 
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
@@ -571,7 +573,7 @@ public partial class MainWindow : Window
 
                 QuotaList.Children.Add(new TextBlock
                 {
-                    Text = "金额按本机 Codex 花费与官方 API 价目表估算；≈ 为上限估算，悬停可看范围与置信度",
+                    Text = BuildQuotaEstimateNote(),
                     FontSize = 10,
                     Foreground = Brush("AppMutedBrush"),
                     Margin = new Thickness(4, 7, 4, 2),
@@ -627,6 +629,17 @@ public partial class MainWindow : Window
         return string.Join(" · ", parts);
     }
 
+    private string BuildQuotaEstimateNote()
+    {
+        if (!string.IsNullOrEmpty(_chatGptQuotaScopeHint)) return _chatGptQuotaScopeHint;
+        if (_chatGptQuotaDeviceCount > 1)
+        {
+            return $"已合并同账号 {_chatGptQuotaDeviceCount} 台设备的 Codex 花费；≈ 为上限估算，悬停可看范围与置信度";
+        }
+
+        return "金额按本机 Codex 花费与官方 API 价目表估算；≈ 为上限估算，悬停可看范围与置信度";
+    }
+
     /// <summary>
     /// 返回 null 表示本机没有 ChatGPT 官方登录。这里不设开关：检测到 Codex 里的
     /// ChatGPT 登录就展示额度，没有登录就完全跳过，不提示用户去登录。
@@ -650,12 +663,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 用当前官方百分比 + 本机 Codex 响应做 5h / 7d 的 API 等价额度上限估算。
-    /// 估算读取最近 30 天的响应（历史窗口的起点可能早于 8 天），观测由估算器自己裁到 8 天。
-    /// 未启用 Codex 本机会话时不做估算，绝不拿关闭来源的数据“偷偷估算”。
+    /// 用当前官方百分比 + Codex 响应做 5h / 7d 的 API 等价额度上限估算。
+    /// 开多设备同步且账号 id 一致时，合并其他设备的 Codex 花费和额度观测；
+    /// 否则只使用本机数据，并在界面明确提示上限可能偏低。
     /// </summary>
     private async Task<IReadOnlyList<QuotaWindowEstimate>> ReadChatGptQuotaEstimatesAsync(ChatGptQuotaSnapshot? chatQuota)
     {
+        _chatGptQuotaDeviceCount = 1;
+        _chatGptQuotaScopeHint = null;
         if (chatQuota is null || !App.Settings.CodexLiveEnabled)
         {
             return [];
@@ -689,8 +704,51 @@ public partial class MainWindow : Window
         {
             var fromMs = nowMs - 30L * 24 * 60 * 60 * 1000;
             var history = await App.HistoryReader.ReadAsync(fromMs, nowMs, true, false);
-            var observations = history.QuotaObservations.Concat(current).ToArray();
-            return _quotaEstimator.Estimate(observations, history.Responses, nowMs, current);
+            var observations = history.QuotaObservations.Concat(current).ToList();
+            var responses = history.Responses.ToList();
+
+            var state = App.UsageSyncState;
+            var remoteDevices = state?.Devices
+                .Where(device => !string.Equals(device.DeviceId, App.LocalDeviceId, StringComparison.OrdinalIgnoreCase))
+                .ToArray() ?? [];
+            var accountKey = ChatGptQuotaClient.CurrentAccountKey;
+            var mergedDevices = 0;
+            if (accountKey is not null)
+            {
+                foreach (var device in remoteDevices)
+                {
+                    if (device.Quota is not { } quota
+                        || !string.Equals(quota.AccountKey, accountKey, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    responses.AddRange(UsageSyncQuotaData.ExpandResponses(quota));
+                    observations.AddRange(UsageSyncQuotaData.ExpandObservations(quota));
+                    mergedDevices++;
+                }
+            }
+
+            if (mergedDevices > 0)
+            {
+                _chatGptQuotaDeviceCount = mergedDevices + 1;
+            }
+            else if (state is { Enabled: true, Succeeded: false })
+            {
+                _chatGptQuotaScopeHint = "多设备同步当前不可用；额度估算仍只用本机 Codex 花费，可能偏低。";
+            }
+            else if (state is { Enabled: true } && remoteDevices.Length > 0)
+            {
+                _chatGptQuotaScopeHint = accountKey is null
+                    ? "多设备同步已开启，但无法识别当前 Codex 账号；额度估算仍只用本机花费，可能偏低。"
+                    : "未找到同账号其他设备的配额数据（两台电脑都需要新版 Buoy）；当前额度估算仅含本机花费，可能偏低。";
+            }
+
+            var distinctObservations = observations.Distinct().ToArray();
+            var estimates = _quotaEstimator.Estimate(distinctObservations, responses, nowMs, current);
+            return _chatGptQuotaDeviceCount > 1
+                ? estimates.Select(item => item with { DeviceCount = _chatGptQuotaDeviceCount }).ToArray()
+                : estimates;
         }
         catch (Exception exception)
         {
@@ -835,7 +893,7 @@ public partial class MainWindow : Window
         return text;
     }
 
-    private static string BuildQuotaTooltip(ChatGptQuotaWindow window, QuotaWindowEstimate? estimate)
+    private string BuildQuotaTooltip(ChatGptQuotaWindow window, QuotaWindowEstimate? estimate)
     {
         var lines = new List<string>();
         if (window.UsedPercent is { } used)
@@ -865,15 +923,23 @@ public partial class MainWindow : Window
             lines.Add("还没有足够的窗口证据估算上限。");
         }
 
-        lines.Add($"本机已用 US${FormatQuotaUsd(estimate.UsedUsd)}（API 等价）；估算参考 {estimate.Windows} 个历史窗口");
+        var scope = estimate.DeviceCount > 1 ? $"同账号 {estimate.DeviceCount} 台设备已用" : "本机已用";
+        lines.Add($"{scope} US${FormatQuotaUsd(estimate.UsedUsd)}（API 等价）；估算参考 {estimate.Windows} 个历史窗口");
         if (estimate.UnpricedRequests > 0)
         {
             lines.Add($"{estimate.UnpricedRequests} 条响应的模型价格未知，未计入已用金额。");
         }
 
+        if (!string.IsNullOrEmpty(_chatGptQuotaScopeHint))
+        {
+            lines.Add(_chatGptQuotaScopeHint);
+        }
+
         if (estimate.UsedUsd <= 0 && (window.UsedPercent ?? 0) >= 5)
         {
-            lines.Add("本机花费为 0：这个账号近期可能也在其他设备或工具上使用。");
+            lines.Add(estimate.DeviceCount > 1
+                ? "已合并的设备花费为 0：这个账号近期可能也在其他设备或工具上使用。"
+                : "本机花费为 0：这个账号近期可能也在其他设备或工具上使用。");
         }
 
         lines.Add("金额按官方 API 列表价折算，不是实际账单。");

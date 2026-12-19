@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Buoy.History;
 using Buoy.Live;
+using Buoy.Platform;
+using Buoy.QuotaEstimate;
 using Buoy.Settings;
 
 namespace Buoy.Core.Tests;
@@ -248,6 +250,105 @@ public sealed class UsageSyncTests : IDisposable
         Assert.False(disabled.HasUsageSync);
         Assert.Equal(string.Empty, disabled.NormalizedUsageSyncFolder);
         Assert.Null(disabled.DeviceName);
+    }
+
+    [Fact]
+    public void Account_key_is_a_stable_hash_and_never_the_raw_account_id()
+    {
+        var first = ChatGptQuotaClient.AccountKeyFor(" Account-ABC ");
+        Assert.NotNull(first);
+        Assert.Equal(64, first!.Length);
+        Assert.Equal(first, ChatGptQuotaClient.AccountKeyFor("account-abc"));
+        Assert.NotEqual(first, ChatGptQuotaClient.AccountKeyFor("account-xyz"));
+        Assert.DoesNotContain("account-abc", first, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Quota_payload_round_trips_only_codex_spend_and_observations_and_bumps_revision_when_changed()
+    {
+        var folder = new UsageSyncFolder(_root);
+        var id = Guid.NewGuid().ToString("N");
+        var rows = new[] { Row("2026-12-18", "codex", "gpt-6.1-sol", requests: 1, output: 2_000_000) };
+        var now = 1_700_000_000_000L;
+        var reset = now + 3_600_000;
+        var responses = new[]
+        {
+            new LiveResponse("codex-1", "codex", "agent", "session", "gpt-6.1-sol", null, now,
+                100, 20, 5, 2_000_000, 10, null, true),
+            new LiveResponse("claude-1", "claude", "agent", "session", "sonnet", null, now,
+                100, 0, 0, 500, 0, null, true)
+        };
+        var observations = new[]
+        {
+            new LiveQuotaObservation("codex", 300, 20, reset, now, "plus"),
+            new LiveQuotaObservation("codex", 300, 21, null, now + 1, "plus")
+        };
+        var quota = UsageSyncQuotaData.Capture("acct-a", responses, observations);
+
+        Assert.NotNull(quota);
+        Assert.Equal("acct-a", quota!.AccountKey);
+        Assert.Single(quota.Spend);
+        Assert.Equal("gpt-6.1-sol", quota.Spend[0].Model);
+        Assert.Equal(2_000_000, quota.Spend[0].OutputTokens);
+        Assert.Equal(20, quota.Spend[0].CachedInputTokens);
+        Assert.Equal(5, quota.Spend[0].CacheWriteInputTokens);
+        Assert.Single(quota.Observations);
+        Assert.Equal(reset, quota.Observations[0].ResetAtMs);
+        Assert.DoesNotContain("session", JsonSerializer.Serialize(quota));
+        Assert.DoesNotContain("agent", JsonSerializer.Serialize(quota));
+
+        var first = folder.PublishAndRead(id, "MacBook", rows, 480, now, quota: quota);
+        Assert.NotNull(first.Local.Quota);
+        var read = folder.Read();
+        var device = Assert.Single(read.Devices);
+        Assert.NotNull(device.Quota);
+        Assert.Equal(quota.AccountKey, device.Quota!.AccountKey);
+        Assert.Equal(quota.Spend, device.Quota.Spend);
+        Assert.Equal(quota.Observations, device.Quota.Observations);
+
+        var unchanged = folder.PublishAndRead(id, "MacBook", rows, 480, now + 1, quota: quota);
+        Assert.False(unchanged.Wrote);
+        Assert.Equal(1, unchanged.Local.Revision);
+
+        var changedQuota = UsageSyncQuotaData.Capture(
+            "acct-a", responses.Take(1).ToArray(), Array.Empty<LiveQuotaObservation>())!;
+        var changed = folder.PublishAndRead(id, "MacBook", rows, 480, now + 2, quota: changedQuota);
+        Assert.True(changed.Wrote);
+        Assert.Equal(2, changed.Local.Revision);
+        Assert.Equal(changedQuota.Spend, changed.Local.Quota!.Spend);
+        Assert.Equal(changedQuota.Observations, changed.Local.Quota.Observations);
+        Assert.Null(folder.PublishAndRead(id, "MacBook", rows, 480, now + 3).Local.Quota);
+    }
+
+    [Fact]
+    public void Account_scoped_multi_device_spend_raises_the_same_official_percent_cap_estimate()
+    {
+        const long hour = 3_600_000;
+        var now = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var reset = now + hour;
+        var spendAt = reset - 5 * hour + hour;
+        var observedAt = spendAt + 5 * 60_000;
+        var observation = new LiveQuotaObservation("codex", 300, 20, reset, observedAt, "plus");
+        var localResponse = new LiveResponse("local", "codex", "agent", null, "gpt-6.1-sol", null,
+            spendAt, 0, 0, 0, 1_000_000, 0, null, true);
+        var remoteResponse = localResponse with { Key = "remote" };
+        var remoteQuota = UsageSyncQuotaData.Capture("shared-account", new[] { remoteResponse }, new[] { observation })!;
+        var estimator = new QuotaEstimator();
+
+        var localOnly = Assert.Single(estimator.Estimate(new[] { observation }, new[] { localResponse }, now));
+        var combined = new[] { localResponse }
+            .Concat(UsageSyncQuotaData.ExpandResponses(remoteQuota))
+            .ToArray();
+        var merged = Assert.Single(estimator.Estimate(
+            new[] { observation }.Concat(UsageSyncQuotaData.ExpandObservations(remoteQuota)).Distinct().ToArray(),
+            combined,
+            now));
+
+        Assert.Equal(10, localOnly.UsedUsd, 6);
+        Assert.InRange(localOnly.CapUsd!.Value, 47, 53);
+        Assert.Equal(20, merged.UsedUsd, 6);
+        Assert.InRange(merged.CapUsd!.Value, 95, 106);
+        Assert.Equal(1, merged.DeviceCount);
     }
 
     private static DailyUsageRow Row(

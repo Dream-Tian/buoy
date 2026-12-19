@@ -10,6 +10,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Buoy.History;
 using Buoy.Live;
+using Buoy.Platform;
 using Buoy.Settings;
 
 namespace Buoy;
@@ -297,8 +298,11 @@ public partial class App : Application
             {
                 var snapshot = localSnapshot;
                 var syncFolder = new UsageSyncFolder(folder);
+                var quota = settings.CodexLiveEnabled
+                    ? await CaptureUsageSyncQuotaAsync(nowMs).ConfigureAwait(false)
+                    : null;
                 var result = await Task.Run(() => syncFolder.PublishAndRead(
-                    localId, localName, snapshot.Rows, offset, nowMs, forceWrite)).ConfigureAwait(false);
+                    localId, localName, snapshot.Rows, offset, nowMs, forceWrite, quota)).ConfigureAwait(false);
                 var devices = result.Read.Devices.ToList();
                 if (!devices.Any(device => device.DeviceId == localId))
                 {
@@ -340,6 +344,28 @@ public partial class App : Application
         finally
         {
             UsageSyncGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 读取本机最近 30 天的 Codex 响应用量 / 额度观测，生成与当前账号绑定的同步配额数据。
+    /// 读不到或账号未登录时返回 null，不影响每日用量同步；不会上传账号 id 或 token。
+    /// </summary>
+    private static async Task<UsageSyncQuota?> CaptureUsageSyncQuotaAsync(long nowMs)
+    {
+        var accountKey = ChatGptQuotaClient.CurrentAccountKey;
+        if (accountKey is null) return null;
+        try
+        {
+            var fromMs = nowMs - UsageSyncQuotaData.LookbackDays * 24L * 60 * 60 * 1000;
+            var history = await HistoryReader.ReadAsync(
+                fromMs, nowMs + 1, new[] { LiveSources.Codex }).ConfigureAwait(false);
+            return UsageSyncQuotaData.Capture(accountKey, history.Responses, history.QuotaObservations);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Trace.WriteLine($"Buoy quota sync capture failed: {exception.GetType().Name}: {exception.Message}");
+            return null;
         }
     }
 

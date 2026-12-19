@@ -7,6 +7,7 @@ namespace Buoy.QuotaEstimate;
 /// 一个当前厂商额度窗口的展示数据。金额均为 USD（不是 micro-USD）：UsedUsd 是本机在当前实例里的已测花费，
 /// CapUsd/LowUsd/HighUsd 是历史窗口投票得到的上限估计；没有证据时 Cap 和 Low 都为 null。
 /// AtLeast=true 表示只有下界：CapUsd=null 且 LowUsd 有值。Confidence 为 None 时 LowUsd 也为 null。
+/// DeviceCount &gt; 1 表示这一条已由调用方合并了同账号的多台设备花费与观测。
 /// </summary>
 public sealed record QuotaWindowEstimate(
     string SourceId,
@@ -22,7 +23,8 @@ public sealed record QuotaWindowEstimate(
     double? HighUsd,
     EstimateConfidence Confidence,
     int Windows,
-    bool AtLeast);
+    bool AtLeast,
+    int DeviceCount = 1);
 
 /// <summary>一个上限类别（来源 × 窗口长度 × 套餐）的估算。</summary>
 public sealed record QuotaCapEstimate(

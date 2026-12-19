@@ -256,7 +256,7 @@
               <StackPanel Spacing="9">
                 <TextBlock Classes="section-title" Text="多设备同步" />
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="在 OneDrive 等同步工具里建一个共享文件夹（例如 OneDrive/BuoySync），每台电脑都选它。只同步每日统计计数，不同步对话、日志正文、本机路径或读取进度。多设备合并显示在用量历史里，「现在」、托盘和小组件仍只统计本机。" />
+                           Text="在 OneDrive 等同步工具里建一个共享文件夹（例如 OneDrive/BuoySync），每台电脑都选它。只同步每日统计和 Codex 配额估算所需的计数，不同步对话、日志正文、本机路径或读取进度。用量历史与配额页可合并同账号设备数据；「现在」、托盘和小组件仍只统计本机。" />
                 <Border Classes="rule" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">

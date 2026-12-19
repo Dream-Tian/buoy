@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Buoy.Live;
 
 namespace Buoy.History;
 
@@ -16,7 +17,201 @@ public sealed record UsageSyncSnapshot(
     [property: JsonPropertyName("revision")] long Revision,
     [property: JsonPropertyName("updated_at_ms")] long UpdatedAtMs,
     [property: JsonPropertyName("timezone_offset_minutes")] int TimezoneOffsetMinutes,
-    [property: JsonPropertyName("rows")] IReadOnlyList<DailyUsageRow> Rows);
+    [property: JsonPropertyName("rows")] IReadOnlyList<DailyUsageRow> Rows,
+    [property: JsonPropertyName("quota")] UsageSyncQuota? Quota = null);
+
+/// <summary>
+/// 逐条 Codex 响应的最小花费信息，用来在账户级 5h / 7d 窗口里合并各设备用量。
+/// 只带时间、模型和 token 计数，不带请求 key、会话、项目路径或任何文本。
+/// 只保留能按模型与结束分钟重新计价的结构字段。
+/// </summary>
+public sealed record UsageSyncQuotaSpend(
+    [property: JsonPropertyName("end_ms")] long EndMs,
+    [property: JsonPropertyName("model")] string? Model,
+    [property: JsonPropertyName("input_tokens")] long InputTokens,
+    [property: JsonPropertyName("cached_input_tokens")] long CachedInputTokens,
+    [property: JsonPropertyName("cache_write_input_tokens")] long CacheWriteInputTokens,
+    [property: JsonPropertyName("output_tokens")] long OutputTokens,
+    [property: JsonPropertyName("reasoning_tokens")] long ReasoningTokens);
+
+/// <summary>账号级的官方额度观测，跨设备合并时按时间排序并去重。</summary>
+public sealed record UsageSyncQuotaObservation(
+    [property: JsonPropertyName("source")] string SourceId,
+    [property: JsonPropertyName("window_minutes")] int WindowMinutes,
+    [property: JsonPropertyName("used_percent")] double UsedPercent,
+    [property: JsonPropertyName("reset_at_ms")] long? ResetAtMs,
+    [property: JsonPropertyName("observed_ms")] long ObservedMs,
+    [property: JsonPropertyName("plan")] string? Plan);
+
+/// <summary>
+/// 一台设备当前 Codex 账号的配额相关数据。账号标识是账号 id 的 SHA-256，不是 token；
+/// 只与 AccountKey 相同的其他设备合并，未登录或无法识别账号时为 null / 空。
+/// </summary>
+public sealed record UsageSyncQuota(
+    [property: JsonPropertyName("account_key")] string AccountKey,
+    [property: JsonPropertyName("spend")] IReadOnlyList<UsageSyncQuotaSpend> Spend,
+    [property: JsonPropertyName("observations")] IReadOnlyList<UsageSyncQuotaObservation> Observations);
+
+/// <summary>本机历史与同步配额数据之间的转换、归一化和账号隔离辅助。</summary>
+public static class UsageSyncQuotaData
+{
+    public const int LookbackDays = 30;
+    private const long MaxTokenCount = 1_000_000_000_000L;
+
+    public static string? NormalizeAccountKey(string? accountKey)
+    {
+        var key = (accountKey ?? string.Empty).Trim().ToLowerInvariant();
+        return key.Length > 0 && key.Length <= 128 ? key : null;
+    }
+
+    /// <summary>从本机 30 天的 Codex 响应 / 额度观测中提取可同步的账号级配额数据。</summary>
+    public static UsageSyncQuota? Capture(
+        string? accountKey,
+        IReadOnlyList<LiveResponse>? responses,
+        IReadOnlyList<LiveQuotaObservation>? observations)
+    {
+        var key = NormalizeAccountKey(accountKey);
+        if (key is null) return null;
+
+        var spend = new List<UsageSyncQuotaSpend>();
+        foreach (var response in responses ?? Array.Empty<LiveResponse>())
+        {
+            if (response is null || response.EndMs <= 0
+                || !string.Equals(response.SourceId, LiveSources.Codex, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            spend.Add(new UsageSyncQuotaSpend(
+                response.EndMs,
+                string.IsNullOrWhiteSpace(response.Model) ? null : response.Model.Trim(),
+                ClampTokens(response.InputTokens),
+                ClampTokens(response.CachedInputTokens),
+                ClampTokens(response.CacheWriteInputTokens),
+                ClampTokens(response.OutputTokens),
+                ClampTokens(response.ReasoningTokens)));
+        }
+
+        var quotaObservations = new List<UsageSyncQuotaObservation>();
+        foreach (var observation in observations ?? Array.Empty<LiveQuotaObservation>())
+        {
+            if (observation is null
+                || !string.Equals(observation.SourceId, LiveSources.Codex, StringComparison.OrdinalIgnoreCase)
+                || observation.WindowMinutes <= 0
+                || !double.IsFinite(observation.UsedPercent) || observation.UsedPercent < 0
+                || observation.ResetAtMs is not > 0
+                || observation.ObservedMs <= 0)
+            {
+                continue;
+            }
+
+            quotaObservations.Add(new UsageSyncQuotaObservation(
+                LiveSources.Codex,
+                observation.WindowMinutes,
+                observation.UsedPercent,
+                observation.ResetAtMs,
+                observation.ObservedMs,
+                string.IsNullOrWhiteSpace(observation.Plan) ? null : observation.Plan.Trim()));
+        }
+
+        return Normalize(new UsageSyncQuota(key, spend, quotaObservations));
+    }
+
+    public static UsageSyncQuota? Normalize(UsageSyncQuota? quota)
+    {
+        if (quota is null) return null;
+        var key = NormalizeAccountKey(quota.AccountKey);
+        if (key is null) return null;
+
+        var spend = new List<UsageSyncQuotaSpend>();
+        foreach (var item in quota.Spend ?? Array.Empty<UsageSyncQuotaSpend>())
+        {
+            if (item is null || item.EndMs <= 0) continue;
+            spend.Add(new UsageSyncQuotaSpend(
+                item.EndMs,
+                string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim(),
+                ClampTokens(item.InputTokens),
+                ClampTokens(item.CachedInputTokens),
+                ClampTokens(item.CacheWriteInputTokens),
+                ClampTokens(item.OutputTokens),
+                ClampTokens(item.ReasoningTokens)));
+        }
+
+        var observations = new List<UsageSyncQuotaObservation>();
+        foreach (var item in quota.Observations ?? Array.Empty<UsageSyncQuotaObservation>())
+        {
+            if (item is null
+                || !string.Equals(item.SourceId, LiveSources.Codex, StringComparison.OrdinalIgnoreCase)
+                || item.WindowMinutes <= 0
+                || !double.IsFinite(item.UsedPercent) || item.UsedPercent < 0
+                || item.ResetAtMs is not > 0
+                || item.ObservedMs <= 0)
+            {
+                continue;
+            }
+
+            observations.Add(new UsageSyncQuotaObservation(
+                LiveSources.Codex,
+                item.WindowMinutes,
+                item.UsedPercent,
+                item.ResetAtMs,
+                item.ObservedMs,
+                string.IsNullOrWhiteSpace(item.Plan) ? null : item.Plan.Trim()));
+        }
+
+        return new UsageSyncQuota(
+            key,
+            spend.OrderBy(item => item.EndMs)
+                .ThenBy(item => item.Model, StringComparer.Ordinal)
+                .ThenBy(item => item.InputTokens)
+                .ThenBy(item => item.CachedInputTokens)
+                .ThenBy(item => item.CacheWriteInputTokens)
+                .ThenBy(item => item.OutputTokens)
+                .ThenBy(item => item.ReasoningTokens)
+                .ToArray(),
+            observations.OrderBy(item => item.ObservedMs)
+                .ThenBy(item => item.WindowMinutes)
+                .ThenBy(item => item.UsedPercent)
+                .ThenBy(item => item.ResetAtMs)
+                .ThenBy(item => item.Plan, StringComparer.Ordinal)
+                .ToArray());
+    }
+
+    /// <summary>把同步来的配额花费还原成估算器能接收的最小 LiveResponse（无会话 / 请求标识）。</summary>
+    public static IReadOnlyList<LiveResponse> ExpandResponses(UsageSyncQuota? quota)
+    {
+        if (quota is null) return Array.Empty<LiveResponse>();
+        return quota.Spend.Select((item, index) => new LiveResponse(
+            Key: "sync-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            SourceId: LiveSources.Codex,
+            AgentId: string.Empty,
+            SessionId: null,
+            Model: item.Model,
+            StartMs: null,
+            EndMs: item.EndMs,
+            InputTokens: item.InputTokens,
+            CachedInputTokens: item.CachedInputTokens,
+            CacheWriteInputTokens: item.CacheWriteInputTokens,
+            OutputTokens: item.OutputTokens,
+            ReasoningTokens: item.ReasoningTokens,
+            FirstContentMs: null,
+            Final: true)).ToArray();
+    }
+
+    public static IReadOnlyList<LiveQuotaObservation> ExpandObservations(UsageSyncQuota? quota)
+    {
+        if (quota is null) return Array.Empty<LiveQuotaObservation>();
+        return quota.Observations.Select(item => new LiveQuotaObservation(
+            LiveSources.Codex,
+            item.WindowMinutes,
+            item.UsedPercent,
+            item.ResetAtMs,
+            item.ObservedMs,
+            item.Plan)).ToArray();
+    }
+
+    private static long ClampTokens(long value) => value < 0 ? 0 : value > MaxTokenCount ? MaxTokenCount : value;
+}
 
 /// <summary>读取共享文件夹里所有设备快照的结果。损坏或缺字段的文件会跳过并记入 Warnings。</summary>
 public sealed record UsageSyncReadResult(
@@ -160,11 +355,13 @@ public sealed class UsageSyncFolder
         IReadOnlyList<DailyUsageRow> rows,
         int timezoneOffsetMinutes,
         long nowMs,
-        bool forceWrite = false)
+        bool forceWrite = false,
+        UsageSyncQuota? quota = null)
     {
         var normalizedId = NormalizeDeviceId(deviceId);
         var normalizedName = UsageSyncIdentity.NormalizeDeviceName(deviceName);
         var normalizedRows = NormalizeRows(rows);
+        var normalizedQuota = UsageSyncQuotaData.Normalize(quota);
         var offset = Math.Clamp(timezoneOffsetMinutes, -14 * 60, 14 * 60);
 
         lock (_gate)
@@ -185,7 +382,8 @@ public sealed class UsageSyncFolder
             var same = own is not null
                        && own.DeviceName == normalizedName
                        && own.TimezoneOffsetMinutes == offset
-                       && RowsEqual(own.Rows, normalizedRows);
+                       && RowsEqual(own.Rows, normalizedRows)
+                       && QuotasEqual(own.Quota, normalizedQuota);
             if (same && !forceWrite)
             {
                 return new UsageSyncFolderWriteResult(own!, false, before);
@@ -203,7 +401,8 @@ public sealed class UsageSyncFolder
                 revision,
                 Math.Max(0, nowMs),
                 offset,
-                normalizedRows);
+                normalizedRows,
+                normalizedQuota);
             WriteSnapshot(local);
             return new UsageSyncFolderWriteResult(local, true, ReadLocked());
         }
@@ -346,7 +545,8 @@ public sealed class UsageSyncFolder
             Math.Max(0, snapshot.Revision),
             Math.Max(0, snapshot.UpdatedAtMs),
             Math.Clamp(snapshot.TimezoneOffsetMinutes, -14 * 60, 14 * 60),
-            NormalizeRows(snapshot.Rows));
+            NormalizeRows(snapshot.Rows),
+            UsageSyncQuotaData.Normalize(snapshot.Quota));
     }
 
     private void WriteSnapshot(UsageSyncSnapshot snapshot)
@@ -411,6 +611,15 @@ public sealed class UsageSyncFolder
 
     private static bool RowsEqual(IReadOnlyList<DailyUsageRow> left, IReadOnlyList<DailyUsageRow> right) =>
         left.Count == right.Count && left.SequenceEqual(right);
+
+    private static bool QuotasEqual(UsageSyncQuota? left, UsageSyncQuota? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        return left.AccountKey == right.AccountKey
+               && left.Spend.SequenceEqual(right.Spend)
+               && left.Observations.SequenceEqual(right.Observations);
+    }
 
     private static long NonNegative(long value) => value < 0 ? 0 : value;
 
