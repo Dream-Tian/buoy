@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:KoiDial.Controls"
         x:Class="KoiDial.SettingsWindow"
         Classes="shell"
         FontFamily="{DynamicResource AppFontFamily}"
@@ -8,8 +9,11 @@
         ShowInTaskbar="False"
         Width="460"
         Height="480"
-        CanResize="False"
+        MinWidth="460"
+        MinHeight="480"
+        CanResize="True"
         WindowStartupLocation="CenterScreen">
+  <Grid>
   <Border x:Name="ShellBorder" Classes="shell" Padding="14,12">
     <Grid RowDefinitions="Auto,*">
       <Border Grid.Row="0" Grid.RowSpan="2" Classes="frame" />
@@ -462,4 +466,6 @@
       </ScrollViewer>
     </Grid>
   </Border>
+  <controls:WindowResizeZones />
+  </Grid>
 </Window>

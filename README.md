@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.9.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.9.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -112,7 +112,7 @@ GitHub Actions 构建的 macOS 包使用临时签名，未经公证，系统小�
 ## 使用
 
 - 主窗口默认打开「现在」，显示实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值。表盘右侧的「今日用量」显示所选范围的输入、输出和请求数。「配额」页显示 ChatGPT 的 5h / 7d 官方百分比与金额估算。两个页签右侧的「历史」按钮可打开独立的用量历史窗口。
-- 主窗口支持拖动边缘缩放，当前 560 × 470 为最小尺寸；放大后字号、表盘、曲线和留白一起按比例放大，多出来的高度仍留给来源列表。迷你卡片保持固定大小。
+- 主窗口支持拖动边缘缩放，当前 560 × 470 为最小尺寸；放大后字号、表盘、曲线和留白一起按比例放大，多出来的高度仍留给来源列表。迷你卡片保持固定大小。设置窗口（最小 460 × 480）和用量历史窗口同样支持拖动边缘缩放。
 - 在「现在」页点来源左侧的箭头，展开会话列表。Codex、DSH、ZCode 和 OpenCode 优先显示本机保存的会话名，缺少标题时显示项目名。同名会话用序号区分。鼠标悬停可查看名称、项目、模型和短编号。点击会话查看合计，点会话左侧的箭头展开智能体明细。只有同一来源提供明确的父会话 ID 才会合并。列表可以用触控板或滚轮滚动，右侧不显示滚动条。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
 - 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、设备、关于六页；「来源」页管 16 个本机会话来源（自动检测已安装或使用过的来源，亦可手动开关），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式、开机自启和本地代理 / ChatGPT 配额接口；「外观」页管「现在」页显示列、主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「设备」页管多设备同步、共享文件夹、本机名称和设备列表；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。

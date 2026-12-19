@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window
         _mainWindow = mainWindow;
         InitializeComponent();
         NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
+        MacWindowResize.Attach(this);
         Opened += (_, _) => ApplyShellStyle();
 
         PointerPressed += (_, eventArgs) =>

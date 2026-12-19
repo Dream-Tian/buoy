@@ -53,6 +53,7 @@
     </Style>
   </Window.Styles>
 
+  <Grid>
   <Border x:Name="ShellBorder" Classes="shell" Padding="20,16">
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
       <Grid ColumnDefinitions="*,Auto">
@@ -190,4 +191,6 @@
       </Grid>
     </Grid>
   </Border>
+  <controls:WindowResizeZones />
+  </Grid>
 </Window>
