@@ -273,7 +273,7 @@ internal static class MacVibrancy
         }
     }
 
-    private static IntPtr WindowOf(Window window)
+    internal static IntPtr WindowOf(Window window)
     {
         var handle = window.TryGetPlatformHandle();
         if (handle is null || handle.Handle == IntPtr.Zero)

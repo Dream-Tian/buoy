@@ -62,6 +62,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         FullScale.ScaleChanged += (_, _) => RefreshVibrancy();
+        // WindowOpenedEvent 在原生 Show 之前触发；延后一拍补回可缩放样式，
+        // 否则 Avalonia 的 Show → UpdateAppearance 会把它清掉。
+        Opened += (_, _) => Dispatcher.UIThread.Post(ApplyMacWindowResizeMask);
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
         NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         PositionChanged += (_, _) =>
@@ -77,6 +80,7 @@ public partial class MainWindow : Window
         };
         Resized += (_, eventArgs) =>
         {
+            ApplyMacWindowResizeMask();
             // 用户缩放和拖动一样，都会让固定顶角的窗口离开原来的位置。
             if (!_suppressCornerCheck && _hasBeenShown && eventArgs.Reason == WindowResizeReason.User
                 && App.Settings.HasWindowCorner)
@@ -240,6 +244,19 @@ public partial class MainWindow : Window
         finally
         {
             _suppressCornerCheck = false;
+        }
+        ApplyMacWindowResizeMask();
+    }
+
+    /// <summary>
+    /// Avalonia 11.3.4 在 macOS 无边框窗口上会清掉 NSWindowStyleMaskResizable；
+    /// 这里在显示、模式切换和尺寸变化后补回，保证能拖动窗口边缘缩放。
+    /// </summary>
+    private void ApplyMacWindowResizeMask()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            MacWindowResize.SetResizable(this, CurrentMode() == ShellMode.Full && CanResize);
         }
     }
 
