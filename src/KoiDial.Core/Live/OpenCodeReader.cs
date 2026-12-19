@@ -23,16 +23,19 @@ internal static class OpenCodeReader
         return Path.Combine(root, FileName);
     }
 
-    public static OpenCodeReadResult Read(string databasePath)
+    /// <summary>只有成功读完支持的数据库才返回快照。null 表示暂不可用，不能据此清空历史。</summary>
+    public static OpenCodeReadResult? Read(string databasePath, CancellationToken ct)
     {
-        var result = new OpenCodeReadResult([], []);
-        if (string.IsNullOrEmpty(databasePath) || !File.Exists(databasePath)) return result;
+        if (string.IsNullOrEmpty(databasePath) || !File.Exists(databasePath)) return null;
 
         try
         {
-            using var connection = OpenReadOnly(databasePath);
-            if (!HasRequiredTables(connection)) return result;
-            return ReadFrom(connection, databasePath);
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
+            }.ToString());
+            connection.Open();
+            return ReadSnapshot(connection, databasePath, ct);
         }
         catch (SqliteException)
         {
@@ -64,12 +67,11 @@ internal static class OpenCodeReader
                 DataSource = copy, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, DefaultTimeout = 5
             }.ToString());
             connection.Open();
-            if (!HasRequiredTables(connection)) return result;
-            return ReadFrom(connection, databasePath);
+            return ReadSnapshot(connection, databasePath, ct);
         }
         catch (Exception error) when (error is SqliteException or IOException or UnauthorizedAccessException)
         {
-            return result;
+            return null;
         }
         finally
         {
@@ -83,32 +85,30 @@ internal static class OpenCodeReader
         }
     }
 
-    private static SqliteConnection OpenReadOnly(string databasePath)
+    private static OpenCodeReadResult? ReadSnapshot(SqliteConnection connection, string databasePath, CancellationToken ct)
     {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
-        }.ToString());
-        connection.Open();
-        return connection;
-    }
-
-    private static bool HasRequiredTables(SqliteConnection connection)
-    {
+        // 表结构、会话与消息必须来自同一个 SQLite 快照。
+        using var transaction = connection.BeginTransaction(deferred: true);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('session_v2','session_message')";
-        return Convert.ToInt64(command.ExecuteScalar()) == 2;
+        if (Convert.ToInt64(command.ExecuteScalar()) != 2) return null;
+        var result = ReadFrom(connection, transaction, databasePath, ct);
+        transaction.Commit();
+        return result;
     }
 
     private sealed record SessionInfo(string Id, string? ParentId, string? Directory, long CreatedMs, string? Title);
 
     private readonly record struct Row(string Id, string? Type, long TimeUpdated, long TimeCreated, string Data);
 
-    private static OpenCodeReadResult ReadFrom(SqliteConnection connection, string databasePath)
+    private static OpenCodeReadResult ReadFrom(SqliteConnection connection, SqliteTransaction transaction,
+        string databasePath, CancellationToken ct)
     {
         var sessions = new Dictionary<string, SessionInfo>(StringComparer.Ordinal);
         using (var command = connection.CreateCommand())
         {
+            command.Transaction = transaction;
             command.CommandText = "SELECT count(*) FROM pragma_table_info('session_v2') WHERE name='title' COLLATE NOCASE";
             var title = Convert.ToInt64(command.ExecuteScalar()) > 0
                 ? "CASE WHEN typeof(title)='text' THEN substr(title,1,1024) END" : "NULL";
@@ -116,6 +116,7 @@ internal static class OpenCodeReader
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
+                ct.ThrowIfCancellationRequested();
                 if (reader.IsDBNull(0)) continue;
                 string? parent = reader.IsDBNull(1) ? null : reader.GetString(1);
                 string? directory = reader.IsDBNull(2) ? null : reader.GetString(2);
@@ -130,6 +131,7 @@ internal static class OpenCodeReader
         var agents = new List<LiveAgent>();
         using (var command = connection.CreateCommand())
         {
+            command.Transaction = transaction;
             command.CommandText = """
                 SELECT id,session_id,type,time_updated,time_created,data FROM session_message
                 WHERE id IS NOT NULL AND session_id IS NOT NULL AND data IS NOT NULL
@@ -140,6 +142,7 @@ internal static class OpenCodeReader
             var more = reader.Read();
             while (more)
             {
+                ct.ThrowIfCancellationRequested();
                 var id = reader.GetString(1);
                 if (sessions.Remove(id, out var session))
                     Replay(session, Rows(id), databasePath, responses, agents);
@@ -151,6 +154,7 @@ internal static class OpenCodeReader
             {
                 do
                 {
+                    ct.ThrowIfCancellationRequested();
                     yield return new Row(reader.GetString(0), reader.IsDBNull(2) ? null : reader.GetString(2),
                         reader.IsDBNull(3) ? 0 : reader.GetInt64(3), reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
                         reader.GetString(5));

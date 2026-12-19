@@ -119,6 +119,120 @@ public sealed class UsageSyncTests : IDisposable
     }
 
     [Fact]
+    public void Byte_limit_accepts_the_boundary_and_never_replaces_a_readable_snapshot_with_a_larger_one()
+    {
+        const int limit = 16 * 1024 * 1024;
+        var folder = new UsageSyncFolder(_root);
+        var id = Guid.NewGuid().ToString("N");
+        var path = Path.Combine(folder.DevicesPath, $"device-{id}.json");
+        var row = Row(model: "模型");
+        var baseline = folder.PublishAndRead(id, "Mac", [row], 480, 1000);
+        var padding = limit - (int)new FileInfo(path).Length;
+        UsageSyncFolderWriteResult Publish(int delta, bool force = false) =>
+            folder.PublishAndRead(id, "Mac", [row with { Model = row.Model + new string('x', padding + delta) }],
+                480, 2000, force);
+
+        var below = Publish(-1);
+        Assert.True(below.Wrote);
+        Assert.Equal(limit - 1, new FileInfo(path).Length);
+        var exact = Publish(0);
+        Assert.True(exact.Wrote);
+        Assert.Null(exact.PublishError);
+        Assert.Equal(limit, new FileInfo(path).Length);
+        Assert.Equal(3, Assert.Single(exact.Read.Devices).Revision);
+
+        foreach (var force in new[] { false, true })
+        {
+            var rejected = Publish(1, force);
+            Assert.False(rejected.Wrote);
+            Assert.Contains("16 MiB", rejected.PublishError);
+            Assert.Equal(3, rejected.Local.Revision);
+            Assert.Equal(3, Assert.Single(rejected.Read.Devices).Revision);
+            Assert.Empty(rejected.Read.Warnings);
+            Assert.Equal(limit, new FileInfo(path).Length);
+            Assert.Single(Directory.EnumerateFiles(folder.DevicesPath));
+        }
+
+        Assert.Equal(3, Assert.Single(folder.Read().Devices).Revision);
+        Assert.Equal(4, folder.PublishAndRead(id, "Mac", baseline.Local.Rows, 480, 3000).Local.Revision);
+    }
+
+    [Fact]
+    public void Incomplete_local_snapshot_does_not_get_overwritten_or_reset_the_revision()
+    {
+        var folder = new UsageSyncFolder(_root);
+        var id = Guid.NewGuid().ToString("N");
+        var complete = folder.PublishAndRead(id, "Mac", [Row()], 480, 1000);
+        var path = Path.Combine(folder.DevicesPath, $"device-{id}.json");
+        var newer = complete.Local with { Revision = 8 };
+        var original = JsonSerializer.Serialize(newer);
+        foreach (var incomplete in new[]
+        {
+            "", original[..^20], JsonSerializer.Serialize(newer with { SchemaVersion = 2 }),
+            JsonSerializer.Serialize(newer with { DeviceId = Guid.NewGuid().ToString("N") }),
+            JsonSerializer.Serialize(newer with { Revision = long.MaxValue })
+        })
+        {
+            File.WriteAllText(path, incomplete);
+            Assert.Throws<InvalidDataException>(() =>
+                folder.PublishAndRead(id, "Mac", [Row()], 480, 2000, forceWrite: true));
+            Assert.Equal(incomplete, File.ReadAllText(path));
+        }
+        File.WriteAllText(path, original);
+        var result = folder.PublishAndRead(id, "Mac", [Row(requests: 2)], 480, 3000);
+        Assert.Equal(9, Assert.Single(result.Read.Devices).Revision);
+    }
+
+    [Fact]
+    public void Older_oversized_snapshot_is_skipped_but_its_revision_is_preserved_on_recovery()
+    {
+        var folder = new UsageSyncFolder(_root);
+        var id = Guid.NewGuid().ToString("N");
+        var rows = new[] { Row() };
+        var first = folder.PublishAndRead(id, "Mac", rows, 480, 1000);
+        var path = Path.Combine(folder.DevicesPath, $"device-{id}.json");
+        File.WriteAllText(Path.Combine(folder.DevicesPath, "conflict.json"), JsonSerializer.Serialize(first.Local));
+        File.WriteAllText(path, JsonSerializer.Serialize(first.Local with { Revision = 42 }));
+        using (var stream = File.OpenWrite(path)) stream.SetLength(UsageSyncFolder.MaxSnapshotBytes + 1);
+        var read = folder.Read();
+        Assert.Equal(1, Assert.Single(read.Devices).Revision);
+        Assert.Contains("16 MiB", Assert.Single(read.Warnings));
+
+        var recovered = folder.PublishAndRead(id, "Mac", rows, 480, 2000);
+        Assert.True(recovered.Wrote);
+        Assert.Equal(43, Assert.Single(recovered.Read.Devices).Revision);
+        Assert.Empty(recovered.Read.Warnings);
+        Assert.False(folder.PublishAndRead(id, "Mac", rows, 480, 3000).Wrote);
+    }
+
+    [Fact]
+    public void Today_filter_includes_remote_only_models_uses_latest_local_rows_and_never_counts_local_twice()
+    {
+        var day = new DateOnly(2026, 12, 18);
+        var a = Row(model: "model-a", input: 80, output: 20);
+        var b = Row(model: "model-b", input: 180, output: 20);
+        var yesterday = Row(day: "2026-12-17", model: "yesterday");
+        var local = new UsageSyncSnapshot(1, "LOCAL", "Mac", 1, 1000, 480, [a with { InputTokens = 1 }]);
+        var remote = new UsageSyncSnapshot(1, "remote", "PC", 1, 1000, 480, [b, yesterday]);
+        var rows = UsageSyncRows.ForDay(day, [a, yesterday], "local", [local, remote]);
+        var models = DailyUsageReports.ModelsFor(rows, day, day);
+        var all = models.Select(model => model.QualifiedModel).ToArray();
+        var remoteOnly = models.Single(model => model.Model == b.Model).QualifiedModel;
+        long Total(string[] selection) =>
+            DailyUsageReports.Build(DailyUsageReports.FilterByModels(rows, selection), day, day).Totals.TotalTokens;
+
+        Assert.Equal(2, models.Count);
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(300, Total([]));
+        Assert.Equal(300, Total(all));
+        Assert.Equal(200, Total([remoteOnly]));
+        var offline = UsageSyncRows.ForDay(day, [a, yesterday], "local", null);
+        Assert.Equal(100, DailyUsageReports.Build(offline, day, day).Totals.TotalTokens);
+        Assert.Empty(DailyUsageReports.FilterByModels(offline, [remoteOnly]));
+        Assert.Empty(UsageSyncRows.ForDay(day.AddDays(1), [a], "local", [local, remote]));
+    }
+
+    [Fact]
     public void Devices_are_combined_for_all_and_filterable_individually()
     {
         var folder = new UsageSyncFolder(_root);
@@ -194,6 +308,8 @@ public sealed class UsageSyncTests : IDisposable
         Assert.Single(read.Devices);
         Assert.Equal(3, read.ScannedFiles);
         Assert.Equal(2, read.Warnings.Count);
+        Assert.Equal(1, folder.DeleteDevice(id));
+        Assert.Equal(2, folder.Read().ScannedFiles);
     }
 
     [Fact]

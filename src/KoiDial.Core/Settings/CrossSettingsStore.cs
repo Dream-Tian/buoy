@@ -40,7 +40,9 @@ public sealed record CrossAppSettings(
     bool ShowLiveCacheHitRate = true,
     bool LocalProxyEnabled = false,
     string LocalProxyAddress = "",
-    string ChatGptBaseUrl = "")
+    string ChatGptBaseUrl = "",
+    string ApprovedChatGptOrigin = "",
+    bool ChatGptQuotaEnabled = true)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -288,7 +290,9 @@ public sealed class CrossSettingsStore
             DeviceName = string.IsNullOrWhiteSpace(settings.DeviceName) ? null : settings.DeviceName.Trim(),
             LocalProxyEnabled = settings.LocalProxyEnabled,
             LocalProxyAddress = settings.LocalProxyAddress?.Trim() ?? string.Empty,
-            ChatGptBaseUrl = settings.ChatGptBaseUrl?.Trim() ?? string.Empty
+            ChatGptBaseUrl = settings.ChatGptBaseUrl?.Trim() ?? string.Empty,
+            ApprovedChatGptOrigin = settings.ApprovedChatGptOrigin,
+            ChatGptQuotaEnabled = settings.ChatGptQuotaEnabled
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -372,7 +376,9 @@ public sealed class CrossSettingsStore
         stored.ShowLiveCacheHitRate,
         stored.LocalProxyEnabled,
         stored.LocalProxyAddress?.Trim() ?? string.Empty,
-        stored.ChatGptBaseUrl?.Trim() ?? string.Empty);
+        stored.ChatGptBaseUrl?.Trim() ?? string.Empty,
+        stored.ApprovedChatGptOrigin ?? string.Empty,
+        stored.ChatGptQuotaEnabled);
 
     private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
     {
@@ -472,6 +478,10 @@ public sealed class CrossSettingsStore
         public string? LocalProxyAddress { get; set; }
 
         public string? ChatGptBaseUrl { get; set; }
+
+        public string? ApprovedChatGptOrigin { get; set; }
+
+        public bool ChatGptQuotaEnabled { get; set; } = true;
     }
 
     /// <summary>

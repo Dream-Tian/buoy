@@ -8,6 +8,17 @@ namespace KoiDial.Live;
 /// </summary>
 internal sealed class LiveSourceLocations
 {
+    // 日志、会话标题和账号凭据共用一个目录。指定目录没有登录时不能回退到另一个账号。
+    internal static string ResolveCodexHome(string? userHome = null, string? codexHome = null,
+        Func<string, string?>? environment = null)
+    {
+        if (string.IsNullOrWhiteSpace(codexHome))
+            codexHome = (environment ?? Environment.GetEnvironmentVariable)("CODEX_HOME");
+        return Path.GetFullPath(string.IsNullOrWhiteSpace(codexHome)
+            ? Path.Combine(userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex")
+            : codexHome);
+    }
+
     public LiveSourceLocations(string? userHome = null, string? codexHome = null, string? dshHome = null,
         Func<string, string?>? environment = null)
     {
@@ -18,12 +29,6 @@ internal sealed class LiveSourceLocations
         OpenCodeDatabasePath = OpenCodeReader.DefaultDatabasePath(userHome, getEnv);
         ZCodeDatabasePath = ZCodeReader.DefaultDatabasePath(userHome, getEnv);
 
-        string Home(string? path, string variable, string fallback)
-        {
-            if (string.IsNullOrWhiteSpace(path)) path = getEnv(variable);
-            return Path.GetFullPath(string.IsNullOrWhiteSpace(path) ? Path.Combine(userHome, fallback) : path);
-        }
-
         string EnvOr(string variable, string fallback)
         {
             var value = getEnv(variable);
@@ -32,8 +37,8 @@ internal sealed class LiveSourceLocations
 
         string Under(params string[] parts) => Path.GetFullPath(Path.Combine([userHome, .. parts]));
 
-        var codex = Home(codexHome, "CODEX_HOME", ".codex");
-        var dsh = Home(dshHome, "DSH_HOME", ".dsh");
+        var codex = ResolveCodexHome(userHome, codexHome, getEnv);
+        var dsh = string.IsNullOrWhiteSpace(dshHome) ? EnvOr("DSH_HOME", Under(".dsh")) : Path.GetFullPath(dshHome);
         CodexSessionIndex = Path.Combine(codex, "session_index.jsonl");
         DshSessionCache = Path.Combine(dsh, "storages", "session_projcache", "sessions");
         var directories = new Dictionary<string, string[]>(StringComparer.Ordinal)

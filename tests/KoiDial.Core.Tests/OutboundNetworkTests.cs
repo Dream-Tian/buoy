@@ -45,11 +45,27 @@ public sealed class OutboundNetworkTests
 
     [Theory]
     [InlineData("ftp://s8kx24.fast1.fly")]
+    [InlineData("http://example.invalid")]
+    [InlineData("https://example.invalid:0")]
+    [InlineData("https://name:password@example.invalid")]
     [InlineData("http://")]
     public void Unsupported_chatgpt_base_urls_are_rejected(string input)
     {
         Assert.False(OutboundNetwork.TryNormalizeChatGptBaseUrl(input, out _, out var error));
         Assert.NotEqual(string.Empty, error);
+        Assert.Throws<ArgumentException>(() => OutboundNetwork.BuildUsageUrl(input));
+    }
+
+    [Fact]
+    public void Approval_is_bound_to_the_exact_normalized_origin()
+    {
+        const string trusted = "https://example.invalid";
+        Assert.True(OutboundNetwork.TryAuthorizeQuotaHost("https://CHATGPT.COM:443", null, out _, out _));
+        Assert.True(OutboundNetwork.TryAuthorizeQuotaHost("EXAMPLE.invalid/backend-api", trusted, out var origin, out _));
+        Assert.Equal(trusted, origin);
+        Assert.False(OutboundNetwork.TryAuthorizeQuotaHost(trusted, null, out _, out _));
+        Assert.False(OutboundNetwork.TryAuthorizeQuotaHost(trusted + ":8443", trusted, out _, out _));
+        Assert.False(OutboundNetwork.TryAuthorizeQuotaHost("https://chatgpt.com.example.invalid", trusted, out _, out _));
     }
 
     [Fact]
@@ -80,6 +96,8 @@ public sealed class OutboundNetworkTests
         var store = new CrossSettingsStore(home.Root, new LiveSourceDetector(home.Root, "", [], _ => null));
         var initial = store.Load();
         Assert.Equal(string.Empty, initial.ChatGptBaseUrl);
+        Assert.True(initial.ChatGptQuotaEnabled);
+        Assert.Empty(initial.ApprovedChatGptOrigin);
 
         store.Save(initial with
         {
@@ -93,9 +111,15 @@ public sealed class OutboundNetworkTests
         Assert.Equal("127.0.0.1:7890", saved.EffectiveProxyAddress);
         Assert.Equal("https://s8kx24.fast1.fly", saved.ChatGptBaseUrl);
 
-        store.Save(saved with { LocalProxyEnabled = false });
+        Assert.Empty(saved.ApprovedChatGptOrigin);
+        store.Save(saved with
+        {
+            LocalProxyEnabled = false, ChatGptQuotaEnabled = false, ApprovedChatGptOrigin = saved.ChatGptBaseUrl
+        });
         Assert.Equal(string.Empty, store.Load().EffectiveProxyAddress);
         Assert.Equal("https://s8kx24.fast1.fly", store.Load().ChatGptBaseUrl);
+        Assert.Equal(saved.ChatGptBaseUrl, store.Load().ApprovedChatGptOrigin);
+        Assert.False(store.Load().ChatGptQuotaEnabled);
     }
 
     [Fact]

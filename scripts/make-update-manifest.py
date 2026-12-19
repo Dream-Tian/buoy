@@ -42,6 +42,7 @@ def main() -> int:
             "1.9.0": "修复 macOS 桌面小组件更新后空白或停在旧值的问题；设置「通用 → 网络」可配置本地 HTTP 代理和 ChatGPT 配额接口（支持 chatgpt.com 加速地址）。",
             "1.9.1": "设置窗口和用量历史窗口也支持拖动边缘缩放；设置窗口最小尺寸为 460 × 480。",
             "1.9.2": "「现在」页的今日用量和迷你卡片改为合并全部已同步设备（同步关闭或失败时只统计本机）；迷你卡片标签改为「今日 Token」。",
+            "1.9.3": "修复 OpenCode 暂不可读时历史丢失、多设备全选漏计和超大快照覆盖问题。配额查询跟随 CODEX_HOME，可单独关闭。自定义配额接口仅支持 HTTPS，升级后请在「通用 → 网络」重新确认站点。",
         }.get(args.version, f"KoiDial {args.version}")
     if args.notes_file:
         notes = Path(args.notes_file).read_text(encoding="utf-8").strip()

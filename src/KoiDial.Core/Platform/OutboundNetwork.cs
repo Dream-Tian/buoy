@@ -77,46 +77,56 @@ public static class OutboundNetwork
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)
             || uri.Host.Length == 0
-            || uri.Scheme is not ("http" or "https"))
+            || uri.Scheme != Uri.UriSchemeHttps || uri.Port <= 0 || uri.UserInfo.Length != 0)
         {
-            error = "配额接口地址格式不对，请填写完整网址，例如 https://xxxx.fast1.fly。";
+            error = "配额接口只接受不含用户名和密码的 HTTPS 地址。留空可使用官方接口。";
             return false;
         }
 
-        baseUrl = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
-        return true;
+        try
+        {
+            // 确认框和实际请求显示、使用同一个 ASCII 主机名，非默认端口也保留。
+            baseUrl = new UriBuilder(uri.Scheme, uri.IdnHost, uri.Port).Uri.GetLeftPart(UriPartial.Authority);
+            return true;
+        }
+        catch (UriFormatException)
+        {
+            error = "配额接口的主机名无效。";
+            return false;
+        }
+    }
+
+    public static bool RequiresQuotaHostApproval(string normalizedOrigin) =>
+        normalizedOrigin.Length != 0 && normalizedOrigin != OfficialChatGptBaseUrl;
+
+    /// <summary>保存过的旧配置也要在发送前校验。确认只对同一个 HTTPS 源站（含端口）有效。</summary>
+    public static bool TryAuthorizeQuotaHost(string? input, string? approvedOrigin, out string origin, out string error)
+    {
+        if (!TryNormalizeChatGptBaseUrl(input, out origin, out error)) return false;
+        if (!RequiresQuotaHostApproval(origin) || origin == approvedOrigin) return true;
+        error = $"配额读取已暂停。请在「通用 → 网络」确认是否信任 {origin}，或清空地址使用官方接口。";
+        return false;
     }
 
     public static string BuildUsageUrl(string? chatGptBaseUrl)
     {
-        var root = string.IsNullOrWhiteSpace(chatGptBaseUrl)
-            ? OfficialChatGptBaseUrl
-            : chatGptBaseUrl.Trim().TrimEnd('/');
-        return root + UsagePath;
+        if (!TryNormalizeChatGptBaseUrl(chatGptBaseUrl, out var origin, out var error))
+            throw new ArgumentException(error, nameof(chatGptBaseUrl));
+        return (origin.Length == 0 ? OfficialChatGptBaseUrl : origin) + UsagePath;
     }
 
     /// <summary>
     /// 创建 HttpClient。proxyAddress 为空时与原来一样使用 HttpClient.DefaultProxy
     /// （macOS 读系统代理）；配置了本地代理时强制走这个 HTTP 代理。
     /// </summary>
-    public static HttpClient CreateClient(string? proxyAddress, TimeSpan timeout)
+    public static HttpClient CreateClient(string? proxyAddress, TimeSpan timeout, bool allowAutoRedirect = true)
     {
-        if (string.IsNullOrWhiteSpace(proxyAddress))
+        var handler = new HttpClientHandler { AllowAutoRedirect = allowAutoRedirect };
+        // 配额请求只访问已确认的源站。更新清单和安装包仍可跟随 GitHub 下载重定向。
+        if (TryNormalizeProxy(proxyAddress, out var normalized, out _) && normalized.Length > 0)
         {
-            return new HttpClient { Timeout = timeout };
+            handler.Proxy = new WebProxy(new Uri(normalized, UriKind.Absolute));
         }
-
-        if (!TryNormalizeProxy(proxyAddress, out var normalized, out _))
-        {
-            // 设置文件被手改成非法地址时退回系统代理，别让配额读取崩掉。
-            return new HttpClient { Timeout = timeout };
-        }
-
-        var handler = new HttpClientHandler
-        {
-            Proxy = new WebProxy(new Uri(normalized, UriKind.Absolute)),
-            UseProxy = true
-        };
         return new HttpClient(handler) { Timeout = timeout };
     }
 }

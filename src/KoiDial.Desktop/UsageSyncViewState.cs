@@ -17,6 +17,12 @@ public sealed record UsageSyncViewState(
 {
     public bool HasRemoteDevices => Devices.Any(device => device.DeviceId != LocalDeviceId);
 
+    public long LastSuccessfulAtMs { get; init; }
+
+    public string LastSuccessText => LastSuccessfulAtMs > 0
+        ? $"上次完整同步于 {DateTimeOffset.FromUnixTimeMilliseconds(LastSuccessfulAtMs).LocalDateTime:MM-dd HH:mm}"
+        : "本次启动后尚未完整同步";
+
     public IEnumerable<UsageSyncSnapshot> OrderedDevices =>
         Devices.OrderByDescending(device => device.DeviceId == LocalDeviceId)
             .ThenBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)

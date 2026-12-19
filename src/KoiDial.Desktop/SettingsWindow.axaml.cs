@@ -87,7 +87,10 @@ public partial class SettingsWindow : Window
         TextColorBox.Text = settings.TextColor;
         LocalProxyEnabledBox.IsChecked = settings.LocalProxyEnabled;
         LocalProxyBox.Text = settings.LocalProxyAddress;
+        ChatGptQuotaEnabledBox.IsChecked = settings.ChatGptQuotaEnabled;
         ChatGptBaseBox.Text = settings.ChatGptBaseUrl;
+        ChatGptBaseBox.TextChanged += (_, _) => UpdateQuotaHostApproval();
+        UpdateQuotaHostApproval();
         UpdateStyleLabels();
         UpdateColorSwatches();
         UpdateFilterSummary();
@@ -586,7 +589,28 @@ public partial class SettingsWindow : Window
 
         Save(App.Settings with { LocalProxyEnabled = enabled, LocalProxyAddress = proxy });
         ShowNetworkMessage(enabled ? "已开启本地代理，正在重新读取 ChatGPT 配额。" : "已关闭本地代理，联网跟随系统代理。", isError: false);
-        _ = _mainWindow?.RefreshAfterSettingsAsync();
+        _ = _mainWindow?.RefreshAfterSettingsAsync(networkChanged: true);
+    }
+
+    private string? _displayedQuotaOrigin;
+
+    private void UpdateQuotaHostApproval()
+    {
+        var valid = OutboundNetwork.TryNormalizeChatGptBaseUrl(ChatGptBaseBox.Text, out var origin, out _);
+        TrustQuotaHostBox.IsVisible = valid && OutboundNetwork.RequiresQuotaHostApproval(origin);
+        if (_displayedQuotaOrigin == origin) return;
+        _displayedQuotaOrigin = origin;
+        TrustQuotaHostText.Text = $"允许 {origin} 接收访问令牌和账号 ID";
+        TrustQuotaHostBox.IsChecked = TrustQuotaHostBox.IsVisible && App.Settings.ApprovedChatGptOrigin == origin;
+    }
+
+    private void ChatGptQuotaEnabledBox_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var enabled = ChatGptQuotaEnabledBox.IsChecked == true;
+        Save(App.Settings with { ChatGptQuotaEnabled = enabled });
+        ShowNetworkMessage(enabled ? "已开启配额查询。" : "已停止配额查询和配额明细同步。", isError: false);
+        _ = _mainWindow?.RefreshAfterSettingsAsync(networkChanged: true);
     }
 
     private void SaveNetworkButton_Click(object? sender, RoutedEventArgs e)
@@ -611,11 +635,28 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        var approved = string.Empty;
+        if (OutboundNetwork.RequiresQuotaHostApproval(baseUrl))
+        {
+            if (_displayedQuotaOrigin != baseUrl || TrustQuotaHostBox.IsChecked != true)
+            {
+                UpdateQuotaHostApproval();
+                ShowNetworkMessage("请先确认信任这个配额站点，或清空地址使用官方接口。", isError: true);
+                return;
+            }
+            approved = baseUrl;
+        }
+
         LocalProxyBox.Text = proxy;
         ChatGptBaseBox.Text = baseUrl;
-        Save(App.Settings with { LocalProxyEnabled = enabled, LocalProxyAddress = proxy, ChatGptBaseUrl = baseUrl });
-        ShowNetworkMessage("网络设置已保存，正在重新读取 ChatGPT 配额。", isError: false);
-        _ = _mainWindow?.RefreshAfterSettingsAsync();
+        Save(App.Settings with
+        {
+            LocalProxyEnabled = enabled, LocalProxyAddress = proxy,
+            ChatGptBaseUrl = baseUrl, ApprovedChatGptOrigin = approved
+        });
+        ShowNetworkMessage(App.Settings.ChatGptQuotaEnabled
+            ? "网络设置已保存，正在重新读取 ChatGPT 配额。" : "网络设置已保存。", isError: false);
+        _ = _mainWindow?.RefreshAfterSettingsAsync(networkChanged: true);
     }
 
     private void ShowNetworkMessage(string text, bool isError)
@@ -666,13 +707,11 @@ public partial class SettingsWindow : Window
         HistoryStoreText.Text = clear ? "正在清空并回填…" : "正在更新…";
         try
         {
-            if (clear)
-                await App.ClearUsageHistoryAsync();
-            else
-                await App.RefreshUsageHistoryAsync();
+            var result = clear ? await App.ClearUsageHistoryAsync() : await App.RefreshUsageHistoryAsync();
 
             _mainWindow?.ReloadHistoryWindow();
             RefreshAboutPage();
+            if (result.SourceWarning is { } warning) HistoryStoreText.Text += " · " + warning;
         }
         catch (Exception exception)
         {
@@ -846,6 +885,11 @@ public partial class SettingsWindow : Window
             : $"正在下载更新… {FormatSize(progress.Received)}{percentText}";
     }
 
+    internal void RefreshVisibleFilter()
+    {
+        if (IsVisible && FilterPage.IsVisible) BuildFilterList();
+    }
+
     /// <summary>
     /// 列表只列今日用过的模型；已勾选但今天没用过的也列出来（标注一下），
     /// 否则就取消不掉了。
@@ -854,18 +898,21 @@ public partial class SettingsWindow : Window
     {
         FilterModelList.Children.Clear();
         var summaries = _mainWindow?.ModelsForToday() ?? Array.Empty<DailyUsageModelSummary>();
+        var localModels = _mainWindow?.LocalModelsForToday();
         var selected = App.Settings.SelectedModels;
         var selectedSet = new HashSet<string>(selected, StringComparer.Ordinal);
 
-        FilterScopeText.Text = summaries.Count == 0
-            ? "今日还没有模型记录，先在主窗口刷新一次。未勾选表示统计全部模型。"
-            : "列表来自今日用过的模型，可单选也可多选。未勾选表示统计全部模型。";
+        FilterScopeText.Text = (App.Settings.HasUsageSync
+                ? "迷你卡片统计本机和已同步设备，托盘和用量小组件只统计本机。"
+                : "筛选适用于迷你卡片、托盘和用量小组件。")
+            + "「现在」的今日用量始终显示全部模型。未勾选时统计全部模型。";
 
         foreach (var item in summaries)
         {
+            var origin = localModels?.Contains(item.QualifiedModel) == false ? "仅其他设备 · " : string.Empty;
             FilterModelList.Children.Add(CreateFilterRow(
                 item.QualifiedModel,
-                $"{FormatTokens(item.TotalTokens)} token",
+                $"{origin}{FormatTokens(item.TotalTokens)} token",
                 selectedSet.Contains(item.QualifiedModel)));
         }
 
@@ -943,6 +990,7 @@ public partial class SettingsWindow : Window
 
     private void FilterSelectAll_Click(object? sender, RoutedEventArgs e)
     {
+        BuildFilterList();
         foreach (var box in FilterBoxes())
         {
             box.IsChecked = true;
@@ -1037,17 +1085,18 @@ public partial class SettingsWindow : Window
         }
         else if (!state.Succeeded)
         {
-            SyncStatusText.Text = $"同步失败：{state.Error} 本机历史仍可正常查看。";
+            SyncStatusText.Text = $"同步失败：{state.Error} {state.LastSuccessText}。本机历史仍可正常查看。";
         }
         else
         {
             var warning = state.Warnings.Count > 0
-                ? $" · {state.Warnings.Count} 个文件无法读取"
+                ? $" · {state.Warnings.Count} 个文件无法读取 · {state.LastSuccessText}"
                 : string.Empty;
             SyncStatusText.Text =
                 $"已同步 {state.Devices.Count} 台设备 · {state.ScannedFiles} 个快照文件 · {FormatHistoryTime(state.UpdatedAtMs)}{warning}";
         }
 
+        ToolTip.SetTip(SyncStatusText, state?.Warnings.Count > 0 ? string.Join("\n", state.Warnings.Take(5)) : null);
         BuildSyncDeviceList(state);
     }
 

@@ -314,7 +314,9 @@ public partial class HistoryWindow : Window
             var refreshed = true;
             try
             {
-                snapshot = (await App.RefreshUsageHistoryAsync(reloadWidget: false)).Snapshot;
+                var result = await App.RefreshUsageHistoryAsync(reloadWidget: false);
+                snapshot = result.Snapshot;
+                _refreshNote = result.SourceWarning;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -373,9 +375,9 @@ public partial class HistoryWindow : Window
     {
         _deviceSnapshots = state.Devices;
         _syncNote = !state.Succeeded
-            ? $"设备同步失败：{state.Error}"
+            ? $"设备同步失败：{state.Error} · {state.LastSuccessText}"
             : state.Warnings.Count > 0
-                ? $"设备同步：{state.Warnings.Count} 个文件无法读取"
+                ? $"设备同步：{state.Warnings.Count} 个文件无法读取 · {state.LastSuccessText}"
                 : null;
         BuildDeviceBox(state);
         ApplyRowsAndReport(range);

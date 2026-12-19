@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="KoiDial.Core.Tests" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <!-- DSH 会话文件是逐帧追加的 zstd 流；Codex 归档是 .jsonl.zst。 -->
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />

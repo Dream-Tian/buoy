@@ -12,12 +12,15 @@ using KoiDial.History;
 using KoiDial.Platform;
 using KoiDial.Live;
 using KoiDial.QuotaEstimate;
+using KoiDial.Settings;
 
 namespace KoiDial;
 
 public partial class MainWindow : Window
 {
     private readonly ChatGptQuotaClient _chatGptClient = new();
+    private CancellationTokenSource _quotaNetworkSettings = new();
+    private int _quotaReadVersion;
     private readonly QuotaEstimator _quotaEstimator = new();
     private IReadOnlyList<QuotaWindowEstimate> _chatGptQuotaEstimates = [];
     private int _chatGptQuotaDeviceCount = 1;
@@ -54,6 +57,10 @@ public partial class MainWindow : Window
     private IReadOnlyList<DailyUsageRow> _allHistoryRows = [];
     private IReadOnlyList<DailyUsageRow> _historyRows = [];
     private bool _hasHistorySnapshot;
+    private TodayUsage? _todayUsage;
+    private TodayUsage? _renderedToday;
+    private sealed record TodayUsage(DateOnly Day, CrossAppSettings Settings, UsageSyncViewState? Sync,
+        IReadOnlyList<DailyUsageRow> Rows);
 
     // 窗口收起来以后没人看，数据继续刷（托盘提示和小组件要用），但没必要按 10 秒的节奏打接口。
     private static readonly TimeSpan HiddenRefreshInterval = TimeSpan.FromSeconds(60);
@@ -64,7 +71,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         ApplyLiveColumns();
         App.ThemeApplied += RenderNow;
-        Closed += (_, _) => App.ThemeApplied -= RenderNow;
+        Closed += (_, _) =>
+        {
+            App.ThemeApplied -= RenderNow;
+            _quotaNetworkSettings.Cancel();
+            _quotaNetworkSettings.Dispose();
+        };
         FullScale.ScaleChanged += (_, _) => RefreshVibrancy();
         MacWindowResize.Attach(this, () => CurrentMode() == ShellMode.Full && CanResize);
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
@@ -222,7 +234,7 @@ public partial class MainWindow : Window
                 MinHeight = MiniHeight;
                 Width = MiniWidth;
                 Height = MiniHeight;
-                RenderMini();
+                RenderTodayUsage();
             }
             else
             {
@@ -439,8 +451,18 @@ public partial class MainWindow : Window
 
     private void SettingsButton_Click(object? sender, RoutedEventArgs e) => App.ShowSettings();
 
-    public async Task RefreshAfterSettingsAsync()
+    public async Task RefreshAfterSettingsAsync(bool networkChanged = false)
     {
+        if (networkChanged)
+        {
+            var previous = _quotaNetworkSettings;
+            _quotaNetworkSettings = new CancellationTokenSource();
+            previous.Cancel();
+            previous.Dispose();
+            _widgetChatGpt = null;
+            if (!App.Settings.ChatGptQuotaEnabled) await ReadQuotaAsync(forceWidgetReload: true);
+        }
+
         ApplyWindowSettings();
         RefreshWindowMode();
         await RefreshAsync();
@@ -496,12 +518,15 @@ public partial class MainWindow : Window
         try
         {
             string? error = null;
+            string? sourceWarning = null;
             var snapshot = await App.UsageHistory.LoadAsync();
             try
             {
-                snapshot = (await App.UsageHistory.RefreshAsync(
+                var result = await App.UsageHistory.RefreshAsync(
                     settings.EnabledLiveSources,
-                    settings.NormalizedHistoryRetentionDays)).Snapshot;
+                    settings.NormalizedHistoryRetentionDays);
+                snapshot = result.Snapshot;
+                sourceWarning = result.SourceWarning;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -509,17 +534,15 @@ public partial class MainWindow : Window
                 error = exception.Message;
             }
 
-            UpdateHistorySummary(snapshot, error is not null);
+            UpdateHistorySummary(snapshot, error is not null || sourceWarning is not null);
             if (error is null)
             {
                 await App.RefreshUsageSyncStateAsync(snapshot);
             }
 
-            SetStatus(error is not null
-                ? error
-                : _allHistoryRows.Count == 0 && !settings.HasEnabledLiveSource
+            SetStatus(error ?? sourceWarning ?? (_allHistoryRows.Count == 0 && !settings.HasEnabledLiveSource
                     ? "未启用数据来源，点 ⚙ 在「来源」页勾选要统计的来源。"
-                    : DescribeHistory());
+                    : DescribeHistory()));
         }
         catch (Exception exception)
         {
@@ -534,7 +557,7 @@ public partial class MainWindow : Window
             PublishWidgetSnapshot(force: forceWidgetReload);
             if (IsVisible)
             {
-                RenderMini();
+                RenderTodayUsage();
             }
         }
 
@@ -547,8 +570,15 @@ public partial class MainWindow : Window
     /// </summary>
     public IReadOnlyList<DailyUsageModelSummary> ModelsForToday()
     {
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        return DailyUsageReports.ModelsFor(_allHistoryRows, today, today);
+        var today = GetTodayUsage();
+        return DailyUsageReports.ModelsFor(today.Rows, today.Day, today.Day);
+    }
+
+    internal IReadOnlySet<string> LocalModelsForToday()
+    {
+        var today = GetTodayUsage().Day;
+        return DailyUsageReports.ModelsFor(_allHistoryRows, today, today)
+            .Select(item => item.QualifiedModel).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>设置页改动模型筛选后立即重算，不用等下一次刷新。</summary>
@@ -557,7 +587,7 @@ public partial class MainWindow : Window
         ApplyModelFilter();
         Render();
         PublishWidgetSnapshot(force: true);
-        RenderMini();
+        RenderTodayUsage();
         if (_allHistoryRows.Count > 0)
         {
             SetStatus(DescribeHistory());
@@ -565,7 +595,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 统计只走筛选后的 _historyRows；全量数据留在 _allHistoryRows 里给筛选列表和重新筛选用。
+    /// 托盘和用量小组件只统计本机筛选后的记录。
     /// </summary>
     private void ApplyModelFilter()
     {
@@ -582,8 +612,31 @@ public partial class MainWindow : Window
 
     private async Task ReadQuotaAsync(bool forceWidgetReload = false)
     {
-        var chatGpt = await ReadChatGptQuotaAsync();
-        _chatGptQuotaEstimates = await ReadChatGptQuotaEstimatesAsync(chatGpt);
+        if (_quotaNetworkSettings.IsCancellationRequested) return;
+        var version = ++_quotaReadVersion;
+        var ct = _quotaNetworkSettings.Token;
+        ChatGptQuotaSnapshot? chatGpt;
+        try
+        {
+            chatGpt = await ReadChatGptQuotaAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        if (version != _quotaReadVersion || ct.IsCancellationRequested) return;
+        var estimates = await ReadChatGptQuotaEstimatesAsync(chatGpt);
+        if (version != _quotaReadVersion || ct.IsCancellationRequested) return;
+        if (!App.Settings.ChatGptQuotaEnabled
+            || chatGpt is { LoggedIn: true } && chatGpt.AccountKey != ChatGptQuotaClient.CurrentAccountKey)
+        {
+            chatGpt = null;
+            estimates = [];
+        }
+        _chatGptQuotaEstimates = estimates;
+        _widgetChatGpt = chatGpt is null ? null : new WidgetChatGptQuotaSnapshot(
+            chatGpt.Message, chatGpt.PlanName, ToWidgetWindow(chatGpt.Primary), ToWidgetWindow(chatGpt.Secondary),
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
         QuotaList.Children.Clear();
         if (chatGpt is { } chatQuota)
@@ -632,7 +685,9 @@ public partial class MainWindow : Window
         {
             QuotaList.Children.Add(new TextBlock
             {
-                Text = "检测到 Codex 的 ChatGPT 官方登录时会自动显示 ChatGPT 额度。",
+                Text = App.Settings.ChatGptQuotaEnabled
+                    ? "检测到 Codex 的 ChatGPT 官方登录时会自动显示 ChatGPT 额度。"
+                    : "配额查询已关闭，可在「设置 → 通用 → 网络」中开启。",
                 FontSize = 11,
                 Foreground = Brush("AppMutedBrush"),
                 Margin = new Thickness(0, 12, 0, 5),
@@ -692,27 +747,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 返回 null 表示本机没有 ChatGPT 官方登录。这里不设开关：检测到 Codex 里的
-    /// ChatGPT 登录就展示额度，没有登录就完全跳过，不提示用户去登录。
+    /// 关闭查询或没有官方登录时不发送请求。
     /// </summary>
-    private async Task<ChatGptQuotaSnapshot?> ReadChatGptQuotaAsync()
+    private async Task<ChatGptQuotaSnapshot?> ReadChatGptQuotaAsync(CancellationToken ct)
     {
-        if (!ChatGptQuotaClient.HasOfficialLogin)
-        {
-            _widgetChatGpt = null;
-            return null;
-        }
-
-        var chatQuota = await _chatGptClient.ReadAsync(
-            App.Settings.ChatGptBaseUrl,
-            App.Settings.EffectiveProxyAddress);
-        _widgetChatGpt = new WidgetChatGptQuotaSnapshot(
-            chatQuota.Message,
-            chatQuota.PlanName,
-            ToWidgetWindow(chatQuota.Primary),
-            ToWidgetWindow(chatQuota.Secondary),
-            DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        return chatQuota;
+        var settings = App.Settings;
+        if (!settings.ChatGptQuotaEnabled || !ChatGptQuotaClient.HasOfficialLogin) return null;
+        return await _chatGptClient.ReadAsync(settings.ChatGptBaseUrl, settings.EffectiveProxyAddress, ct,
+            approvedOrigin: settings.ApprovedChatGptOrigin);
     }
 
     /// <summary>
@@ -761,11 +803,11 @@ public partial class MainWindow : Window
             var observations = history.QuotaObservations.Concat(current).ToList();
             var responses = history.Responses.ToList();
 
-            var state = App.UsageSyncState;
+            var state = CurrentSyncState(App.Settings);
             var remoteDevices = state?.Devices
                 .Where(device => !string.Equals(device.DeviceId, App.LocalDeviceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray() ?? [];
-            var accountKey = ChatGptQuotaClient.CurrentAccountKey;
+            var accountKey = chatQuota.AccountKey;
             var mergedDevices = 0;
             var staleDevices = new List<string>();
             if (accountKey is not null)
@@ -1249,88 +1291,78 @@ public partial class MainWindow : Window
         App.UpdateTrayTip($"今日 {FormatCount(totals.TotalTokens)} · {totals.Requests}次 · 费用 {FormatCost(totals)}");
     }
 
-    /// <summary>
-    /// 多设备同步状态里的所有设备每日汇总。本机用最新本地快照，其他设备取同步快照；
-    /// 同步未开启、失败或没有其他设备时就是本机数据。
-    /// </summary>
-    private IReadOnlyList<DailyUsageRow> AllDeviceHistoryRows()
+    private static UsageSyncViewState? CurrentSyncState(CrossAppSettings settings)
     {
         var state = App.UsageSyncState;
-        if (state is null)
-        {
-            return _allHistoryRows;
-        }
-
-        List<DailyUsageRow>? rows = null;
-        foreach (var device in state.Devices)
-        {
-            if (string.Equals(device.DeviceId, App.LocalDeviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            rows ??= [];
-            rows.AddRange(device.Rows);
-        }
-
-        if (rows is null)
-        {
-            return _allHistoryRows;
-        }
-
-        rows.AddRange(_allHistoryRows);
-        return rows;
+        return settings.HasUsageSync && state is { Enabled: true } && state.FolderPath == settings.NormalizedUsageSyncFolder
+            ? state : null;
     }
 
-    /// <summary>
-    /// 「现在」页的今日用量改为所有已同步设备的每日汇总，不随实时视图的来源 / 会话选择变化。
-    /// 还没有历史快照时保持占位符，避免把尚未加载误显示成 0。
-    /// </summary>
+    // 实时速度刷新比日报快得多。换日、更改设置、本机汇总变化或完成同步时才重新汇总。
+    private TodayUsage GetTodayUsage()
+    {
+        var day = DateOnly.FromDateTime(DateTime.Now);
+        var settings = App.Settings;
+        var sync = CurrentSyncState(settings);
+
+        if (_todayUsage is { } cached && cached.Day == day
+            && ReferenceEquals(cached.Settings, settings) && ReferenceEquals(cached.Sync, sync))
+            return cached;
+
+        var rows = UsageSyncRows.ForDay(day, _allHistoryRows, App.LocalDeviceId,
+            sync is { Succeeded: true } ? sync.Devices : null);
+        return _todayUsage = new TodayUsage(day, settings, sync, rows);
+    }
+
+    /// <summary>「现在」始终显示全部模型，迷你卡片在同一份今日汇总上应用模型筛选。</summary>
     private void RenderTodayUsage()
     {
-        var rows = AllDeviceHistoryRows();
-        if (!_hasHistorySnapshot || (!App.Settings.HasEnabledLiveSource && rows.Count == 0))
+        var usage = GetTodayUsage();
+        if (ReferenceEquals(usage, _renderedToday)) return;
+        _renderedToday = usage;
+
+        var (day, settings, sync, rows) = usage;
+        var scope = sync is { Succeeded: true, HasRemoteDevices: true } ? $"{sync.Devices.Count} 台" : "仅本机";
+        var warning = sync switch
+        {
+            { Succeeded: false } => $"同步失败，{sync.LastSuccessText}。\n{sync.Error}",
+            { Warnings.Count: > 0 } => $"{sync.Warnings.Count} 个文件无法读取，{sync.LastSuccessText}。",
+            null when settings.HasUsageSync => "等待首次同步。",
+            _ => string.Empty
+        };
+        var suffix = settings.HasUsageSync ? $" · {scope}" : string.Empty;
+        if (warning.Length > 0 && sync is not null) suffix += " *";
+        NowTodayTitleText.Text = "今日用量" + suffix;
+        MiniTokensLabel.Text = "今日 Token" + suffix.Replace(" ", string.Empty);
+        MiniFilterIcon.IsVisible = settings.HasModelFilter;
+        var note = warning.Length == 0 ? string.Empty : "\n" + warning;
+        ToolTip.SetTip(NowTodayPanel, $"今日用量 · {scope} · 全部模型，不受来源或会话选择影响。" + note);
+        var filter = settings.HasModelFilter ? $"已筛选 {settings.SelectedModels.Count} 个模型" : "全部模型";
+        ToolTip.SetTip(MiniShell, $"今日用量 · {scope} · {filter}" + note);
+
+        if (!_hasHistorySnapshot || (!settings.HasEnabledLiveSource && rows.Count == 0))
         {
             NowTodayInputText.Text = "—";
             NowTodayOutputText.Text = "—";
             NowTodayRequestsText.Text = "—";
-            return;
-        }
-
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        var totals = DailyUsageReports.Build(rows, today, today).Totals;
-        NowTodayInputText.Text = FormatCount(totals.InputTokens);
-        NowTodayOutputText.Text = FormatCount(totals.OutputTokens);
-        NowTodayRequestsText.Text = totals.Requests.ToString("N0");
-    }
-
-    /// <summary>多设备快照更新后，重算合并了全部设备的今日用量和迷你卡片。</summary>
-    public void RefreshSyncedUsage()
-    {
-        RenderTodayUsage();
-        RenderMini();
-    }
-
-    /// <summary>
-    /// 迷你卡片只留今日 Token 和费用（API 等价），和「现在」页今日用量一样合并全部已同步设备，
-    /// 并继续套用模型筛选。
-    /// </summary>
-    private void RenderMini()
-    {
-        var allDeviceRows = AllDeviceHistoryRows();
-        if (!App.Settings.HasEnabledLiveSource && allDeviceRows.Count == 0)
-        {
             MiniTokensText.Text = "--";
             MiniCostText.Text = "--";
             return;
         }
 
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        var rows = DailyUsageReports.FilterByModels(allDeviceRows, App.Settings.SelectedModels);
-        var totals = DailyUsageReports.Build(rows, today, today).Totals;
-        MiniTokensText.Text = FormatCount(totals.TotalTokens);
-        MiniCostText.Text = FormatCost(totals);
+        var totals = DailyUsageReports.Build(rows, day, day).Totals;
+        NowTodayInputText.Text = FormatCount(totals.InputTokens);
+        NowTodayOutputText.Text = FormatCount(totals.OutputTokens);
+        NowTodayRequestsText.Text = totals.Requests.ToString("N0");
+
+        var mini = settings.HasModelFilter
+            ? DailyUsageReports.Build(DailyUsageReports.FilterByModels(rows, settings.SelectedModels), day, day).Totals
+            : totals;
+        MiniTokensText.Text = FormatCount(mini.TotalTokens);
+        MiniCostText.Text = FormatCost(mini);
     }
+
+    public void RefreshSyncedUsage() => RenderTodayUsage();
 
     /// <summary>
     /// 设置页切换系统小组件时间范围后立即重算并发布。
@@ -1338,16 +1370,17 @@ public partial class MainWindow : Window
     public void RefreshWidgetRange() => PublishWidgetSnapshot(force: true);
 
     // 历史窗口、后台回填和设置里的「立即更新」也能改变日报表。
-    public void ApplyUpdatedHistory(DailyUsageSnapshot snapshot, bool forceWidgetReload)
+    public void ApplyUpdatedHistory(DailyUsageSnapshot snapshot, bool forceWidgetReload, string? sourceWarning = null)
     {
-        UpdateHistorySummary(snapshot, false);
-        RenderMini();
+        UpdateHistorySummary(snapshot, sourceWarning is not null);
+        SetStatus(sourceWarning ?? DescribeHistory());
         PublishWidgetSnapshot(force: forceWidgetReload);
     }
 
     private void UpdateHistorySummary(DailyUsageSnapshot snapshot, bool failed)
     {
         _allHistoryRows = snapshot.Rows;
+        _todayUsage = null;
         _hasHistorySnapshot = true;
         _lastRefreshHadError = failed;
         if (!failed)

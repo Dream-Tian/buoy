@@ -32,7 +32,7 @@ public sealed class HistoryLogReader : IDisposable
     private sealed record LiveCache(string[] Sources, long Cutoff, long Expires, LiveReadResult Result,
         string? OpenCodeSignature = null, string? ZCodeSignature = null);
     private sealed record Batch(HistoryFileCursor[] Files, LogCheckpoint[] States, int Candidates,
-        LiveAgent[]? ExtraAgents = null)
+        LiveAgent[]? ExtraAgents = null, bool OpenCodeUnavailable = false)
     {
         public long Malformed => States.Sum(s => s.MalformedFrames + s.MalformedLines);
     }
@@ -206,9 +206,10 @@ public sealed class HistoryLogReader : IDisposable
         var files = states.Select(x => x.File).ToList();
         LiveAgent[] extraAgents = [];
         var candidateCount = candidates.Length;
+        var openCodeUnavailable = false;
         if (sources.Contains(LiveSources.OpenCode))
         {
-            SyncOpenCode(rebuild);
+            openCodeUnavailable = !SyncOpenCode(rebuild, ct);
             files.AddRange(_openCodeFiles);
             candidateCount += _openCodeFiles.Length;
             extraAgents = _openCodeAgents;
@@ -222,24 +223,30 @@ public sealed class HistoryLogReader : IDisposable
             extraAgents = [.. extraAgents, .. _zcodeAgents];
         }
 
-        return new Batch(files.ToArray(), states.ToArray(), candidateCount, extraAgents);
+        return new Batch(files.ToArray(), states.ToArray(), candidateCount, extraAgents, openCodeUnavailable);
     }
 
     /// <summary>
     /// OpenCode 的数据库快照和磁盘文件不同：每次变化都按当前 session_v2 / session_message 重放，
     /// 再整体替换索引里的旧事件。签名没变时（DB/WAL 的长度 + mtime）直接复用上一次的结果。
     /// </summary>
-    private void SyncOpenCode(bool rebuild)
+    private bool SyncOpenCode(bool rebuild, CancellationToken ct)
     {
         var signature = OpenCodeSignature(_openCodeDbPath);
         if (!rebuild && signature is not null && signature == _openCodeSignature)
         {
-            return;
+            return true;
         }
 
-        var read = signature is null
-            ? new OpenCodeReadResult([], [])
-            : OpenCodeReader.Read(_openCodeDbPath);
+        var read = signature is null ? null : OpenCodeReader.Read(_openCodeDbPath, ct);
+        if (read is null)
+        {
+            // 移除实时投影，但不删除已入库的用量。即使文件恢复时长度和时间没变也要重读。
+            _openCodeSignature = null;
+            _openCodeFiles = [];
+            _openCodeAgents = [];
+            return false;
+        }
         Index.ReplaceSourceEvents(_openCodeDbPath + "#", read.Responses);
         _openCodeSignature = signature;
         var mtimeTicks = 0L;
@@ -255,6 +262,7 @@ public sealed class HistoryLogReader : IDisposable
             .Select(agent => new HistoryFileCursor(agent.Id, LiveSources.OpenCode, 0, mtimeTicks))
             .ToArray();
         _openCodeAgents = read.Agents.ToArray();
+        return true;
     }
 
     private static string? OpenCodeSignature(string path)
@@ -465,9 +473,11 @@ public sealed class HistoryLogReader : IDisposable
             new DateTimeOffset(batch.States[0].File.MtimeTicks, TimeSpan.Zero).ToUnixTimeMilliseconds() + window + 1;
         if (batch.Candidates == batch.Files.Length)
         {
+            // 损坏或占用中的库只在实时页短暂退避，手动刷新历史仍会立即重试。
+            if (batch.OpenCodeUnavailable) expires = Math.Min(expires, nowMs + 5_000);
             // OpenCode / ZCode 没有目录监听：把 DB / WAL 的签名也放进缓存条件，变了就重读。
             _live = new LiveCache(sources, cutoff, expires, result,
-                sources.Contains(LiveSources.OpenCode) ? _openCodeSignature : null,
+                batch.OpenCodeUnavailable ? openCodeSignature : sources.Contains(LiveSources.OpenCode) ? _openCodeSignature : null,
                 sources.Contains(LiveSources.ZCode) ? _zcodeSignature : null);
         }
         return result;
@@ -498,6 +508,9 @@ public sealed class HistoryLogReader : IDisposable
             var batch = Sync(sources, true, ct, rebuild: force);
             result = Index.Summarize(batch.Files, batch.Candidates, batch.Malformed, prices, retention, now,
                 force || pruning || LastRead.RebuiltFiles > 0 || LastRead.ResumedFiles > 0, ct);
+            if (batch.OpenCodeUnavailable && (File.Exists(_openCodeDbPath)
+                || result.Rows.Any(row => row.SourceId == LiveSources.OpenCode)))
+                result = result with { SourceWarning = "OpenCode 数据库暂不可用，保留已有历史，稍后重试。" };
         }, ct);
         return result;
     }, ct);

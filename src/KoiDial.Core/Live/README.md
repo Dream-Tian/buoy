@@ -154,13 +154,15 @@ public sealed class LiveSpeedEngine {
 
 - `HistoryLogReader` 支持 `ReadLiveAsync`、`ReadAsync(fromMs, toMs)`、`ReadAllAsync`、
   `ReadWorkBuddyAsync` 和仅枚举文件的 `ListFilesAsync`。调用方负责 Dispose。
-- Codex 发现 `sessions` 与 `archived_sessions`，DSH 发现 `sessions`；其它来源的目录和筛选规则见
+- Codex 日志、`session_index.jsonl` 和 `auth.json` 共用 `LiveSourceLocations.ResolveCodexHome`，
+  优先使用 `CODEX_HOME`，默认目录为 `~/.codex`。Codex 发现 `sessions` 与 `archived_sessions`，DSH 发现 `sessions`。其它来源的目录和筛选规则见
   `HistoryLogReader` 构造函数（`IsGeminiTranscript` / `IsKimiTranscript` / `IsGrokTranscript` /
   `IsOmpTranscript` / `IsCommandCodeTranscript` 等）。实时只用最近两天修改的文件，返回今日或最近 30 分钟的响应。
   历史按结束时间、额度观测按观测时间筛选，时间范围左闭右开。
 - OpenCode 不在目录监听里：每次 `Sync` 比较 `opencode.db` 与 `-wal` 的长度和 mtime 签名，变了就重读 SQLite、
   `SessionIndex.ReplaceSourceEvents` 替换它上次的全部事件。ZCode 同理比较数据库和 `-wal` 的签名，替换该路径的
-  全部事件；签名没变时复用上一次结果。数据库暂时消失时已有日报保留，重新出现后按新快照替换。`ReadLiveAsync`
+  全部事件。签名没变时复用上一次结果。OpenCode 源库缺失、读取失败或表结构不兼容时，清除实时会话，
+  保留已索引的用量，恢复后按新快照替换。有效空库仍会清空其历史贡献。`ReadLiveAsync`
   的内存缓存也把这份签名当失效条件，所以数据库（含 `-wal`）变化会立刻重读。
 - 启用 `watch: true` 时，桌面端合并一秒内的通知，调用 `ProcessChangesAsync`。
   无变更的实时帧复用快照。读取时每隔 30 秒重新核对目录，监听创建失败时缩短为 3 秒。

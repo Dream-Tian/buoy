@@ -166,8 +166,9 @@ var result = await history.RefreshAsync(
   只展示启用且当前存在的来源文件。两个 WorkBuddy 版本分别计入日报，兼容接口的事件不重复汇总。
 - Antigravity 的每个会话库各有一个断点。主文件或 WAL 变化时，只替换这个会话的贡献。
   数据库繁忙时保留旧的汇总，下一轮再尝试读取。
-- OpenCode 不是逐行追加的文件：`HistoryLogReader.SyncOpenCode` 每次在 `opencode.db` / `-wal` 签名变化时
-  重放 SQLite，再通过 `SessionIndex.ReplaceSourceEvents` 整体替换它的旧事件；其它来源的断点与增量读取不变。
+- OpenCode 的 `opencode.db` / `-wal` 签名变化时，`HistoryLogReader.SyncOpenCode` 在同一读事务中
+  检查表结构并重放会话与消息。成功后通过 `SessionIndex.ReplaceSourceEvents` 整体替换旧事件，
+  包括有效空库。文件缺失、结构不兼容或读取失败时保留已索引的历史，返回 `SourceWarning` 并在下次刷新重试。
 - ZCode 同样不是逐行追加：`HistoryLogReader.SyncZCode` 在数据库与 `-wal` 签名变化时读取一份完整 SQLite
   快照，按路径替换事件并保存一个游标。数据库消失时保留已落盘的日报，重新出现后再次按当前快照替换。
 - SQLite 成功提交后再原子替换兼容 JSON。两步之间退出或写 JSON 失败时，

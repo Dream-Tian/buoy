@@ -71,6 +71,8 @@ public sealed record DailyUsageRefreshResult(
     DailyUsageSnapshot Snapshot)
 {
     public IReadOnlyList<DailyUsageRow> Rows => Snapshot.Rows;
+    /// <summary>本次读取中暂不可用的来源提示。历史仍然可用，提示不写入快照。</summary>
+    public string? SourceWarning { get; init; }
 }
 
 /// <summary>

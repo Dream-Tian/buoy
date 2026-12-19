@@ -280,7 +280,7 @@ public partial class App : Application
         if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main }
             && (reloadWidget || !Settings.RefreshOnlyWhenVisible || main.IsVisible))
         {
-            main.ApplyUpdatedHistory(result.Snapshot, reloadWidget);
+            main.ApplyUpdatedHistory(result.Snapshot, reloadWidget, result.SourceWarning);
         }
     }
 
@@ -319,14 +319,13 @@ public partial class App : Application
         if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main })
         {
             // 同步可能在后台线程完成；主窗口的「现在」今日用量和迷你卡片要复用同一份设备快照。
-            if (Dispatcher.UIThread.CheckAccess())
+            void RefreshViews()
             {
                 main.RefreshSyncedUsage();
+                _settingsWindow?.RefreshVisibleFilter();
             }
-            else
-            {
-                Dispatcher.UIThread.Post(main.RefreshSyncedUsage);
-            }
+            if (Dispatcher.UIThread.CheckAccess()) RefreshViews();
+            else Dispatcher.UIThread.Post(RefreshViews);
         }
     }
 
@@ -341,6 +340,8 @@ public partial class App : Application
         {
             // 设置可能在等锁期间被改过（例如刚打开 / 关闭同步），以拿到锁后的配置为准。
             var settings = Settings;
+            if (UsageHistory.CurrentSnapshot is { } latest && latest.UpdatedAtMs > localSnapshot.UpdatedAtMs)
+                localSnapshot = latest;
             var localId = LocalDeviceId;
             var localName = LocalDeviceName;
             var offset = (int)Math.Round(TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.Now).TotalMinutes);
@@ -363,15 +364,18 @@ public partial class App : Application
             }
 
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var prior = UsageSyncState;
+            var lastSuccess = prior?.FolderPath == folder ? prior.LastSuccessfulAtMs : 0;
             try
             {
                 var snapshot = localSnapshot;
                 var syncFolder = new UsageSyncFolder(folder);
-                var quota = settings.CodexLiveEnabled
+                var quota = settings.ChatGptQuotaEnabled && settings.CodexLiveEnabled
                     ? await CaptureUsageSyncQuotaAsync(nowMs).ConfigureAwait(false)
                     : null;
                 var result = await Task.Run(() => syncFolder.PublishAndRead(
                     localId, localName, snapshot.Rows, offset, nowMs, forceWrite, quota)).ConfigureAwait(false);
+                if (result.PublishError is { } error) throw new InvalidDataException(error);
                 var devices = result.Read.Devices.ToList();
                 if (!devices.Any(device => device.DeviceId == localId))
                 {
@@ -388,7 +392,10 @@ public partial class App : Application
                     null,
                     result.Read.Warnings,
                     nowMs,
-                    result.Read.ScannedFiles);
+                    result.Read.ScannedFiles)
+                {
+                    LastSuccessfulAtMs = result.Read.Warnings.Count == 0 ? nowMs : lastSuccess
+                };
                 SetUsageSyncState(state);
                 return state;
             }
@@ -404,7 +411,7 @@ public partial class App : Application
                     exception.Message,
                     Array.Empty<string>(),
                     nowMs,
-                    0);
+                    0) { LastSuccessfulAtMs = lastSuccess };
                 SetUsageSyncState(failed);
                 Trace.WriteLine($"KoiDial usage sync failed: {exception.GetType().Name}: {exception.Message}");
                 return failed;
@@ -429,6 +436,7 @@ public partial class App : Application
             var fromMs = nowMs - UsageSyncQuotaData.LookbackDays * 24L * 60 * 60 * 1000;
             var history = await HistoryReader.ReadAsync(
                 fromMs, nowMs + 1, new[] { LiveSources.Codex }).ConfigureAwait(false);
+            if (!Settings.ChatGptQuotaEnabled || ChatGptQuotaClient.CurrentAccountKey != accountKey) return null;
             return UsageSyncQuotaData.Capture(accountKey, history.Responses, history.QuotaObservations);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

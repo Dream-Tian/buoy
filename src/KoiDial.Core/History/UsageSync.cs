@@ -235,12 +235,34 @@ public sealed record UsageSyncReadResult(
 public sealed record UsageSyncFolderWriteResult(
     UsageSyncSnapshot Local,
     bool Wrote,
-    UsageSyncReadResult Read);
+    UsageSyncReadResult Read)
+{
+    /// <summary>内容未变时为 null。发布受阻时保留原文件，Local.Revision 不递增。</summary>
+    public string? PublishError { get; init; }
+}
 
 /// <summary>把多个设备快照按「全部设备」或指定设备展平成普通日报行，交给现有报表聚合。</summary>
 public static class UsageSyncRows
 {
     public const string AllDevices = "all";
+
+    /// <summary>主窗、迷你卡片和模型筛选共用同一天的记录。本机始终取最新汇总，只从快照补充其他设备。</summary>
+    public static IReadOnlyList<DailyUsageRow> ForDay(
+        DateOnly day,
+        IReadOnlyList<DailyUsageRow> localRows,
+        string localDeviceId,
+        IReadOnlyList<UsageSyncSnapshot>? devices)
+    {
+        var key = DailyUsageTime.FormatDay(day);
+        var rows = localRows.Where(row => row.Day == key).ToList();
+        if (devices is null) return rows;
+        foreach (var device in devices)
+        {
+            if (string.Equals(device.DeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase)) continue;
+            rows.AddRange(device.Rows.Where(row => row.Day == key));
+        }
+        return rows;
+    }
 
     public static IReadOnlyList<DailyUsageRow> Select(
         IReadOnlyList<UsageSyncSnapshot> devices,
@@ -335,7 +357,7 @@ public sealed class UsageSyncFolder
 {
     public const int SchemaVersion = 1;
     public const string DevicesDirectoryName = "devices";
-    private const long MaxSnapshotBytes = 16L * 1024 * 1024;
+    internal const int MaxSnapshotBytes = 16 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -384,14 +406,24 @@ public sealed class UsageSyncFolder
             }
 
             Directory.CreateDirectory(DevicesPath);
-            var before = ReadLocked();
-            var own = before.Devices
-                .Where(snapshot => snapshot.DeviceId == normalizedId)
-                .OrderByDescending(snapshot => snapshot.Revision)
-                .ThenByDescending(snapshot => snapshot.UpdatedAtMs)
-                .FirstOrDefault();
+            var path = Path.Combine(DevicesPath, $"device-{normalizedId}.json");
+            var before = ReadLocked(path, out var localFile);
+            var own = before.Devices.FirstOrDefault(snapshot => snapshot.DeviceId == normalizedId);
+            var previousRevision = own?.Revision ?? 0;
+            var needsRecovery = localFile is null && File.Exists(path);
+            if (needsRecovery)
+            {
+                if (new FileInfo(path).Length <= MaxSnapshotBytes)
+                    throw new InvalidDataException("本机快照无法读取，已保留原文件。请确认文件下载完整后重试。");
+                // 早期版本可能已写出超限文件。只检查固定大小的文件头，恢复后版本号仍要递增。
+                previousRevision = Math.Max(previousRevision, ReadOversizedRevision(path, normalizedId));
+            }
+            else if (localFile is not null && localFile.DeviceId != normalizedId)
+            {
+                throw new InvalidDataException("本机快照中的设备 ID 不匹配，已保留原文件。");
+            }
 
-            var same = own is not null
+            var same = !needsRecovery && own is not null
                        && own.DeviceName == normalizedName
                        && own.TimezoneOffsetMinutes == offset
                        && RowsEqual(own.Rows, normalizedRows)
@@ -401,21 +433,28 @@ public sealed class UsageSyncFolder
                 return new UsageSyncFolderWriteResult(own!, false, before);
             }
 
-            var revision = before.Devices
-                .Where(snapshot => snapshot.DeviceId == normalizedId)
-                .Select(snapshot => snapshot.Revision)
-                .DefaultIfEmpty(0)
-                .Max() + 1;
+            if (previousRevision == long.MaxValue)
+                throw new InvalidDataException("本机快照的版本号已达上限，已保留原文件。");
             var local = new UsageSyncSnapshot(
                 SchemaVersion,
                 normalizedId,
                 normalizedName,
-                revision,
+                previousRevision + 1,
                 Math.Max(0, nowMs),
                 offset,
                 normalizedRows,
                 normalizedQuota);
-            WriteSnapshot(local);
+            if (!TryWriteSnapshot(local, path))
+            {
+                var advice = normalizedQuota is null
+                    ? "缩短保留期限能减小快照，但会清除较早的本机历史。"
+                    : "可在「通用 → 网络」关闭「读取 ChatGPT 配额」后重试。";
+                return new UsageSyncFolderWriteResult(
+                    own?.Revision == previousRevision ? own : local with { Revision = previousRevision }, false, before)
+                {
+                    PublishError = $"本机快照超过 16 MiB，未写入同步文件夹。{advice}"
+                };
+            }
             return new UsageSyncFolderWriteResult(local, true, ReadLocked());
         }
     }
@@ -450,7 +489,7 @@ public sealed class UsageSyncFolder
                     deleted++;
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                                                     or NotSupportedException)
+                                                     or JsonException or NotSupportedException)
                 {
                     // 单个文件被 OneDrive 占用或暂时不可访问时继续处理其他文件。
                 }
@@ -460,8 +499,11 @@ public sealed class UsageSyncFolder
         }
     }
 
-    private UsageSyncReadResult ReadLocked()
+    private UsageSyncReadResult ReadLocked() => ReadLocked(null, out _);
+
+    private UsageSyncReadResult ReadLocked(string? localPath, out UsageSyncSnapshot? localFile)
     {
+        localFile = null;
         if (!Directory.Exists(DevicesPath))
         {
             return new UsageSyncReadResult(Array.Empty<UsageSyncSnapshot>(), Array.Empty<string>(), 0);
@@ -493,6 +535,7 @@ public sealed class UsageSyncFolder
                     continue;
                 }
 
+                if (path == localPath) localFile = snapshot;
                 snapshots.Add(snapshot);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
@@ -517,21 +560,20 @@ public sealed class UsageSyncFolder
     private static UsageSyncSnapshot? LoadFile(string path, out string? problem)
     {
         problem = null;
-        var info = new FileInfo(path);
-        if (info.Length > MaxSnapshotBytes)
+        using var stream = File.OpenRead(path);
+        if (stream.Length > MaxSnapshotBytes)
         {
-            problem = "文件过大";
+            problem = "文件超过 16 MiB";
             return null;
         }
 
-        var json = File.ReadAllText(path, Encoding.UTF8);
-        if (string.IsNullOrWhiteSpace(json))
+        if (stream.Length == 0)
         {
             problem = "文件为空";
             return null;
         }
 
-        var snapshot = JsonSerializer.Deserialize<UsageSyncSnapshot>(json, JsonOptions);
+        var snapshot = JsonSerializer.Deserialize<UsageSyncSnapshot>(stream, JsonOptions);
         if (snapshot is null)
         {
             problem = "不是有效的快照";
@@ -550,31 +592,83 @@ public sealed class UsageSyncFolder
             return null;
         }
 
+        if (snapshot.Rows is null || snapshot.Revision < 0)
+        {
+            problem = "快照缺少日报或版本号无效";
+            return null;
+        }
+
         return new UsageSyncSnapshot(
             SchemaVersion,
             parsedId.ToString("N"),
             UsageSyncIdentity.NormalizeDeviceName(snapshot.DeviceName),
-            Math.Max(0, snapshot.Revision),
+            snapshot.Revision,
             Math.Max(0, snapshot.UpdatedAtMs),
             Math.Clamp(snapshot.TimezoneOffsetMinutes, -14 * 60, 14 * 60),
             NormalizeRows(snapshot.Rows),
             UsageSyncQuotaData.Normalize(snapshot.Quota));
     }
 
-    private void WriteSnapshot(UsageSyncSnapshot snapshot)
+    private static long ReadOversizedRevision(string path, string deviceId)
     {
-        Directory.CreateDirectory(DevicesPath);
-        var path = Path.Combine(DevicesPath, $"device-{snapshot.DeviceId}.json");
+        using var stream = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[1024];
+        var count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        var reader = new Utf8JsonReader(header[..count], isFinalBlock: false, state: default);
+        var supported = false;
+        var matches = false;
+        while (reader.Read() && reader.CurrentDepth <= 1)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName) continue;
+            var name = reader.GetString();
+            if (!reader.Read()) break;
+            if (name == "schema_version" && reader.TokenType == JsonTokenType.Number)
+                supported = reader.TryGetInt32(out var version) && version == SchemaVersion;
+            if (name == "device_id" && reader.TokenType == JsonTokenType.String)
+                matches = Guid.TryParse(reader.GetString(), out var id) && id.ToString("N") == deviceId;
+            if (name == "revision" && supported && matches && reader.TokenType == JsonTokenType.Number
+                && reader.TryGetInt64(out var revision) && revision >= 0)
+                return revision;
+        }
+
+        throw new InvalidDataException("无法确认超限快照的设备或版本，已保留原文件。");
+    }
+
+    // 在内存里按实际序列化的字节数截断，避免每次刷新都向云盘写入无法读回的大临时文件。
+    private sealed class SnapshotBuffer : MemoryStream
+    {
+        public bool TooLarge { get; private set; }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (TooLarge || Length + count > MaxSnapshotBytes) TooLarge = true;
+            else base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (TooLarge || Length + buffer.Length > MaxSnapshotBytes) TooLarge = true;
+            else base.Write(buffer);
+        }
+    }
+
+    private static bool TryWriteSnapshot(UsageSyncSnapshot snapshot, string path)
+    {
+        using var buffer = new SnapshotBuffer();
+        JsonSerializer.Serialize(buffer, snapshot, JsonOptions);
+        if (buffer.TooLarge) return false;
+
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, snapshot, JsonOptions);
+                buffer.WriteTo(stream);
                 stream.Flush(flushToDisk: true);
             }
 
             File.Move(temp, path, overwrite: true);
+            return true;
         }
         catch
         {

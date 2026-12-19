@@ -254,4 +254,59 @@ public class OpenCodeReaderTests
         Assert.True(status.RootExists);
         Assert.Equal(0, status.FileCount);
     }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("damaged")]
+    [InlineData("unsupported")]
+    public async Task Unavailable_database_keeps_history_across_restart_and_retries_without_stale_live_agents(string problem)
+    {
+        using var home = new LiveTestHome();
+        var path = DbPath(home);
+        var store = Path.Combine(home.Root, "usage-history.json");
+        var t = home.T0;
+        using (var db = Open(home))
+        {
+            CreateSchema(db);
+            InsertSession(db, "s", "/work", t, t + 1_000);
+            InsertMessage(db, "m", "s", "assistant", 1, t, t + 1_000, AssistantData(t, t + 1_000, "stop"));
+        }
+
+        using (var reader = Reader(home))
+        {
+            var history = new KoiDial.History.DailyUsageHistory(store, reader, nowMs: () => home.Now);
+            Assert.Equal(1, Assert.Single((await history.RefreshAsync(Only, 0)).Rows).Requests);
+            Assert.Single((await reader.ReadLiveAsync(home.Now, Only)).Agents);
+            File.Move(path, path + ".original");
+            if (problem == "damaged") File.WriteAllText(path, "invalid database");
+            if (problem == "unsupported")
+            {
+                using var db = Open(home);
+                Exec(db, "CREATE TABLE other (id TEXT)");
+            }
+            var live = await reader.ReadLiveAsync(home.Now + 1, Only);
+            Assert.Empty(live.Agents);
+            Assert.Empty(live.Responses);
+            var unavailable = await history.RefreshAsync(Only, 0);
+            Assert.Contains("OpenCode", unavailable.SourceWarning);
+            Assert.Equal(1, Assert.Single(unavailable.Rows).Requests);
+            Assert.Equal(1, Assert.Single(new KoiDial.History.DailyUsageStore(store).Load().Rows).Requests);
+        }
+
+        using var reopened = Reader(home);
+        var reloaded = new KoiDial.History.DailyUsageHistory(store, reopened, nowMs: () => home.Now);
+        Assert.Equal(1, Assert.Single((await reloaded.RefreshAsync(Only, 0, force: true)).Rows).Requests);
+        File.Move(path + ".original", path, overwrite: true);
+        var recovered = await reloaded.RefreshAsync(Only, 0);
+        Assert.Null(recovered.SourceWarning);
+        Assert.Equal(1, Assert.Single(recovered.Rows).Requests);
+        Assert.Single((await reopened.ReadLiveAsync(home.Now + 2, Only)).Agents);
+
+        // 支持的结构中消息确实清空，完整快照依然替换原有贡献。
+        using (var db = Open(home)) Exec(db, "DELETE FROM session_message");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+        var empty = await reloaded.RefreshAsync(Only, 0);
+        Assert.Null(empty.SourceWarning);
+        Assert.Empty(empty.Rows);
+    }
 }
