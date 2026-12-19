@@ -137,66 +137,67 @@ internal static class ZCodeReader
 
         var hasMessages = Required(Columns(connection, transaction, "message"), MessageColumns);
         var hasParts = Required(Columns(connection, transaction, "part"), ["message_id", "data"]);
-        var sessions = ReadSessions(connection, transaction, ct);
-        var rows = ReadUsageRows(connection, transaction, ct);
-
+        var sessions = ReadSessions(connection, transaction, sessionColumns.Contains("title"), ct);
         var responses = new List<LiveResponse>();
-        var groups = new Dictionary<string, List<UsageRow>>(StringComparer.Ordinal);
-        foreach (var row in rows)
+        var agents = new Dictionary<string, AgentBuilder>(StringComparer.Ordinal);
+
+        AgentBuilder GetAgent(string id)
         {
-            if (row.Status != "running" && row.CompletedMs is { } end && end > 0)
+            if (agents.TryGetValue(id, out var existing)) return existing;
+            var session = sessions.GetValueOrDefault(id);
+            return agents[id] = new AgentBuilder
             {
-                var start = row.StartedMs
-                    ?? (row.DurationMs is > 0 and var duration && duration <= end ? end - duration : null);
-                responses.Add(new LiveResponse(
-                    "zcode:" + row.Id, LiveSources.ZCode, databasePath + "#" + row.SessionId,
-                    row.SessionId, row.Model, start, end, row.InputTokens, row.CachedInputTokens,
-                    row.CacheWriteInputTokens, row.OutputTokens, row.ReasoningTokens, null, true));
-            }
-
-            if (!groups.TryGetValue(row.SessionId, out var group))
-            {
-                groups[row.SessionId] = group = [];
-            }
-
-            group.Add(row);
+                Id = databasePath + "#" + id, SessionId = id,
+                ParentId = session?.ParentId, Title = session?.Title,
+                Project = LiveJson.ProjectName(session?.Directory),
+                LastMs = session?.UpdatedMs ?? 0
+            };
         }
 
-        var agents = new Dictionary<string, AgentBuilder>(StringComparer.Ordinal);
-        var rowTimes = new Dictionary<string, long>(StringComparer.Ordinal);
-        foreach (var (sessionId, group) in groups)
+        // 逐行读取，只保留各会话的最新状态。用校验后的时间比较，避免坏时间戳覆盖真实的最新请求。
+        using (var command = connection.CreateCommand())
         {
-            var latest = group
-                .OrderBy(row => row.StartedMs ?? long.MinValue)
-                .ThenBy(row => row.Id, StringComparer.Ordinal)
-                .Last();
-            var last = group.Max(row => Math.Max(row.UpdatedMs, row.CompletedMs ?? row.StartedMs ?? 0));
-            if (sessions.TryGetValue(sessionId, out var session))
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT id,session_id,model_id,status,started_at,completed_at,duration_ms,
+                       input_tokens,output_tokens,reasoning_tokens,cache_creation_input_tokens,cache_read_input_tokens
+                FROM model_usage
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
             {
-                last = Math.Max(last, session.UpdatedMs);
-            }
+                ct.ThrowIfCancellationRequested();
+                var id = Text(reader, 0);
+                var sessionId = Text(reader, 1);
+                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(sessionId)) continue;
 
-            var running = latest.Status == "running";
-            var directory = latest.Directory ?? session?.Directory;
-            agents[sessionId] = new AgentBuilder
-            {
-                Id = databasePath + "#" + sessionId,
-                SessionId = sessionId,
-                ParentId = latest.ParentId ?? session?.ParentId,
-                Project = LiveJson.ProjectName(directory),
-                Model = latest.Model,
-                Phase = running ? LiveAgentPhase.Generating : LiveAgentPhase.Idle,
-                InFlightStartMs = running ? latest.StartedMs : null,
-                LastMs = last
-            };
-
-            foreach (var row in group)
-            {
-                var time = row.CompletedMs ?? row.StartedMs ?? 0;
-                if (!rowTimes.TryGetValue(sessionId, out var known) || time > known)
+                var agent = GetAgent(sessionId);
+                var model = Text(reader, 2)?.Trim();
+                if (string.IsNullOrEmpty(model)) model = null;
+                var running = Text(reader, 3)?.Trim() == "running";
+                var start = ReadTimestamp(reader, 4);
+                var end = ReadTimestamp(reader, 5);
+                var order = Nullable.Compare(start, agent.LatestStartMs);
+                if (order > 0 || (order == 0 && string.CompareOrdinal(id, agent.LatestId) > 0))
                 {
-                    rowTimes[sessionId] = time;
+                    agent.LatestStartMs = start;
+                    agent.LatestId = id;
+                    agent.Model = model;
+                    agent.Phase = running ? LiveAgentPhase.Generating : LiveAgentPhase.Idle;
+                    agent.InFlightStartMs = running ? start : null;
                 }
+                agent.LastUsageMs = Math.Max(agent.LastUsageMs, end ?? start ?? 0);
+                agent.LastMs = Math.Max(agent.LastMs, agent.LastUsageMs);
+
+                if (running || end is not > 0) continue;
+                if (start is null && ReadNullableInt64(reader, 6) is > 0 and var duration && duration <= end)
+                    start = end - duration;
+                var input = Token(reader, 7);
+                var output = Token(reader, 8);
+                responses.Add(new LiveResponse(
+                    "zcode:" + id, LiveSources.ZCode, agent.Id, agent.SessionId, model,
+                    start, end.Value, input, Math.Min(input, Token(reader, 11)), Math.Min(input, Token(reader, 10)),
+                    output, Math.Min(output, Token(reader, 9)), null, true));
             }
         }
 
@@ -231,24 +232,8 @@ internal static class ZCodeReader
                     ReadTimestamp(reader, 2), ReadTimestamp(reader, 3), session.UpdatedMs, ct);
                 if (message is null) continue;
 
-                if (rowTimes.TryGetValue(sessionId, out var latestRowTime) && message.LastMs < latestRowTime)
-                {
-                    continue;
-                }
-
-                if (!agents.TryGetValue(sessionId, out var agent))
-                {
-                    agent = new AgentBuilder
-                    {
-                        Id = databasePath + "#" + sessionId,
-                        SessionId = sessionId,
-                        ParentId = session.ParentId,
-                        Project = LiveJson.ProjectName(session.Directory),
-                        LastMs = session.UpdatedMs
-                    };
-                    agents[sessionId] = agent;
-                }
-
+                var agent = GetAgent(sessionId);
+                if (message.LastMs < agent.LastUsageMs) continue;
                 if (!string.IsNullOrWhiteSpace(message.Model)) agent.Model = message.Model;
                 if (agent.Project is null && !string.IsNullOrWhiteSpace(message.Cwd))
                 {
@@ -261,67 +246,37 @@ internal static class ZCodeReader
             }
         }
 
+        // 有时只有子智能体产生用量，仍保留其父会话的名称和关联，缺失的父节点不猜测。
+        foreach (var parent in agents.Values.Select(a => a.ParentId).OfType<string>().Distinct().ToArray())
+        {
+            var id = parent;
+            while (!agents.ContainsKey(id) && sessions.ContainsKey(id))
+            {
+                if (GetAgent(id).ParentId is not { } next) break;
+                id = next;
+            }
+        }
+
         return new ZCodeReadResult(responses, agents.Values.Select(agent => agent.Snapshot()).ToArray(), true, true);
     }
 
     private static Dictionary<string, SessionRow> ReadSessions(SqliteConnection connection,
-        SqliteTransaction transaction, CancellationToken ct)
+        SqliteTransaction transaction, bool hasTitle, CancellationToken ct)
     {
         var result = new Dictionary<string, SessionRow>(StringComparer.Ordinal);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT id,parent_id,directory,time_created,time_updated FROM session";
+        var title = hasTitle ? "CASE WHEN typeof(title)='text' THEN substr(title,1,1024) END" : "NULL";
+        command.CommandText = $"SELECT id,parent_id,directory,time_updated,{title} FROM session";
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             ct.ThrowIfCancellationRequested();
             var id = Text(reader, 0);
             if (string.IsNullOrEmpty(id)) continue;
-            result[id] = new SessionRow(
-                id, Text(reader, 1), Text(reader, 2),
-                ReadTimestamp(reader, 3) ?? 0, ReadTimestamp(reader, 4) ?? 0);
-        }
-
-        return result;
-    }
-
-    private static List<UsageRow> ReadUsageRows(SqliteConnection connection, SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        var result = new List<UsageRow>();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            SELECT u.id,u.session_id,s.parent_id,s.directory,s.time_created,s.time_updated,
-                   u.model_id,u.status,u.started_at,u.completed_at,u.duration_ms,
-                   u.input_tokens,u.output_tokens,u.reasoning_tokens,
-                   u.cache_creation_input_tokens,u.cache_read_input_tokens
-            FROM model_usage u LEFT JOIN session s ON s.id=u.session_id
-            ORDER BY u.started_at,u.id
-            """;
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            ct.ThrowIfCancellationRequested();
-            var id = Text(reader, 0);
-            var sessionId = Text(reader, 1);
-            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(sessionId)) continue;
-
-            var input = Token(reader, 11);
-            var output = Token(reader, 12);
-            var reasoning = Token(reader, 13);
-            var cacheWrite = Token(reader, 14);
-            var cacheRead = Token(reader, 15);
-            var model = Text(reader, 6);
-            if (string.IsNullOrWhiteSpace(model)) model = null;
-            else model = model.Trim();
-            var status = Text(reader, 7)?.Trim() ?? string.Empty;
-            result.Add(new UsageRow(
-                id, sessionId, Text(reader, 2), Text(reader, 3),
-                ReadTimestamp(reader, 4) ?? 0, ReadTimestamp(reader, 5) ?? 0,
-                model, status, ReadTimestamp(reader, 8), ReadTimestamp(reader, 9),
-                ReadNullableInt64(reader, 10), input, Math.Min(input, cacheRead),
-                Math.Min(input, cacheWrite), output, Math.Min(output, reasoning)));
+            var parent = Text(reader, 1);
+            result[id] = new SessionRow(string.IsNullOrWhiteSpace(parent) ? null : parent, Text(reader, 2),
+                ReadTimestamp(reader, 3) ?? 0, LiveSessionTitles.Clean(Text(reader, 4)));
         }
 
         return result;
@@ -488,12 +443,7 @@ internal static class ZCodeReader
         : LiveJson.TryTimestamp(value, out ms) ? Timestamp(ms)
         : null;
 
-    private sealed record SessionRow(string Id, string? ParentId, string? Directory, long CreatedMs, long UpdatedMs);
-
-    private sealed record UsageRow(
-        string Id, string SessionId, string? ParentId, string? Directory, long CreatedMs, long UpdatedMs,
-        string? Model, string Status, long? StartedMs, long? CompletedMs, long? DurationMs,
-        long InputTokens, long CachedInputTokens, long CacheWriteInputTokens, long OutputTokens, long ReasoningTokens);
+    private sealed record SessionRow(string? ParentId, string? Directory, long UpdatedMs, string? Title);
 
     private sealed record MessageState(string? Model, string? Cwd, LiveAgentPhase Phase,
         long? InFlightStartMs, long LastMs);
@@ -502,7 +452,11 @@ internal static class ZCodeReader
     {
         public string Id { get; init; } = "";
         public string SessionId { get; init; } = "";
-        public string? ParentId { get; set; }
+        public string? ParentId { get; init; }
+        public string? Title { get; init; }
+        public long? LatestStartMs { get; set; }
+        public string? LatestId { get; set; }
+        public long LastUsageMs { get; set; }
         public string? Project { get; set; }
         public string? Model { get; set; }
         public LiveAgentPhase Phase { get; set; } = LiveAgentPhase.Idle;
@@ -510,6 +464,7 @@ internal static class ZCodeReader
         public long LastMs { get; set; }
 
         public LiveAgent Snapshot() => new(Id, LiveSources.ZCode, SessionId, Model, Phase,
-            InFlightStartMs, LastMs, Project, ParentId is not null);
+            InFlightStartMs, LastMs, Project, ParentId is not null)
+            { ParentSessionId = ParentId, SessionTitle = Title };
     }
 }

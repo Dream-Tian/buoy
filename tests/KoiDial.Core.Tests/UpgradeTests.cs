@@ -11,6 +11,33 @@ namespace KoiDial.Core.Tests;
 
 public sealed class UpgradeTests
 {
+    [Fact]
+    public void Live_columns_default_to_visible_and_persist_every_combination()
+    {
+        using var home = new LiveTestHome();
+        var store = new CrossSettingsStore(home.Root, new LiveSourceDetector(home.Root, "", [], _ => null));
+        File.WriteAllText(Path.Combine(home.Root, "app-settings.json"), """{"UseDarkTheme":true}""");
+        var initial = store.Load();
+        Assert.True(initial.ShowLiveInputTpm && initial.ShowLiveOutputSpeed
+            && initial.ShowLiveTodayOutput && initial.ShowLiveCacheHitRate);
+        for (var mask = 0; mask < 16; mask++)
+        {
+            store.Save(initial with
+            {
+                ShowLiveInputTpm = (mask & 1) != 0,
+                ShowLiveOutputSpeed = (mask & 2) != 0,
+                ShowLiveTodayOutput = (mask & 4) != 0,
+                ShowLiveCacheHitRate = (mask & 8) != 0
+            });
+            var saved = store.Load();
+            Assert.Equal((mask & 1) != 0, saved.ShowLiveInputTpm);
+            Assert.Equal((mask & 2) != 0, saved.ShowLiveOutputSpeed);
+            Assert.Equal((mask & 4) != 0, saved.ShowLiveTodayOutput);
+            Assert.Equal((mask & 8) != 0, saved.ShowLiveCacheHitRate);
+            Assert.True(saved.UseDarkTheme);
+        }
+    }
+
     [Theory]
     [InlineData("app-settings.json")]
     [InlineData("usage-history.sqlite3")]

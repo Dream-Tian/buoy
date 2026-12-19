@@ -294,6 +294,32 @@ public static class DailyUsageReports
             .ToArray();
     }
 
+    /// <summary>所选设备和来源在这一天输出最多的三个模型。同名模型合并，分母包含榜外模型。</summary>
+    public static IReadOnlyList<(string Model, long OutputTokens, double Share)> TopOutputModels(
+        IReadOnlyList<DailyUsageRow> rows, DateOnly day, string? sourceId = null)
+    {
+        var filter = NormalizeSourceFilter(sourceId);
+        var date = DailyUsageTime.FormatDay(day);
+        var output = new Dictionary<string, long>(StringComparer.Ordinal);
+        long total = 0;
+        foreach (var row in rows)
+        {
+            if (row is not { Requests: > 0, OutputTokens: > 0 } || row.Day != date
+                || (filter is not null && !string.Equals(row.SourceId, filter, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            var model = NormalizeModelName(row.Model);
+            output[model] = output.GetValueOrDefault(model) + row.OutputTokens;
+            total += row.OutputTokens;
+        }
+
+        return output.OrderByDescending(pair => pair.Value)
+            .ThenBy(pair => pair.Key, StringComparer.Ordinal)
+            .Take(3)
+            .Select(pair => (pair.Key, pair.Value, pair.Value / (double)total))
+            .ToArray();
+    }
+
     private sealed class ModelAccumulator
     {
         private long _requests;

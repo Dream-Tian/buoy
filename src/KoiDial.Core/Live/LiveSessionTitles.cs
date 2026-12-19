@@ -139,9 +139,9 @@ internal sealed class LiveSessionTitles(LiveSourceLocations locations)
     private static FileStream Open(string path) =>
         new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
-    private static string? Clean(string? name)
+    internal static string? Clean(string? name)
     {
-        if (name is null) return null;
+        if (string.IsNullOrWhiteSpace(name)) return null;
         var text = string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (text.Length <= 256) return text;
         return text[..(char.IsHighSurrogate(text[255]) ? 255 : 256)] + "…";

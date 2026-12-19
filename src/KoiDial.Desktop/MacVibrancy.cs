@@ -61,12 +61,23 @@ internal static class MacVibrancy
     [DllImport(ObjC)]
     private static extern IntPtr objc_getClass(string name);
 
-    private static readonly Dictionary<IntPtr, IntPtr> EffectViews = [];
+    // 每个窗口持有一个 alloc/init 引用。关闭时原生窗口句柄可能已失效，按托管窗口清理。
+    // Content 为原来的 Avalonia 渲染视图，仅玻璃容器需要在关闭材质时还原它。
+    private readonly record struct Material(IntPtr View, IntPtr Content);
+    private static readonly Dictionary<Window, Material> Materials = [];
 
-    // macOS 26+ 的玻璃容器：nsWindow → (glass, 原来的 Avalonia 渲染视图)。
-    private static readonly Dictionary<IntPtr, GlassView> GlassViews = [];
+    private static void Track(Window window, IntPtr view, IntPtr content = default)
+    {
+        Materials.Add(window, new Material(view, content));
+        window.Closed += ReleaseMaterial;
+    }
 
-    private readonly record struct GlassView(IntPtr Glass, IntPtr Content);
+    private static void ReleaseMaterial(object? sender, EventArgs args)
+    {
+        if (sender is not Window window || !Materials.Remove(window, out var material)) return;
+        window.Closed -= ReleaseMaterial;
+        SendVoid(material.View, sel_registerName("release"));
+    }
 
     /// <summary>
     /// 按窗口尺寸铺一层系统材质，圆角跟外壳保持一致。重复调用不会叠加视图。
@@ -87,7 +98,7 @@ internal static class MacVibrancy
                 return false;
             }
 
-            if (OperatingSystem.IsMacOSVersionAtLeast(26) && ApplyGlass(nsWindow, cornerRadius, interactive))
+            if (OperatingSystem.IsMacOSVersionAtLeast(26) && ApplyGlass(nsWindow, window, cornerRadius, interactive))
             {
                 return true;
             }
@@ -106,7 +117,7 @@ internal static class MacVibrancy
     /// contentView 才会在当前 glass 之上。直接把玻璃视图当兄弟塞进 themeFrame 会让
     /// Auto Layout 把窗口撑大，所以这里改成「玻璃容器 + 原 contentView」的结构。
     /// </summary>
-    private static bool ApplyGlass(IntPtr nsWindow, double cornerRadius, bool interactive)
+    private static bool ApplyGlass(IntPtr nsWindow, Window window, double cornerRadius, bool interactive)
     {
         var content = SendPointer(nsWindow, sel_registerName("contentView"));
         if (content == IntPtr.Zero)
@@ -114,18 +125,19 @@ internal static class MacVibrancy
             return false;
         }
 
-        if (GlassViews.TryGetValue(nsWindow, out var existing))
+        if (Materials.TryGetValue(window, out var existing))
         {
-            if (SendPointer(nsWindow, sel_registerName("contentView")) == existing.Glass
-                && SendPointer(existing.Glass, sel_registerName("contentView")) == existing.Content)
+            if (existing.Content == IntPtr.Zero) return false;
+            if (content == existing.View
+                && SendPointer(existing.View, sel_registerName("contentView")) == existing.Content)
             {
-                UpdateGlass(existing.Glass, cornerRadius, interactive);
+                UpdateGlass(existing.View, cornerRadius, interactive);
                 ForceActiveAppearance(nsWindow);
                 return true;
             }
 
             // 视图层级被外面重置过：丢掉旧记录，下面按当前 contentView 重新装。
-            GlassViews.Remove(nsWindow);
+            ReleaseMaterial(window, EventArgs.Empty);
         }
 
         var glassClass = objc_getClass("NSGlassEffectView");
@@ -140,6 +152,8 @@ internal static class MacVibrancy
             return false;
         }
 
+        // 在挂入渲染视图前先对齐大小，切换材质时不用经历一次从零开始的布局。
+        SendTwoDoubles(glass, sel_registerName("setFrameSize:"), window.ClientSize.Width, window.ClientSize.Height);
         SendInteger(glass, sel_registerName("setStyle:"), GlassStyleClear);
         UpdateGlass(glass, cornerRadius, interactive);
         SendBool(glass, sel_registerName("setClipsToBounds:"), true);
@@ -160,7 +174,7 @@ internal static class MacVibrancy
             SendVoidWithPointer(nsWindow, sel_registerName("setBackgroundColor:"), clear);
         }
 
-        GlassViews[nsWindow] = new GlassView(glass, content);
+        Track(window, glass, content);
         return true;
     }
 
@@ -184,7 +198,13 @@ internal static class MacVibrancy
             return false;
         }
 
-        if (!EffectViews.TryGetValue(nsWindow, out var effect) || effect == IntPtr.Zero)
+        IntPtr effect;
+        if (Materials.TryGetValue(window, out var existing))
+        {
+            if (existing.Content != IntPtr.Zero) return false;
+            effect = existing.View;
+        }
+        else
         {
             effect = CreateEffectView();
             if (effect == IntPtr.Zero)
@@ -195,7 +215,7 @@ internal static class MacVibrancy
             SendInteger(effect, sel_registerName("setAutoresizingMask:"), ResizeWithWindow);
             // NSWindowBelow：垫在 Avalonia 的渲染视图下面。
             SendSubview(host, sel_registerName("addSubview:positioned:relativeTo:"), effect, -1, content);
-            EffectViews[nsWindow] = effect;
+            Track(window, effect);
         }
 
         SendTwoDoubles(effect, sel_registerName("setFrameOrigin:"), 0, 0);
@@ -240,7 +260,7 @@ internal static class MacVibrancy
     /// <summary>关掉材质时把原生材质层摘掉，窗口退回纯色。</summary>
     public static void Remove(Window window)
     {
-        if (!OperatingSystem.IsMacOS())
+        if (!OperatingSystem.IsMacOS() || !Materials.TryGetValue(window, out var material))
         {
             return;
         }
@@ -253,23 +273,36 @@ internal static class MacVibrancy
                 return;
             }
 
-            if (GlassViews.Remove(nsWindow, out var glass))
+            if (material.Content != IntPtr.Zero)
             {
                 // 把 Avalonia 原来的渲染视图放回 window.contentView，玻璃容器随之退场。
-                if (glass.Content != IntPtr.Zero
-                    && SendPointer(nsWindow, sel_registerName("contentView")) == glass.Glass)
+                if (SendPointer(nsWindow, sel_registerName("contentView")) == material.View
+                    && SendPointer(material.View, sel_registerName("contentView")) == material.Content)
                 {
-                    SendVoidWithPointer(nsWindow, sel_registerName("setContentView:"), glass.Content);
+                    // 换父视图期间临时持有渲染视图，避免旧容器仍把它当作自己的 contentView。
+                    SendPointer(material.Content, sel_registerName("retain"));
+                    try
+                    {
+                        SendVoidWithPointer(material.View, sel_registerName("setContentView:"), IntPtr.Zero);
+                        SendVoidWithPointer(nsWindow, sel_registerName("setContentView:"), material.Content);
+                    }
+                    finally
+                    {
+                        SendVoid(material.Content, sel_registerName("release"));
+                    }
                 }
             }
-
-            if (EffectViews.Remove(nsWindow, out var effect) && effect != IntPtr.Zero)
+            else
             {
-                SendVoid(effect, sel_registerName("removeFromSuperview"));
+                SendVoid(material.View, sel_registerName("removeFromSuperview"));
             }
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
+        }
+        finally
+        {
+            ReleaseMaterial(window, EventArgs.Empty);
         }
     }
 

@@ -44,6 +44,81 @@ public sealed class EngineTests
         Assert.InRange(actual, expected - eps, expected + eps);
     }
 
+    [Fact]
+    public void Conversations_combine_related_agents_but_measure_each_response_only_once()
+    {
+        var parent = Agent(phase: LiveAgentPhase.Idle) with { SessionTitle = "同名" };
+        var child = parent with { Id = "child", SessionId = "s2", IsSubagent = true, ParentSessionId = "s1" };
+        var nested = child with { Id = "nested", SessionId = "s3", ParentSessionId = "s2", Phase = LiveAgentPhase.Tools };
+        var other = parent with { Id = "other", SessionId = "s4" };
+        var responses = new[]
+        {
+            Response(start: Now - 12_000, end: Now - 9_000, output: 300, input: 60, cached: 10),
+            Response("r2", Now - 3_000, output: 90, input: 30, cached: 30, agent: "child", session: "s2"),
+            Response("r3", Now - 1_000, output: 90, input: 10, cached: 10, agent: "nested", session: "s3"),
+            Response("r4", Now - 1_000, output: 200, agent: "other", session: "s4"),
+            Response("r2", Now - 3_000, output: 90, agent: "child", session: "s2")
+        };
+        var engine = new LiveSpeedEngine();
+        var frame = engine.Compute(responses, [nested, other, child, parent], Now, Today);
+        var source = frame.Sources[0];
+        Assert.Equal(4, source.Sessions.Count);
+        Assert.Equal(2, source.Conversations.Count);
+        var group = Assert.Single(source.Conversations, row => row.Agent == parent);
+        Assert.Equal(3, group.Members.Count);
+        Assert.All(group.Members, member => Assert.Empty(member.Members));
+        Assert.Equal(3, group.RequestsToday);
+        Assert.Equal(1, group.ToolAgents);
+        Assert.Equal(100, group.InputTokensLastMinute);
+        Assert.Equal(480, group.OutputTokensToday);
+        Close(0.5, group.CacheHitRateToday!.Value);
+        Close(60, group.OutputSpeed);
+        Close(480d / 7, group.AverageToday!.Value);
+        Close(100, group.PeakToday!.Value);
+        Close(480, group.MeasuredOutputBuckets.Sum());
+        Assert.Equal(680, source.Conversations.Sum(row => row.OutputTokensToday));
+        Assert.Equal(680, frame.OutputTokensToday);
+        Assert.Equal(4, frame.RequestsToday);
+
+        // 只改父 ID，不改请求，聚合缓存也要更新，不能污染前一帧。
+        var moved = engine.Compute(responses, [nested, other, child with { ParentSessionId = "s4" }, parent],
+            Now + 1, Today);
+        Assert.Equal(380, moved.Sources[0].Conversations.Single(row => row.Agent == other).OutputTokensToday);
+        Assert.Equal(480, group.OutputTokensToday);
+    }
+
+    [Fact]
+    public void Orphans_ambiguous_parents_and_cycles_do_not_merge_or_hide_agents()
+    {
+        var parent = Agent();
+        var duplicate = parent with { Id = "duplicate" };
+        var a = Agent("a") with { SessionId = "a", ParentSessionId = "b", IsSubagent = true };
+        var b = a with { Id = "b", SessionId = "b", ParentSessionId = "a" };
+        var orphan = a with { Id = "orphan", SessionId = "c", ParentSessionId = "unknown" };
+        var other = parent with { SourceId = "dsh", SessionId = "unknown" };
+        var ambiguous = a with { Id = "ambiguous", SessionId = "d", ParentSessionId = "s1" };
+        var frame = new LiveSpeedEngine().Compute([], [parent, duplicate, a, b, orphan, other, ambiguous], Now, Today);
+        Assert.Equal(7, frame.GeneratingAgents);
+        Assert.Equal(6, frame.Sources[0].Conversations.Count);
+        Assert.Single(frame.Sources[1].Conversations);
+        Assert.All(frame.Sources.SelectMany(s => s.Conversations), row => Assert.Empty(row.Members));
+    }
+
+    [Fact]
+    public void Idle_parent_names_an_active_child_without_adding_a_request_or_borrowing_speed()
+    {
+        var root = Agent(phase: LiveAgentPhase.Idle) with { SessionTitle = "项目检查" };
+        var child = Agent("child", inFlightStart: Now - 1_000) with
+            { SessionId = "s2", ParentSessionId = "s1", IsSubagent = true };
+        var frame = new LiveSpeedEngine().Compute([], [root, child], Now, Today);
+        var group = Assert.Single(frame.Sources[0].Conversations);
+        Assert.Equal("项目检查", group.Agent.SessionTitle);
+        Assert.Equal(child, Assert.Single(group.Members).Agent);
+        Assert.True(group.IsGenerating);
+        Assert.Equal(0, group.RequestsToday);
+        Assert.Equal(0, group.OutputSpeed);
+    }
+
     private static void Close(double? expected, double? actual, double eps = 1e-9)
     {
         Assert.True(expected.HasValue == actual.HasValue, $"nullability differs: {expected} vs {actual}");

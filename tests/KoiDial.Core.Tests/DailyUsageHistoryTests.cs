@@ -736,8 +736,9 @@ public sealed class DailyUsageHistoryTests
         Check("90d", today.AddDays(-89), today, today.AddDays(-179), today.AddDays(-90));
         Check("year", new DateOnly(2026, 1, 1), today, null, null);
         Check("all", new DateOnly(2000, 1, 1), today, null, null);
-        Check("not-a-preset", today.AddDays(-29), today, today.AddDays(-59), today.AddDays(-30));
-        Check(null, today.AddDays(-29), today, today.AddDays(-59), today.AddDays(-30));
+        Assert.Equal("today", DailyUsageRanges.DefaultKey);
+        Check("not-a-preset", today, today, today.AddDays(-1), today.AddDays(-1));
+        Check(null, today, today, today.AddDays(-1), today.AddDays(-1));
     }
 
     private static LiveResponse Response(

@@ -8,11 +8,14 @@ namespace KoiDial.Live;
 // Position 永远停在已提交行的末尾。跨帧的半行只记帧起点和帧内跳过的字节，不落盘文本。
 internal sealed record LogCheckpoint(HistoryFileCursor File, long CreatedTicks, string Fingerprint,
     long Position, int Skip, long LineNumber, string? Parser, LiveAgent? Agent, long MalformedFrames,
-    long MalformedLines);
+    long MalformedLines, bool ParentLinkChecked = false);
 
 internal sealed class LogFileReader
 {
     private const int SampleLength = 1024;
+    // 同一批文件串行读取，复用基础缓冲区。超大压缩帧扩容后的临时数组不跨文件保留。
+    private byte[]? _plainBuffer;
+    private byte[]? _compressedBuffer;
     internal long BytesRead { get; private set; }
     internal long VerificationBytes { get; private set; }
     internal int Rebuilt { get; private set; }
@@ -104,11 +107,13 @@ internal sealed class LogFileReader
         var observations = new List<LiveQuotaObservation>();
         var lines = new LiveLineAccumulator();
 
-        void HandleLine(ReadOnlySpan<byte> line)
+        Action<LiveResponse> emit = response => writer.AddResponse(response, lineEnd, parser.UpsertsResponses);
+        Action<ReadOnlyMemory<byte>> handleLine = HandleLine;
+        void HandleLine(ReadOnlyMemory<byte> line)
         {
             ct.ThrowIfCancellationRequested();
             number++;
-            parser.ApplyLine(line, response => writer.AddResponse(response, lineEnd, parser.UpsertsResponses));
+            parser.ApplyLine(line, emit);
             quota?.Apply(line, observations);
             foreach (var item in observations) writer.AddObservation(item);
             observations.Clear();
@@ -117,7 +122,7 @@ internal sealed class LogFileReader
         stream.Position = position;
         if (!compressed)
         {
-            var buffer = new byte[64 * 1024];
+            var buffer = _plainBuffer ??= new byte[64 * 1024];
             while (stream.Position < file.Length)
             {
                 ct.ThrowIfCancellationRequested();
@@ -132,17 +137,17 @@ internal sealed class LogFileReader
                     var newline = chunk.IndexOf((byte)'\n');
                     if (newline < 0)
                     {
-                        lines.Append(chunk, HandleLine);
+                        lines.Append(chunk, handleLine);
                         break;
                     }
                     offset += newline + 1;
                     position = lineEnd = start + offset;
-                    lines.Append(chunk[..(newline + 1)], HandleLine);
+                    lines.Append(chunk[..(newline + 1)], handleLine);
                 }
             }
             // 兼容没有末尾换行的完整 JSON。半行留给下一次从上个换行重新读取。
             lineEnd = file.Length;
-            if (lines.TryFinishJson(HandleLine)) position = file.Length;
+            if (lines.TryFinishJson(handleLine)) position = file.Length;
         }
         else if (archive)
         {
@@ -153,13 +158,13 @@ internal sealed class LogFileReader
             lineEnd = position = file.Length;
             if (!LiveZstd.TryDecompressWhole(bytes, LiveZstd.MaxWholeFileDecompressedBytes, out var decoded))
                 throw new InvalidDataException("Incomplete Codex archive");
-            lines.Append(decoded, HandleLine);
-            lines.TryFinishJson(HandleLine);
+            lines.Append(decoded, handleLine);
+            lines.TryFinishJson(handleLine);
         }
         else
         {
             // 逐帧处理，从上次完整行所在帧继续。输入块只保留尚未解压的尾帧。
-            var buffer = new byte[128 * 1024];
+            var buffer = _compressedBuffer ??= new byte[128 * 1024];
             int pending = 0;
             var frameStart = position;
             var frameEnd = position;
@@ -180,7 +185,7 @@ internal sealed class LogFileReader
                 {
                     var begin = frameStart == position ? skip : 0;
                     lineEnd = frameEnd;
-                    lines.Append(decoded[begin..], HandleLine);
+                    lines.Append(decoded[begin..], handleLine);
                     if (!lines.HasTail)
                     {
                         position = frameEnd;
@@ -198,7 +203,7 @@ internal sealed class LogFileReader
                 pending -= consumed;
                 if (pending > 0) Buffer.BlockCopy(buffer, consumed, buffer, 0, pending);
             }
-            if (pending == 0 && lines.TryFinishJson(HandleLine))
+            if (pending == 0 && lines.TryFinishJson(handleLine))
                 (position, skip) = (file.Length, 0);
         }
 
@@ -209,6 +214,6 @@ internal sealed class LogFileReader
             throw new IOException("Log changed during indexing");
 
         return new LogCheckpoint(file, createdTicks, fingerprint, position, skip, number,
-            parser.SaveState(), parser.Snapshot(), malformed, parser.MalformedLines);
+            parser.SaveState(), parser.Snapshot(), malformed, parser.MalformedLines, ParentLinkChecked: true);
     }
 }

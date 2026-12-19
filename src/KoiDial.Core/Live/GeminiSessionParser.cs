@@ -144,14 +144,14 @@ internal sealed class GeminiSessionParser : ILiveSessionParser
     public LiveAgent Snapshot() => new(
         _agentId, LiveSources.Gemini, _sessionId, _model, _phase, _inFlightStartMs, _lastLineMs, _project, _isSubagent);
 
-    public void ApplyLine(ReadOnlySpan<byte> line, Action<LiveResponse> emit)
+    public void ApplyLine(ReadOnlyMemory<byte> line, Action<LiveResponse> emit)
     {
-        if (LiveJson.IsBlank(line)) return;
+        if (LiveJson.IsBlank(line.Span)) return;
 
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(line.ToArray(), new JsonDocumentOptions { MaxDepth = 256 });
+            document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 256 });
         }
         catch (JsonException)
         {

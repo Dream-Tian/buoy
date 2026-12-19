@@ -28,9 +28,11 @@ public sealed class LiveSpeedEngine
         if (_snapshot is null || !_snapshot.Matches(responses, nowMs, todayStartMs))
             _snapshot = new Snapshot(responses, nowMs, todayStartMs);
 
+        _snapshot.MapConversations(agents);
         var total = new Meter(nowMs);
         var sources = new Dictionary<string, Meter>();
         var sessions = new Dictionary<string, List<LiveSessionFrame>>();
+        var groups = new Dictionary<LiveSessionKey, (Meter Meter, List<LiveSessionFrame> Members)>();
         var seen = new HashSet<LiveSessionKey>();
         foreach (var agent in agents)
         {
@@ -51,9 +53,13 @@ public sealed class LiveSpeedEngine
                 LiveAgentPhase.Idle, null, last.EndMs, null, false), data);
         }
 
-        var frames = LiveSources.All.Select(id => new LiveSourceFrame(
-            (sources.GetValueOrDefault(id) ?? new Meter(nowMs)).Build(_snapshot.Sources.GetValueOrDefault(id)),
-            id, sessions.GetValueOrDefault(id) ?? [])).ToArray();
+        var frames = LiveSources.All.Select(id =>
+        {
+            var rows = sessions.GetValueOrDefault(id) ?? [];
+            return new LiveSourceFrame(
+                (sources.GetValueOrDefault(id) ?? new Meter(nowMs)).Build(_snapshot.Sources.GetValueOrDefault(id)),
+                id, rows, Conversations(rows));
+        }).ToArray();
         return new LiveSpeedFrame(total.Build(_snapshot.Total), nowMs, todayStartMs, frames);
 
         void AddSession(LiveAgent agent, SessionData? data)
@@ -67,9 +73,38 @@ public sealed class LiveSpeedEngine
                 sessions[id] = [];
             }
 
-            sessions[id].Add(new LiveSessionFrame(meter.Build(data?.Day), agent));
+            var frame = new LiveSessionFrame(meter.Build(data?.Day), agent);
+            sessions[id].Add(frame);
             source.Merge(meter);
             total.Merge(meter);
+            if (_snapshot.Roots.TryGetValue(frame.Key, out var root))
+            {
+                if (!groups.TryGetValue(root.Key, out var group))
+                    groups[root.Key] = group = (new Meter(nowMs), []);
+                group.Meter.Merge(meter);
+                group.Members.Add(frame);
+            }
+        }
+
+        IReadOnlyList<LiveSessionFrame>? Conversations(List<LiveSessionFrame> rows)
+        {
+            if (groups.Count == 0 || rows.Count == 0) return null;
+            var result = new List<LiveSessionFrame>();
+            foreach (var row in rows)
+            {
+                if (!_snapshot.Roots.TryGetValue(row.Key, out var root))
+                {
+                    result.Add(row);
+                    continue;
+                }
+
+                var group = groups[root.Key];
+                if (!ReferenceEquals(group.Members[0], row)) continue;
+                result.Add(group.Members.Count == 1 && row.Key == root.Key ? row :
+                    new LiveSessionFrame(group.Meter.Build(_snapshot.GroupDays.GetValueOrDefault(root.Key)),
+                        root, group.Members));
+            }
+            return result;
         }
     }
 
@@ -83,6 +118,62 @@ public sealed class LiveSpeedEngine
         public LiveMeterFrame Total { get; }
         public Dictionary<string, LiveMeterFrame> Sources { get; }
         public Dictionary<LiveSessionKey, SessionData> Sessions { get; } = new();
+        private LiveAgent[]? _agents;
+        public Dictionary<LiveSessionKey, LiveAgent> Roots { get; } = new();
+        public Dictionary<LiveSessionKey, LiveMeterFrame> GroupDays { get; } = new();
+
+        // 只沿同一来源的明确父 ID 向上查找。项目名、时间相近或同名都不能证明是同一次会话。
+        public void MapConversations(IReadOnlyList<LiveAgent> agents)
+        {
+            if (_agents is not null && _agents.SequenceEqual(agents)) return;
+            _agents = agents.ToArray();
+            Roots.Clear();
+            GroupDays.Clear();
+            if (!agents.Any(a => a.ParentSessionId is { Length: > 0 })) return;
+
+            var byId = new Dictionary<(string Source, string Id), LiveAgent?>();
+            foreach (var agent in agents)
+            {
+                if (agent.SessionId is not { Length: > 0 } id) continue;
+                var source = LiveSources.Normalize(agent.SourceId);
+                var key = (source, id);
+                // 有多个不同文件声称是同一父会话时，避免猜测。
+                var normalized = source == agent.SourceId ? agent : agent with { SourceId = source };
+                if (!byId.TryAdd(key, normalized) && byId[key]?.Key != normalized.Key) byId[key] = null;
+            }
+
+            foreach (var agent in agents)
+            {
+                if (agent.ParentSessionId is not { Length: > 0 }) continue;
+                var source = LiveSources.Normalize(agent.SourceId);
+                LiveAgent? root = agent;
+                var visited = new HashSet<LiveSessionKey>();
+                while (root?.ParentSessionId is { Length: > 0 } parent)
+                {
+                    if (!visited.Add(root.Key)) { root = null; break; }
+                    root = byId.GetValueOrDefault((source, parent));
+                }
+                if (root is null) continue;
+                Roots[agent.Key with { SourceId = source }] = root;
+                Roots[root.Key] = root;
+            }
+
+            // 并发峰值要对合并后的请求时间区间重新求滑窗，不能相加各自峰值或平均各自的命中率。
+            foreach (var group in Roots.GroupBy(pair => pair.Value.Key))
+            {
+                var day = new DayStats();
+                foreach (var (key, _) in group)
+                {
+                    if (!Sessions.TryGetValue(key, out var data)) continue;
+                    foreach (var response in data.Responses)
+                    {
+                        if (response.EndMs < _dayStart) break;
+                        day.Add(response, _dayStart);
+                    }
+                }
+                GroupDays[group.Key] = day.Build();
+            }
+        }
 
         public bool Matches(IReadOnlyList<LiveResponse> responses, long now, long dayStart) =>
             _dayStart == dayStart && now >= _builtAt && now < _nextEnd

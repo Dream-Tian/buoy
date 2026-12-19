@@ -75,6 +75,56 @@ public class OpenCodeReaderTests
         new(home.CodexHome, home.DshHome, userHome: home.Root);
 
     [Fact]
+    public async Task Optional_session_titles_and_parent_ids_are_attached_without_reading_message_text_as_titles()
+    {
+        using var home = new LiveTestHome();
+        var t = home.T0;
+        using (var db = Open(home))
+        {
+            CreateSchema(db);
+            InsertSession(db, "main", "/work/app", t, t);
+            InsertSession(db, "child", "/work/app", t, t, "main");
+            Exec(db, "ALTER TABLE session_v2 ADD COLUMN title TEXT");
+            Exec(db, "UPDATE session_v2 SET title='  Main    task ' WHERE id='main'");
+            InsertMessage(db, "a1", "main", "assistant", 1, t, t + 1000, AssistantData(t, t + 1000, "stop"));
+            InsertMessage(db, "b1", "child", "assistant", 1, t, t + 1000, AssistantData(t, t + 1000, "stop"));
+            InsertMessage(db, "b2", "child", "idle", 2, t, t + 2000, new { title = "secret" });
+        }
+        using var reader = Reader(home);
+        var read = await reader.ReadLiveAsync(home.Now, Only);
+        var frame = new LiveSpeedEngine().Compute(read.Responses, read.Agents, home.Now, home.Day);
+        var group = Assert.Single(frame.Sources.SelectMany(s => s.Conversations));
+        Assert.Equal("Main task", group.Agent.SessionTitle);
+        Assert.Null(group.Members.Single(m => m.Agent.ParentSessionId == "main").Agent.SessionTitle);
+        Assert.Equal(120, group.OutputTokensToday);
+        Assert.DoesNotContain("Main task", JsonSerializer.Serialize(read));
+    }
+
+    [Fact]
+    public async Task Empty_ancestors_are_kept_for_grouping_without_including_unrelated_empty_sessions()
+    {
+        using var home = new LiveTestHome();
+        var t = home.T0;
+        using (var db = Open(home))
+        {
+            CreateSchema(db);
+            InsertSession(db, "root", "/work/app", t, t);
+            InsertSession(db, "mid", "/work/app", t, t, "root");
+            InsertSession(db, "child", "/work/app", t, t, "mid");
+            InsertSession(db, "extra", "/work/app", t, t);
+            InsertMessage(db, "a1", "child", "assistant", 1, t, t + 1000, AssistantData(t, t + 1000, "stop"));
+        }
+        using var reader = Reader(home);
+        var read = await reader.ReadLiveAsync(home.Now, Only);
+        Assert.Equal(3, read.Agents.Count);
+        var frame = new LiveSpeedEngine().Compute(read.Responses, read.Agents, home.Now, home.Day);
+        var group = Assert.Single(frame.Sources.SelectMany(s => s.Conversations));
+        Assert.Equal("root", group.Agent.SessionId);
+        Assert.Equal("child", Assert.Single(group.Members).Agent.SessionId);
+        Assert.Equal(60, group.OutputTokensToday);
+    }
+
+    [Fact]
     public async Task Assistant_row_becomes_a_response_with_cache_and_reasoning_included_in_the_right_fields()
     {
         using var home = new LiveTestHome();

@@ -24,10 +24,10 @@ public partial class HistoryWindow : Window
     private const double ChartRight = 42;
     private const double ChartTop = 16;
     private const double ChartBottom = 24;
-    private const double ChartTooltipWidth = 224;
-    private const double ChartTooltipContentWidth = 204;
+    private const double ChartTooltipWidth = 260;
+    private const double ChartTooltipContentWidth = ChartTooltipWidth - 22;
 
-    private string _rangeKey = "30d";
+    private string _rangeKey = DailyUsageRanges.DefaultKey;
     private string _sourceKey = "all";
     private string _deviceKey = UsageSyncRows.AllDevices;
     private string _chartMetric = "output";
@@ -953,13 +953,14 @@ public partial class HistoryWindow : Window
 
         tipLeft = Math.Clamp(tipLeft, 4, Math.Max(4, _chartWidth - ChartTooltipWidth - 4));
         Canvas.SetLeft(tooltip, tipLeft);
-        Canvas.SetTop(tooltip, Math.Max(4, top + 4));
+        tooltip.Measure(Size.Infinity);
+        Canvas.SetTop(tooltip, Math.Clamp(top + 4, 0, Math.Max(0, _chartHeight - tooltip.DesiredSize.Height - 4)));
         HistoryChartOverlay.Children.Add(tooltip);
     }
 
     private Border CreateChartTooltip(DailyUsageDay day)
     {
-        var content = new StackPanel { Spacing = 4, Width = ChartTooltipContentWidth };
+        var content = new StackPanel { Spacing = _chartHeight < 225 ? 2 : 4, Width = ChartTooltipContentWidth };
         content.Children.Add(new TextBlock
         {
             Text = $"{day.Day:yyyy/MM/dd} · {WeekdayName(day.Day)}",
@@ -988,24 +989,24 @@ public partial class HistoryWindow : Window
             content.Children.Add(CreateTooltipRow("费用（API 等值）",
                 FormatCost(day.Totals.CostMicroUsd, day.Totals.PricedRequests, day.Totals.UnpricedRequests)));
 
-            var activeSources = _chartSourceIds
-                .Where(sourceId => SourceTotals(day, sourceId).Requests > 0)
-                .ToList();
-            if (_sourceKey == "all" && activeSources.Count > 1)
+            if (_chartMetric == "output" && day.Totals.OutputTokens > 0)
             {
-                content.Children.Add(CreateTooltipDivider());
-                content.Children.Add(new TextBlock
+                var models = DailyUsageReports.TopOutputModels(_allRows, day.Day, SourceFilter);
+                AddSection(models.Count == 3 ? "模型输出占比 · 前三" : "模型输出占比");
+                foreach (var (model, tokens, share) in models)
                 {
-                    Text = _chartMetric == "cost" ? "各来源费用" : "各来源输出",
-                    FontSize = 9,
-                    Foreground = Brush("AppMutedBrush")
-                });
+                    var percent = share < 0.001 ? "<0.1%" : $"{share * 100:0.#}%";
+                    content.Children.Add(CreateTooltipRow(model, FormatCount(tokens), share: percent));
+                }
+            }
+            else if (_chartMetric == "cost" && _sourceKey == "all" && day.Sources.Count > 1)
+            {
+                var activeSources = _chartSourceIds.Where(id => SourceTotals(day, id).Requests > 0).ToList();
+                AddSection("各来源费用");
                 foreach (var sourceId in activeSources.Take(4))
                 {
                     var totals = SourceTotals(day, sourceId);
-                    var value = _chartMetric == "cost"
-                        ? FormatCost(totals.CostMicroUsd, totals.PricedRequests, totals.UnpricedRequests)
-                        : FormatCount(totals.OutputTokens);
+                    var value = FormatCost(totals.CostMicroUsd, totals.PricedRequests, totals.UnpricedRequests);
                     content.Children.Add(CreateTooltipRow(LiveSources.DisplayName(sourceId), value,
                         Brush(LiveSources.BrushKey(sourceId))));
                 }
@@ -1032,6 +1033,12 @@ public partial class HistoryWindow : Window
             CornerRadius = new CornerRadius(8),
             Child = content
         };
+
+        void AddSection(string title)
+        {
+            content.Children.Add(CreateTooltipDivider());
+            content.Children.Add(new TextBlock { Text = title, FontSize = 9, Foreground = Brush("AppMutedBrush") });
+        }
     }
 
     private Border CreateTooltipDivider() => new()
@@ -1041,14 +1048,13 @@ public partial class HistoryWindow : Window
         Margin = new Thickness(0, 2, 0, 2)
     };
 
-    private Grid CreateTooltipRow(string label, string value, IBrush? dotBrush = null)
+    private Grid CreateTooltipRow(string label, string value, IBrush? dotBrush = null, string? share = null)
     {
         var grid = new Grid
         {
             Width = ChartTooltipContentWidth,
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
+            ColumnDefinitions = new ColumnDefinitions(share is null ? "Auto,*,Auto" : "Auto,*,Auto,44")
         };
-        var labelColumn = 0;
         if (dotBrush is not null)
         {
             grid.Children.Add(new Ellipse
@@ -1059,17 +1065,18 @@ public partial class HistoryWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 5, 0)
             });
-            labelColumn = 1;
         }
 
         var labelBlock = new TextBlock
         {
             Text = label,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 6, 0),
             FontSize = 10,
             Foreground = Brush("AppMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(labelBlock, labelColumn);
+        Grid.SetColumn(labelBlock, 1);
         grid.Children.Add(labelBlock);
         var valueBlock = new TextBlock
         {
@@ -1081,6 +1088,16 @@ public partial class HistoryWindow : Window
         };
         Grid.SetColumn(valueBlock, 2);
         grid.Children.Add(valueBlock);
+        if (share is not null)
+        {
+            var percentage = new TextBlock
+            {
+                Text = share, FontSize = 10, Foreground = Brush("AppTextBrush"),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(percentage, 3);
+            grid.Children.Add(percentage);
+        }
         return grid;
     }
 

@@ -13,7 +13,6 @@ public partial class TrayMenuWindow : Window
     {
         InitializeComponent();
         Opened += (_, _) => App.ApplyWindowVibrancy(this, 9);
-        Closed += (_, _) => MacVibrancy.Remove(this);
         Deactivated += (_, _) => Close();
         KeyDown += (_, args) =>
         {

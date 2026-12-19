@@ -33,7 +33,11 @@ public sealed record CrossAppSettings(
     IReadOnlyList<string>? DetectedLiveSources = null,
     string? UsageSyncFolder = null,
     bool UsageSyncEnabled = false,
-    string? DeviceName = null)
+    string? DeviceName = null,
+    bool ShowLiveInputTpm = true,
+    bool ShowLiveOutputSpeed = true,
+    bool ShowLiveTodayOutput = true,
+    bool ShowLiveCacheHitRate = true)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -259,6 +263,10 @@ public sealed class CrossSettingsStore
             ModelFilter = NormalizeModels(settings.ModelFilter)?.ToArray(),
             VibrancyEnabled = settings.VibrancyEnabled,
             GlassInteractionEnabled = settings.GlassInteractionEnabled,
+            ShowLiveInputTpm = settings.ShowLiveInputTpm,
+            ShowLiveOutputSpeed = settings.ShowLiveOutputSpeed,
+            ShowLiveTodayOutput = settings.ShowLiveTodayOutput,
+            ShowLiveCacheHitRate = settings.ShowLiveCacheHitRate,
             WindowCorner = NormalizeWindowCorner(settings.WindowCorner),
             WindowCornerRadius = settings.NormalizedCornerRadius,
             WindowOpacity = settings.NormalizedOpacity,
@@ -348,7 +356,11 @@ public sealed class CrossSettingsStore
         null,
         string.IsNullOrWhiteSpace(stored.UsageSyncFolder) ? null : stored.UsageSyncFolder.Trim(),
         stored.UsageSyncEnabled,
-        string.IsNullOrWhiteSpace(stored.DeviceName) ? null : stored.DeviceName.Trim());
+        string.IsNullOrWhiteSpace(stored.DeviceName) ? null : stored.DeviceName.Trim(),
+        stored.ShowLiveInputTpm,
+        stored.ShowLiveOutputSpeed,
+        stored.ShowLiveTodayOutput,
+        stored.ShowLiveCacheHitRate);
 
     private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
     {
@@ -411,6 +423,11 @@ public sealed class CrossSettingsStore
         public bool VibrancyEnabled { get; set; } = true;
 
         public bool GlassInteractionEnabled { get; set; } = true;
+
+        public bool ShowLiveInputTpm { get; set; } = true;
+        public bool ShowLiveOutputSpeed { get; set; } = true;
+        public bool ShowLiveTodayOutput { get; set; } = true;
+        public bool ShowLiveCacheHitRate { get; set; } = true;
 
         public string? WindowCorner { get; set; }
 

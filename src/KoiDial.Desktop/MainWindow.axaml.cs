@@ -61,6 +61,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApplyLiveColumns();
+        App.ThemeApplied += RenderNow;
+        Closed += (_, _) => App.ThemeApplied -= RenderNow;
         FullScale.ScaleChanged += (_, _) => RefreshVibrancy();
         // WindowOpenedEvent 在原生 Show 之前触发；延后一拍补回可缩放样式，
         // 否则 Avalonia 的 Show → UpdateAppearance 会把它清掉。
@@ -1108,19 +1111,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!App.Settings.HasEnabledLiveSource)
-        {
-            if (_liveFrame is not null || _liveRead is not null || _liveError is not null)
-            {
-                _liveFrame = null;
-                _liveRead = null;
-                _liveError = null;
-                RenderNow();
-            }
-
-            return;
-        }
-
         await RefreshLiveAsync();
     }
 
@@ -1138,6 +1128,8 @@ public partial class MainWindow : Window
         var settings = App.Settings;
         if (!settings.HasEnabledLiveSource)
         {
+            if (_liveFrame is null && _liveRead is null && _liveError is null) return;
+            _liveEngine.Reset();
             _liveFrame = null;
             _liveRead = null;
             _liveError = null;
@@ -1152,10 +1144,20 @@ public partial class MainWindow : Window
             var result = await App.HistoryReader.ReadLiveAsync(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sources);
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var todayStartMs = LiveTime.LocalDayStartMs(nowMs);
+            // 仍然每半秒检查日志。五分钟曲线清空后，没新数据、改名或跨日就不用重建整张表。
+            if (_liveFrame is { } previous && _liveRead is { } prior
+                && previous.TodayStartMs == todayStartMs && previous.NowMs <= nowMs
+                && ReferenceEquals(prior.Responses, result.Responses) && ReferenceEquals(prior.Sources, result.Sources)
+                && (result.Responses.Count == 0 || result.Responses[^1].EndMs <= previous.BucketStartMs)
+                && prior.Agents.SequenceEqual(result.Agents) && !result.Agents.Any(a => a.IsActive(previous.NowMs))
+                && sources.SequenceEqual(App.Settings.EnabledLiveSources)) return;
+
             var frame = await Task.Run(() =>
                 _liveEngine.Compute(result.Responses, result.Agents, nowMs, todayStartMs));
             // 读取期间用户可能关掉了某个来源，不能用旧范围的总数配新范围的列表。
             var current = sources.SequenceEqual(App.Settings.EnabledLiveSources);
+            if (!current) _liveEngine.Reset();
+            if (_liveFrame?.TodayStartMs != todayStartMs) _expandedSessions.Clear();
             _liveRead = current ? result : null;
             _liveFrame = current ? frame : null;
             _liveError = null;
@@ -1163,6 +1165,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            _liveEngine.Reset();
             _liveFrame = null;
             _liveRead = null;
             _liveError = exception.Message;

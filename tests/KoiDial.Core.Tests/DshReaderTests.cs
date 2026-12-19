@@ -136,6 +136,7 @@ public sealed class DshReaderTests
 
         var agent = Assert.Single(result.Agents);
         Assert.True(agent.IsSubagent);
+        Assert.Equal("parent-session", agent.ParentSessionId);
         Assert.Equal("snap-project", agent.Project);
         Assert.Equal(LiveAgentPhase.Tools, agent.Phase);
     }

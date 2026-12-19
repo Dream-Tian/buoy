@@ -128,9 +128,8 @@ internal static class Program
         var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .WithInterFont()
-            // 窗口只有 560×392，默认那套 GPU 纹理缓存上限对这个尺寸太奢侈了。
-            // 卡住以后 Skia 会自己回收旧的图集，不至于把几百 MB 显存/内存一直攥着。
-            .With(new SkiaOptions { MaxGpuResourceSizeBytes = 64L * 1024 * 1024 })
+            // 限制窗口关闭后仍可能留在 Skia 中的纹理缓存，保留硬件加速。
+            .With(new SkiaOptions { MaxGpuResourceSizeBytes = 16L * 1024 * 1024 })
             .LogToTrace()
             // 平台初始化完成后再挂 UI 线程的异常处理器，见 InstallUiCrashLog。
             .AfterSetup(_ => InstallUiCrashLog());

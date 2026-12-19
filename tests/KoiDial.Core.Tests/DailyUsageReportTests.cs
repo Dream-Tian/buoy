@@ -8,6 +8,30 @@ public sealed class DailyUsageReportTests
     private static readonly DateOnly CsvFrom = new(2026, 12, 1);
     private static readonly DateOnly CsvTo = new(2026, 12, 4);
 
+    [Fact]
+    public void Top_output_models_merge_sources_and_include_the_rest_in_the_denominator()
+    {
+        DailyUsageRow[] rows =
+        [
+            Row("2026-12-01", "codex", "a", requests: 2, input: 1000, output: 10),
+            Row("2026-12-01", "codex", " b ", requests: 1, output: 15),
+            Row("2026-12-01", "dsh", "b", requests: 1, output: 35),
+            Row("2026-12-01", "dsh", "d", requests: 1, output: 20),
+            Row("2026-12-01", "dsh", "c", requests: 1, output: 20),
+            Row("2026-12-01", "dsh", "invalid", requests: 0, output: 200),
+            Row("2026-12-02", "codex", "other day", requests: 1, output: 200),
+            Row("2026-12-03", "codex", "empty", requests: 1, output: 0),
+            Row("2026-12-04", "dsh", "", requests: 1, output: 12)
+        ];
+
+        Assert.Equal(new[] { ("b", 50L, 0.5), ("c", 20L, 0.2), ("d", 20L, 0.2) },
+            DailyUsageReports.TopOutputModels(rows, CsvFrom, "all"));
+        Assert.Equal(new[] { ("b", 15L, 0.6), ("a", 10L, 0.4) },
+            DailyUsageReports.TopOutputModels(rows, CsvFrom, " CODEX "));
+        Assert.Empty(DailyUsageReports.TopOutputModels(rows, CsvFrom.AddDays(2)));
+        Assert.Equal(("未标注模型", 12L, 1d), Assert.Single(DailyUsageReports.TopOutputModels(rows, CsvTo)));
+    }
+
     // ------------------------------------------------------------------
     // DailyUsageReports.Build
     // ------------------------------------------------------------------

@@ -60,6 +60,10 @@ public partial class SettingsWindow : Window
         var settings = App.Settings;
         ShellBorder.CornerRadius = new CornerRadius(settings.NormalizedCornerRadius);
         BuildLiveSourceRows();
+        LiveInputTpmBox.IsChecked = settings.ShowLiveInputTpm;
+        LiveOutputSpeedBox.IsChecked = settings.ShowLiveOutputSpeed;
+        LiveTodayOutputBox.IsChecked = settings.ShowLiveTodayOutput;
+        LiveCacheHitRateBox.IsChecked = settings.ShowLiveCacheHitRate;
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
         KeepOnTopBox.IsChecked = settings.KeepWindowOnTop;
         MiniModeBox.IsChecked = settings.MiniMode;
@@ -450,6 +454,19 @@ public partial class SettingsWindow : Window
         }
 
         return path;
+    }
+
+    private void LiveColumnBox_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        Save(App.Settings with
+        {
+            ShowLiveInputTpm = LiveInputTpmBox.IsChecked == true,
+            ShowLiveOutputSpeed = LiveOutputSpeedBox.IsChecked == true,
+            ShowLiveTodayOutput = LiveTodayOutputBox.IsChecked == true,
+            ShowLiveCacheHitRate = LiveCacheHitRateBox.IsChecked == true
+        });
+        _mainWindow?.ApplyLiveColumns();
     }
 
     private void LiveSourceBox_Click(object? sender, RoutedEventArgs e)

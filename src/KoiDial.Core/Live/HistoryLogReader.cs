@@ -191,8 +191,13 @@ public sealed class HistoryLogReader : IDisposable
             ct.ThrowIfCancellationRequested();
             var file = item.Cursor;
             known.TryGetValue(file.Path, out var state);
-            if (rebuild || state?.File != file || state.CreatedTicks != item.CreatedTicks)
-                state = Index.IndexFile(file, item.CreatedTicks, rebuild ? null : state, reader, ct);
+            // 旧断点只有子会话标记。只补读进入实时范围或仍在追加的子会话，避免升级时重扫历史。
+            if (rebuild || (state is { ParentLinkChecked: false, Agent.IsSubagent: true }
+                && file.SourceId is LiveSources.Codex or LiveSources.Dsh
+                && (sinceTicks != 0 || state.File != file)))
+                state = null;
+            if (state?.File != file || state.CreatedTicks != item.CreatedTicks)
+                state = Index.IndexFile(file, item.CreatedTicks, state, reader, ct);
             if (state != null) states.Add(state);
         }
 
@@ -455,8 +460,9 @@ public sealed class HistoryLogReader : IDisposable
             responses.Count(r => r.SourceId == id), agents.Count(a => a.SourceId == id),
             batch.States.Where(s => s.File.SourceId == id).Sum(s => s.MalformedFrames + s.MalformedLines))).ToArray();
         var result = new LiveReadResult(responses, agents, status);
-        var expires = batch.Files.Length == 0 ? long.MaxValue :
-            new DateTimeOffset(batch.Files[0].MtimeTicks, TimeSpan.Zero).ToUnixTimeMilliseconds() + window + 1;
+        // 两天的发现窗口只适用于按修改时间筛选的日志。数据库签名单独检查，旧库也可复用快照。
+        var expires = batch.States.Length == 0 ? long.MaxValue :
+            new DateTimeOffset(batch.States[0].File.MtimeTicks, TimeSpan.Zero).ToUnixTimeMilliseconds() + window + 1;
         if (batch.Candidates == batch.Files.Length)
         {
             // OpenCode / ZCode 没有目录监听：把 DB / WAL 的签名也放进缓存条件，变了就重读。

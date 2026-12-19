@@ -60,6 +60,7 @@ public sealed record LiveAgent(
     string Id, string SourceId, string? SessionId, string? Model, LiveAgentPhase Phase,
     long? InFlightStartMs, long? LastLineMs, string? Project, bool IsSubagent) {
     public string? SessionTitle { get; init; } // 仅用于本机实时显示，不序列化
+    public string? ParentSessionId { get; init; } // 日志或数据库明确提供的父会话 ID
     public const long StaleMs = 300_000;
     public bool IsActive(long nowMs);                 // Phase != Idle && now-last <= 300s
     public LiveAgentPhase EffectivePhase(long nowMs); // 过期阶段显示为 Idle
@@ -79,8 +80,8 @@ public sealed class LiveSpeedEngine {
 | 层级 | 类型 | 附加字段 |
 | --- | --- | --- |
 | 总览 | `LiveSpeedFrame` | `NowMs`、`TodayStartMs`、`Sources` |
-| 来源 | `LiveSourceFrame` | `SourceId`、`Sessions` |
-| 会话 | `LiveSessionFrame` | `Agent`、`Key`（来源、文件身份、会话 ID） |
+| 来源 | `LiveSourceFrame` | `SourceId`、`Sessions`（逐智能体）、`Conversations`（主会话合计） |
+| 会话 | `LiveSessionFrame` | `Agent`、`Key`（来源、文件身份、会话 ID）、`Members`（聚合行明细） |
 
 - `LiveSources.All` 是固定来源顺序：`codex`, `dsh`, `claude`, `gemini`, `opencode`, `kimi`, `grok`, `pi`, `omp`, `codebuddy`, `qoder`, `commandcode`, `workbuddy`, `workbuddy-ai`, `antigravity`, `zcode`。
   `LiveSourceInfo`（`LiveSources.Catalog`）带显示名、固定画刷键和设置页的目录提示。没有数据的来源也要给零值，
@@ -104,7 +105,8 @@ public sealed class LiveSpeedEngine {
 - `CachedInputTokensToday` 是 `InputTokensToday` 中命中缓存读取的部分，聚合时不超过同范围的输入总量；
   `CacheHitRateToday = CachedInputTokensToday / InputTokensToday`，今日尚无输入时为 `null`。
 - `AgentId` 是 Reader 内部会话文件身份（完整路径），只用于关联，不要显示。
-- `SessionTitle` 按来源和会话 ID 匹配。Codex 使用 `session_index.jsonl` 中最后一条有效的 `thread_name`，DSH 使用 `storages/session_projcache/sessions/<id>.json` 中的 `record.rows.title.val`。标题在读取日志后单独补充，改名不影响统计或选中状态。标题缺失或缓存损坏时，界面退回项目名。
+- `SessionTitle` 按来源和会话 ID 匹配。Codex 使用 `session_index.jsonl` 中最后一条有效的 `thread_name`，DSH 使用 `storages/session_projcache/sessions/<id>.json` 中的 `record.rows.title.val`。ZCode 和 OpenCode 分别使用 `session.title` 和 `session_v2.title`。标题缺失或缓存损坏时，界面退回项目名。标题不会序列化，改名不影响统计或选中状态。
+- 父会话 ID 来自 Codex 的 `source.subagent.thread_spawn.parent_thread_id`、DSH 的 `parentSession` 或 ZCode 与 OpenCode 的 `parent_id`。仅在同一来源内沿父 ID 追溯，遇到缺失、歧义或循环时单独显示。主会话合计包含子智能体的用量和实时速度，命中率、均速、峰值根据去重后的请求重算。总览和来源只累加原始智能体。
 - `FirstContentMs` 是首个输出行 / 首 token 的时间；Codex、Claude、CodeBuddy 与 WorkBuddy（新版 attempts）等会填，DSH、Gemini 等不记录所以为 `null`。
 
 ## 测量规则（Agent Speed METRICS 的 KoiDial 子集）
@@ -166,7 +168,8 @@ public sealed class LiveSpeedEngine {
 - 文件变化后校验创建时间以及原文件头尾各至多 1 KiB 的摘要。
   对正常追加的 JSONL 只解析新增字节，半行从上个完整行末尾重读。
   DSH zstd 从未完成帧或跨帧行起点继续，Codex 压缩归档发生变化时整份解压。
-  截断、同长度但修改时间变化或校验失败只重建相应文件。
+  截断、同长度但修改时间变化或校验失败只重建相应文件。旧版 Codex 和 DSH 子会话断点首次进入实时范围或继续写入时，补读一次父会话 ID。
+- 同批日志复用基础输入缓冲区。解析器同步消费行内存，回调结束后不保留 JSON 文档或字节切片。
 - 首次发现按修改时间和路径排序。相同请求只选最早入库的可用副本。
   磁盘索引返回的 `LiveResponse.Key` 是请求键摘要。解析状态不含对话正文和半行文本。
 - `LastRead` 区分日志内容字节、验证字节、重建文件数、续读文件数及目录扫描次数。

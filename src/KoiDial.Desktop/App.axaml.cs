@@ -471,7 +471,7 @@ public partial class App : Application
     public static NativeMenu BuildWindowMenu(Window owner)
     {
         var menu = new NativeMenu();
-        void Populate()
+        void Populate(object? sender, EventArgs args)
         {
             menu.Items.Clear();
             if (OperatingSystem.IsMacOS())
@@ -486,8 +486,14 @@ public partial class App : Application
             menu.Add(windowMenu);
         }
 
-        menu.NeedsUpdate += (_, _) => Populate();
-        Populate();
+        // macOS 的原生菜单可能比窗口活得久。主动解除回调和菜单项对窗口及焦点控件的引用。
+        owner.Closed += (_, _) =>
+        {
+            menu.NeedsUpdate -= Populate;
+            menu.Items.Clear();
+        };
+        menu.NeedsUpdate += Populate;
+        Populate(null, EventArgs.Empty);
         return menu;
     }
 
@@ -1195,6 +1201,18 @@ public partial class App : Application
         if (!Settings.VibrancyEnabled || !OperatingSystem.IsMacOS())
         {
             MacVibrancy.Remove(window);
+            return;
+        }
+
+        // 窗口刚创建或还在屏幕外时，客户端区域可能是 0×0。等首次布局完成再换原生视图，
+        // 避免 AppKit 同时处理零尺寸玻璃视图和窗口最小尺寸约束。
+        if (window.ClientSize is not { Width: > 0, Height: > 0 })
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (window.IsVisible && window.ClientSize is { Width: > 0, Height: > 0 })
+                    ApplyWindowVibrancy(window, cornerRadius);
+            }, DispatcherPriority.Loaded);
             return;
         }
 

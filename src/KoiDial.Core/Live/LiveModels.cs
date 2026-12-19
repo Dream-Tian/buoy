@@ -50,6 +50,10 @@ public sealed record LiveAgent(
     [System.Text.Json.Serialization.JsonIgnore]
     public string? SessionTitle { get; init; }
 
+    /// <summary>来源明确记录的父会话 ID。没有可靠关系时保留为独立会话。</summary>
+    public string? ParentSessionId { get; init; }
+    internal LiveSessionKey Key => new(SourceId, Id, SessionId);
+
     /// <summary>超过 300 秒没有任何新行的阶段视为空闲（与 Agent Speed METRICS 6.7 一致）。</summary>
     public const long StaleMs = 300_000;
 
@@ -233,18 +237,25 @@ public sealed record LiveSpeedFrame : LiveMeterFrame
 public sealed record LiveSourceFrame : LiveMeterFrame
 {
     public string SourceId { get; }
+    /// <summary>每个智能体一条，保持原有的平铺查询口径。</summary>
     public IReadOnlyList<LiveSessionFrame> Sessions { get; }
+    /// <summary>按主会话聚合，未关联的会话单独列出。每个智能体只计入一行。</summary>
+    public IReadOnlyList<LiveSessionFrame> Conversations { get; }
 
     internal LiveSourceFrame(LiveMeterFrame meter, string sourceId,
-        IReadOnlyList<LiveSessionFrame> sessions) : base(meter) =>
-        (SourceId, Sessions) = (sourceId, sessions);
+        IReadOnlyList<LiveSessionFrame> sessions, IReadOnlyList<LiveSessionFrame>? conversations) : base(meter) =>
+        (SourceId, Sessions, Conversations) = (sourceId, sessions, conversations ?? sessions);
 }
 
 public sealed record LiveSessionFrame : LiveMeterFrame
 {
     public LiveAgent Agent { get; }
-    internal LiveSessionFrame(LiveMeterFrame meter, LiveAgent agent) : base(meter) => Agent = agent;
-    public LiveSessionKey Key => new(Agent.SourceId, Agent.Id, Agent.SessionId);
+    /// <summary>聚合行中的原始智能体，含主智能体本身。单独的会话没有成员。</summary>
+    public IReadOnlyList<LiveSessionFrame> Members { get; }
+    internal LiveSessionFrame(LiveMeterFrame meter, LiveAgent agent,
+        IReadOnlyList<LiveSessionFrame>? members = null) : base(meter) =>
+        (Agent, Members) = (agent, members ?? []);
+    public LiveSessionKey Key => Agent.Key;
 }
 
 /// <summary>同一日志文件中的不同会话、主会话和子会话各自独立。内部标识不得直接用于展示。</summary>

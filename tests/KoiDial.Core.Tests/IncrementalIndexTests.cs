@@ -20,6 +20,49 @@ public sealed class IncrementalIndexTests : IDisposable
     public void Dispose() => _home.Dispose();
 
     [Fact]
+    public async Task Old_subagent_checkpoints_recover_parent_links_once_without_rebuilding_the_parent()
+    {
+        _home.WriteCodex("sessions/main.jsonl", [LiveTestHome.CodexMeta(T, "thread"), Usage("parent", 25)]);
+        _home.WriteCodex("sessions/child.jsonl", [
+            LiveTestHome.CodexEnvelope(T, "session_meta", new()
+            {
+                ["id"] = "child",
+                ["source"] = new { subagent = new { thread_spawn = new { parent_thread_id = "thread" } } }
+            }),
+            LiveTestHome.CodexModernUsage(T + 2000, "child-key", "child", "model", 10, 40)]);
+        _home.WriteCodex("sessions/unknown.jsonl",
+            [LiveTestHome.CodexMeta(T, "unknown", threadSource: "subagent")]);
+        using (var first = Reader()) await History(first).RefreshAsync(true, false, 0);
+        using (var db = new SqliteConnection($"Data Source={Path.ChangeExtension(Store, ".sqlite3")};Pooling=False"))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                UPDATE files SET checkpoint = json_remove(
+                    json_set(checkpoint, '$.Parser', json_remove(json_extract(checkpoint,'$.Parser'),
+                        '$.ParentSessionId') || ''), '$.Agent.ParentSessionId', '$.ParentLinkChecked')
+                """;
+            Assert.Equal(3, command.ExecuteNonQuery());
+        }
+        using (var reader = Reader())
+        {
+            var history = History(reader);
+            await history.RefreshAsync(true, false, 0);
+            Assert.Equal(0, reader.LastRead.RebuiltFiles);
+            var read = await reader.ReadLiveAsync(_home.Now, true, false);
+            Assert.Equal(2, reader.LastRead.RebuiltFiles);
+            Assert.Equal("thread", read.Agents.Single(a => a.SessionId == "child").ParentSessionId);
+            Assert.True(read.Agents.Single(a => a.SessionId == "unknown").IsSubagent);
+            Assert.Equal(65, read.Responses.Sum(r => r.OutputTokens));
+        }
+        using var restarted = Reader();
+        History(restarted);
+        var again = await restarted.ReadLiveAsync(_home.Now, true, false);
+        Assert.Equal(0, restarted.LastRead.RebuiltFiles);
+        Assert.Equal("thread", again.Agents.Single(a => a.SessionId == "child").ParentSessionId);
+    }
+
+    [Fact]
     public async Task Restart_reuses_unmodified_files_and_only_reads_appended_bytes_across_views()
     {
         var path = _home.WriteCodex("sessions/a.jsonl", [

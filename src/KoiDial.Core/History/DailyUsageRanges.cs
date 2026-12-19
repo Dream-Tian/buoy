@@ -17,13 +17,14 @@ public readonly record struct DailyUsageRange(
 /// </summary>
 public static class DailyUsageRanges
 {
-    public const string DefaultKey = "30d";
+    public const string DefaultKey = "today";
 
     public static DailyUsageRange Resolve(string? rangeKey, DateOnly today)
     {
         switch (rangeKey)
         {
             case "today":
+            default:
                 return new DailyUsageRange(today, today, today.AddDays(-1), today.AddDays(-1));
             case "yesterday":
                 return new DailyUsageRange(today.AddDays(-1), today.AddDays(-1), today.AddDays(-2), today.AddDays(-2));
@@ -37,8 +38,6 @@ public static class DailyUsageRanges
                 return new DailyUsageRange(new DateOnly(today.Year, 1, 1), today, null, null);
             case "all":
                 return new DailyUsageRange(new DateOnly(2000, 1, 1), today, null, null);
-            default:
-                return new DailyUsageRange(today.AddDays(-29), today, today.AddDays(-59), today.AddDays(-30));
         }
     }
 }

@@ -100,16 +100,19 @@ internal static class OpenCodeReader
         return Convert.ToInt64(command.ExecuteScalar()) == 2;
     }
 
-    private sealed record SessionInfo(string Id, string? ParentId, string? Directory, long CreatedMs, long UpdatedMs);
+    private sealed record SessionInfo(string Id, string? ParentId, string? Directory, long CreatedMs, string? Title);
 
-    private sealed record Row(string Id, string? Type, long Seq, long TimeUpdated, long TimeCreated, string? Data);
+    private readonly record struct Row(string Id, string? Type, long TimeUpdated, long TimeCreated, string Data);
 
     private static OpenCodeReadResult ReadFrom(SqliteConnection connection, string databasePath)
     {
         var sessions = new Dictionary<string, SessionInfo>(StringComparer.Ordinal);
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT id, parent_id, directory, time_created, time_updated FROM session_v2";
+            command.CommandText = "SELECT count(*) FROM pragma_table_info('session_v2') WHERE name='title' COLLATE NOCASE";
+            var title = Convert.ToInt64(command.ExecuteScalar()) > 0
+                ? "CASE WHEN typeof(title)='text' THEN substr(title,1,1024) END" : "NULL";
+            command.CommandText = $"SELECT id, parent_id, directory, time_created, {title} FROM session_v2";
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -117,50 +120,55 @@ internal static class OpenCodeReader
                 string? parent = reader.IsDBNull(1) ? null : reader.GetString(1);
                 string? directory = reader.IsDBNull(2) ? null : reader.GetString(2);
                 sessions[reader.GetString(0)] = new SessionInfo(
-                    reader.GetString(0), parent, directory,
+                    reader.GetString(0), string.IsNullOrWhiteSpace(parent) ? null : parent, directory,
                     reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
-                    reader.IsDBNull(4) ? 0 : reader.GetInt64(4));
-            }
-        }
-
-        var rowsBySession = new Dictionary<string, List<Row>>(StringComparer.Ordinal);
-        using (var command = connection.CreateCommand())
-        {
-            command.CommandText =
-                "SELECT id, session_id, type, seq, time_updated, time_created, data FROM session_message ORDER BY session_id, seq";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(6)) continue;
-                var sessionId = reader.GetString(1);
-                if (!sessions.ContainsKey(sessionId)) continue;
-                if (!rowsBySession.TryGetValue(sessionId, out var list))
-                {
-                    rowsBySession[sessionId] = list = new List<Row>();
-                }
-
-                list.Add(new Row(
-                    reader.GetString(0),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
-                    reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
-                    reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
-                    reader.GetString(6)));
+                    reader.IsDBNull(4) ? null : LiveSessionTitles.Clean(reader.GetString(4)));
             }
         }
 
         var responses = new List<LiveResponse>();
         var agents = new List<LiveAgent>();
-        foreach (var session in sessions.Values)
+        using (var command = connection.CreateCommand())
         {
-            if (!rowsBySession.TryGetValue(session.Id, out var rows) || rows.Count == 0) continue;
-            Replay(session, rows, databasePath, responses, agents);
+            command.CommandText = """
+                SELECT id,session_id,type,time_updated,time_created,data FROM session_message
+                WHERE id IS NOT NULL AND session_id IS NOT NULL AND data IS NOT NULL
+                ORDER BY session_id,seq
+                """;
+            using var reader = command.ExecuteReader();
+            // 按会话逐行重放，用完即释放消息，避免同时保留所有会话的 JSON。
+            var more = reader.Read();
+            while (more)
+            {
+                var id = reader.GetString(1);
+                if (sessions.Remove(id, out var session))
+                    Replay(session, Rows(id), databasePath, responses, agents);
+                else
+                    more = reader.Read();
+            }
+
+            IEnumerable<Row> Rows(string id)
+            {
+                do
+                {
+                    yield return new Row(reader.GetString(0), reader.IsDBNull(2) ? null : reader.GetString(2),
+                        reader.IsDBNull(3) ? 0 : reader.GetInt64(3), reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
+                        reader.GetString(5));
+                    more = reader.Read();
+                } while (more && reader.GetString(1) == id);
+            }
         }
 
+        // 父会话可能只有元数据。只补入被引用的上级，Remove 也避免沿循环关系重复添加。
+        for (var i = 0; i < agents.Count; i++)
+        {
+            if (agents[i].ParentSessionId is { } id && sessions.Remove(id, out var parent))
+                Replay(parent, [], databasePath, responses, agents);
+        }
         return new OpenCodeReadResult(responses, agents);
     }
 
-    private static void Replay(SessionInfo session, List<Row> rows, string databasePath,
+    private static void Replay(SessionInfo session, IEnumerable<Row> rows, string databasePath,
         List<LiveResponse> responses, List<LiveAgent> agents)
     {
         var agentId = databasePath + "#" + session.Id;
@@ -172,7 +180,6 @@ internal static class OpenCodeReader
         foreach (var row in rows)
         {
             if (row.TimeUpdated > (lastLineMs ?? long.MinValue)) lastLineMs = row.TimeUpdated;
-            if (row.Data is null) continue;
 
             JsonDocument document;
             try
@@ -244,7 +251,8 @@ internal static class OpenCodeReader
 
         agents.Add(new LiveAgent(
             agentId, LiveSources.OpenCode, session.Id, model, phase, inFlightStartMs, lastLineMs,
-            LiveJson.ProjectName(session.Directory), session.ParentId is not null));
+            LiveJson.ProjectName(session.Directory), session.ParentId is not null)
+            { ParentSessionId = session.ParentId, SessionTitle = session.Title });
     }
 
     private readonly record struct Tokens(long Input, long Cached, long Write, long Output, long Reasoning);

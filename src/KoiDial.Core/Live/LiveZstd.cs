@@ -182,9 +182,9 @@ internal static class LiveZstd
     }
 
     /// <summary>整体解压 Codex 的归档 .jsonl.zst；声明大小超过 maxBytes 时放弃，防止一次性占满内存。</summary>
-    public static bool TryDecompressWhole(ReadOnlySpan<byte> compressed, long maxBytes, out byte[] decoded)
+    public static bool TryDecompressWhole(ReadOnlySpan<byte> compressed, long maxBytes, out ReadOnlySpan<byte> decoded)
     {
-        decoded = Array.Empty<byte>();
+        decoded = default;
         try
         {
             var declared = Decompressor.GetDecompressedSize(compressed);
@@ -201,8 +201,7 @@ internal static class LiveZstd
             {
                 try
                 {
-                    var result = decoder.Unwrap(compressed, (int)capacity);
-                    decoded = result.ToArray();
+                    decoded = decoder.Unwrap(compressed, (int)capacity);
                     return true;
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException && capacity < maxBytes)

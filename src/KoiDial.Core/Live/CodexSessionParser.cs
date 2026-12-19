@@ -19,6 +19,7 @@ internal sealed class CodexSessionParser : ILiveSessionParser
     private long? _subagentStartOrdinal;
     private string _myAgentPath = RootAgentPath;
     private string? _metaThreadId;
+    private string? _parentSessionId;
     private string? _model;
     private string? _project;
     private long? _pendingStartMs;
@@ -47,6 +48,7 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         _subagentStartOrdinal = null;
         _myAgentPath = RootAgentPath;
         _metaThreadId = null;
+        _parentSessionId = null;
         _model = null;
         _project = null;
         _pendingStartMs = null;
@@ -81,7 +83,8 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         LiveAgentPhase Phase,
         long? InFlightStartMs,
         long? LastLineMs,
-        long MalformedLines);
+        long MalformedLines,
+        string? ParentSessionId);
 
     public string SaveState() => JsonSerializer.Serialize(new State(
         _fileCreatedMs,
@@ -99,7 +102,8 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         _phase,
         _inFlightStartMs,
         _lastLineMs,
-        MalformedLines));
+        MalformedLines,
+        _parentSessionId));
 
     public void RestoreState(string json)
     {
@@ -108,6 +112,7 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         _subagentStartOrdinal = state.SubagentStartOrdinal;
         _myAgentPath = state.MyAgentPath;
         _metaThreadId = state.MetaThreadId;
+        _parentSessionId = state.ParentSessionId;
         _model = state.Model;
         _project = state.Project;
         _pendingStartMs = state.PendingStartMs;
@@ -133,12 +138,12 @@ internal sealed class CodexSessionParser : ILiveSessionParser
             _inFlightStartMs,
             _lastLineMs,
             _project,
-            _isSubagent);
+            _isSubagent) { ParentSessionId = _parentSessionId };
     }
 
-    public void ApplyLine(ReadOnlySpan<byte> line, Action<LiveResponse> emit)
+    public void ApplyLine(ReadOnlyMemory<byte> line, Action<LiveResponse> emit)
     {
-        if (LiveJson.IsBlank(line))
+        if (LiveJson.IsBlank(line.Span))
         {
             return;
         }
@@ -146,7 +151,7 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(line.ToArray(), new JsonDocumentOptions { MaxDepth = 256 });
+            document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 256 });
         }
         catch (JsonException)
         {
@@ -257,6 +262,8 @@ internal sealed class CodexSessionParser : ILiveSessionParser
         var threadSourceIsSubagent = string.Equals(
             LiveJson.String(payload, "thread_source"), "subagent", StringComparison.Ordinal);
         _isSubagent = _pathIsSubagent || sourceHasSubagent || threadSourceIsSubagent;
+        if (_isSubagent)
+            _parentSessionId = LiveJson.NestedString(source, "subagent", "thread_spawn", "parent_thread_id");
 
         Touch(ts);
     }

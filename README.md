@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.7.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.8.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -32,11 +32,11 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 
 ## 功能
 
-- **实时速度（现在）** 从[本机会话](#支持的-agent-来源)读取结构化记录。总览显示近 3 秒各会话合计输出（tok/s）。点击来源可单独查看，点箭头可展开会话和子会话。表盘、1 / 2 / 5 分钟曲线和今日统计随选择联动。输入 TPM 单列，统计最近 60 秒日志记录的输入量（含缓存）；缓存命中率单列，按今日缓存读取输入 ÷ 今日全部输入计算，无输入时显示“–”。
+- **实时速度（现在）** 从[本机会话](#支持的-agent-来源)读取结构化记录。总览显示近 3 秒各会话合计输出（tok/s）。点击来源可单独查看，点箭头可展开会话。能确认父子关系时，主会话一行显示合计，展开可分别查看主智能体和各个子智能体。表盘、1 / 2 / 5 分钟曲线和今日统计随选择联动。输入 TPM 单列，统计最近 60 秒日志记录的输入量（含缓存）；缓存命中率单列，按今日缓存读取输入 ÷ 今日全部输入计算，无输入时显示“–”。
   - 全程均速包含首字等待。生成均速只统计首段输出到结束至少 0.5 秒的有效请求，缺少样本时显示“–”。
   - 进行中的输出只参考同会话同模型的近期实测，以 `≈` 和虚线标出。无新日志 10 秒后估算逐渐降低，满 30 秒停止。今日峰值只统计已完成的实测输出。
   - 只读时间、模型、token 数等结构字段，不读取对话内容。来源按本机自动检测结果启用：只在检测到已安装或使用过时默认开启，设置页会显示检测到的安装 / 数据路径，也可逐一手动开启或关闭。实时速度和用量历史都来自本机会话日志，但按各自口径展示，不会重复相加。
-- **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。覆盖所有已开启的本机会话来源，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。默认打开「今天」，覆盖所有已开启的本机会话来源，按本地日汇总。可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线。悬停查看当天输出量最高的三个模型及其占比。占比以当前设备和来源范围内的当日全部输出为分母。底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `KoiDialSync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。远端配额快照超过 24 小时未更新时仍会参与估算，但备注会提示最近花费可能未计入。「现在」实时速度、今日摘要、托盘、迷你卡片和小组件仍只显示本机。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自今日用过的模型，不勾选表示统计全部；托盘提示、迷你卡片和系统小组件一起生效。
@@ -45,7 +45,7 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 - **迷你模式**：双击窗口缩成一张只显示「今日 Token」和 API 等价费用的卡片，再双击回到标准窗口，状态会记住。
 - **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 KoiDial 图标、菜单栏提供「KoiDial」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 KoiDial」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。托盘右键菜单提供显示主窗口、用量历史、设置、刷新和退出。
 - **外观**：浅色 / 深色、系统默认 / 圆体 / 宋体 / 思源宋体 / 思源黑体 / 楷体 / 等宽七套字体、窗口置顶、贴到屏幕四角之一。思源两款取系统里装的 Noto Serif / Noto Sans SC（macOS 上是 Source Han Serif / Sans SC），没装时退回宋体或系统黑体。macOS 上开启系统材质时，macOS 26 及以上用 Liquid Glass（`NSGlassEffectView`），更早的系统回退 `NSVisualEffectView`。
-- **窗口样式** 在「设置 → 外观」中可调整窗口圆角、主窗口不透明度、背景色和文字色。macOS 27 及以上开启系统玻璃材质时，可以单独关闭「点击放大效果」，保留玻璃背景。颜色支持 `#RRGGBB`，留空跟随浅色或深色主题。面板、边框和控件明暗会按底色自动调整，文字色和背景色太接近时会被拒绝。
+- **窗口样式** 在「设置 → 外观」中可分别显示或隐藏「输入 TPM」「输出 tok/s」「今日输出」「缓存命中率」，也可调整窗口圆角、主窗口不透明度、背景色和文字色。macOS 27 及以上开启系统玻璃材质时，可以单独关闭「点击放大效果」，保留玻璃背景。颜色支持 `#RRGGBB`，留空跟随浅色或深色主题。面板、边框和控件明暗会按底色自动调整，文字色和背景色太接近时会被拒绝。
 - **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新。
 - **应用内更新**：设置「关于」页会读取更新清单，默认启动后每 24 小时检查一次（可关闭）。发现新版后由用户点击「下载并安装」；应用会下载当前平台的包、校验 SHA-256，再启动安装器或替换 `.app` 并重启。当前未签名构建仍可能触发 Gatekeeper / SmartScreen 提示。详见 [应用内更新](docs/auto-update.md)。
 
@@ -61,7 +61,7 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 | DSH | `~/.dsh/sessions`、`storages/session_projcache/sessions`（`$DSH_HOME`） | 从 zstd 压缩的 JSONL 读取用量，从本地会话缓存读取标题 |
 | Claude Code | `~/.claude/projects`（`$CLAUDE_CONFIG_DIR/projects`） | 同一目录里 Claude Desktop 的 Code 会话也按 `entrypoint` 一并读取 |
 | Gemini CLI | `~/.gemini/tmp/*/chats`（`$GEMINI_CLI_HOME/.gemini/tmp`） | v0.39+ 的 `.jsonl`；v0.38 及更早的整份 `.json` 快照暂不读取 |
-| OpenCode | `~/.local/share/opencode/opencode.db`（`$XDG_DATA_HOME/opencode`） | 只读 SQLite（`session_v2` / `session_message`），不写库 |
+| OpenCode | `~/.local/share/opencode/opencode.db`（`$XDG_DATA_HOME/opencode`） | 只读 SQLite 的 `session_v2` 和 `session_message`，按会话标题和父会话 ID 展示 |
 | Kimi Code CLI | `~/.kimi-code/sessions`（`$KIMI_CODE_HOME/sessions`） | TypeScript v2 的 `agents/*/wire.jsonl` |
 | Grok Build | `~/.grok/sessions`（`$GROK_HOME/sessions`） | `updates.jsonl`；子 agent 用量已含在父会话里，不重复计 |
 | Pi | `~/.pi/agent/sessions`（`$PI_CODING_AGENT_DIR/sessions`） | 也读 `settings.json` 的 `sessionDir` 自定义目录 |
@@ -72,7 +72,7 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 | WorkBuddy | `~/.workbuddy/projects` | 国内版，统计本机主会话和子代理，排除云端镜像 |
 | WorkBuddy AI | `~/.workbuddy-ai/projects` | 国际版，可独立开关、筛选模型和查看历史 |
 | Antigravity | `~/.gemini/{antigravity,antigravity-ide,antigravity-cli}/conversations` | 桌面版、IDE 和 CLI 的 SQLite 会话合并去重，暂不读取旧版加密的 `.pb` 文件 |
-| ZCode | `~/.zcode/cli/db/db.sqlite`（`$ZCODE_DATA_BASE_DIR`） | SQLite 的 `session` / `model_usage`；按会话显示实时状态和用量历史 |
+| ZCode | `~/.zcode/cli/db/db.sqlite`（`$ZCODE_DATA_BASE_DIR`） | 从 `session` 读取标题和父会话 ID，从 `model_usage` 读取用量 |
 
 WorkBuddy 两个版本按消息 ID 合并同一次请求的多条用量记录。旧版日志缺少请求耗时时，会根据用户输入或工具结果的时间估算起点。Antigravity 只统计已结束且带有用量的模型响应，输入包含缓存，输出包含思考 Token。
 
@@ -113,9 +113,9 @@ GitHub Actions 构建的 macOS 包使用临时签名，未经公证，系统小�
 
 - 主窗口默认打开「现在」，显示实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值。表盘右侧的「今日用量」显示所选范围的输入、输出和请求数。「配额」页显示 ChatGPT 的 5h / 7d 官方百分比与金额估算。两个页签右侧的「历史」按钮可打开独立的用量历史窗口。
 - 主窗口支持拖动边缘缩放，当前 560 × 470 为最小尺寸；放大后字号、表盘、曲线和留白一起按比例放大，多出来的高度仍留给来源列表。迷你卡片保持固定大小。
-- 在「现在」页点来源左侧的箭头，展开会话列表。Codex 和 DSH 优先显示会话名，缺少标题时显示项目名。同名会话用序号区分。鼠标悬停可查看完整名称、项目、模型和短编号。点选会话后，表盘和曲线会切到该会话。
+- 在「现在」页点来源左侧的箭头，展开会话列表。Codex、DSH、ZCode 和 OpenCode 优先显示本机保存的会话名，缺少标题时显示项目名。同名会话用序号区分。鼠标悬停可查看名称、项目、模型和短编号。点击会话查看合计，点会话左侧的箭头展开智能体明细。只有同一来源提供明确的父会话 ID 才会合并。列表可以用触控板或滚轮滚动，右侧不显示滚动条。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
-- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、设备、关于六页；「来源」页管 16 个本机会话来源（自动检测已安装或使用过的来源，亦可手动开关），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「设备」页管多设备同步、共享文件夹、本机名称和设备列表；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
+- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、设备、关于六页；「来源」页管 16 个本机会话来源（自动检测已安装或使用过的来源，亦可手动开关），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管「现在」页显示列、主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「设备」页管多设备同步、共享文件夹、本机名称和设备列表；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
 - 「系统小组件范围」决定 WidgetKit 小组件看的是今日、本周、本月，还是最近 7 天 / 30 天。
 
 ## macOS 系统小组件
@@ -144,7 +144,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 ## 数据与隐私
 
 - 新安装的设置、快照和每日汇总放在 `~/Library/Application Support/KoiDial/`（Windows 是 `%LOCALAPPDATA%\KoiDial\`），`app-settings.json` 只存配置，不含用量明细；同目录的 `usage-history.json` 存用量历史的每日汇总（见下）。
-- 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本地数据源。可在「来源」页逐个关闭。会话标题仅用于本机实时显示，不写入用量索引或同步文件，也不会从聊天正文提取标题。
+- 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本地数据源。可在「来源」页逐个关闭。会话标题仅用于本机实时显示，不写入用量索引或同步文件。KoiDial 仅读取来源已保存的标题，其中可能包含来源自动截取的首条输入。
 - 已有 Buoy 数据时，继续使用 `~/Library/Application Support/Buoy/` 或 `%LOCALAPPDATA%\Buoy\`。在「设置 → 关于 → 本地数据」可打开实际目录。
 - `usage-history.sqlite3` 保存读取位置、文件校验摘要、会话状态、请求标识的 SHA-256 摘要、时间、模型、用量和日志中的额度观测。对话正文、提示词和工具输出不会写入索引或上传。首次建立索引时会先备份现有的 `usage-history.json` 到同目录的 `usage-history.json.pre-sqlite.bak`。
 - 多设备同步默认关闭。启用后只由 KoiDial 读写你选择的同步文件夹下的 `devices/device-<本机 uuid>.json`（另在数据目录保存 `device-id.txt`）。除每日统计计数和模型 / 来源名外，同步文件还包含用于配额估算的最近 30 天 Codex 响应时间、模型、token 计数、官方额度观测，以及当前账号 id 的 SHA-256 指纹；不含对话正文、原始日志、本机路径、文件游标、token 或账号 id 原文。「现在」页、今日摘要、托盘、迷你卡片和系统小组件仍只使用本机数据；Codex 配额页只合并账号指纹相同的设备。

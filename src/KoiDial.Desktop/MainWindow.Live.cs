@@ -12,9 +12,10 @@ namespace KoiDial;
 
 public partial class MainWindow
 {
-    private readonly record struct LiveScope(string Source, LiveSessionKey? Session = null);
+    private readonly record struct LiveScope(string Source, LiveSessionKey? Session = null, LiveSessionKey? Member = null);
     private LiveScope? _liveScope;
     private readonly HashSet<string> _expandedSources = [];
+    private readonly HashSet<LiveSessionKey> _expandedSessions = [];
     private readonly Dictionary<LiveScope, LiveRow> _liveRows = [];
 
     private void NowOverview_Click(object? sender, RoutedEventArgs e)
@@ -30,7 +31,13 @@ public partial class MainWindow
         var frame = settings.HasEnabledLiveSource ? _liveFrame : null;
         var sources = frame?.Sources.Where(s => enabled.Contains(s.SourceId) && HasActivity(s)).ToArray() ?? [];
         var source = sources.FirstOrDefault(s => s.SourceId == _liveScope?.Source);
-        var session = source?.Sessions.FirstOrDefault(s => s.Key == _liveScope?.Session && HasActivity(s));
+        var session = source?.Conversations.FirstOrDefault(s => s.Key == _liveScope?.Session && HasActivity(s));
+        if (session is not null && _liveScope is { Member: { } member } selected)
+        {
+            var detail = session.Members.FirstOrDefault(s => s.Key == member && HasActivity(s));
+            if (detail is null) _liveScope = selected with { Member = null };
+            else session = detail;
+        }
         if (source is null || (_liveScope?.Session is not null && session is null))
         {
             _liveScope = null;
@@ -43,8 +50,8 @@ public partial class MainWindow
         NowTodayRequestsText.Text = meter?.RequestsToday.ToString("N0") ?? "—";
         NowOverviewButton.IsVisible = _liveScope.HasValue;
         NowChartStartLabel.Text = ChartRangeLabel();
-        NowSparkline.Measured = meter?.MeasuredOutputBuckets.TakeLast(_liveChartSeconds).ToArray() ?? [];
-        NowSparkline.Estimated = meter?.EstimatedOutputBuckets.TakeLast(_liveChartSeconds).ToArray() ?? [];
+        NowSparkline.Measured = ChartSamples(meter?.MeasuredOutputBuckets, NowSparkline.Measured);
+        NowSparkline.Estimated = ChartSamples(meter?.EstimatedOutputBuckets, NowSparkline.Estimated);
         var speed = meter?.OutputSpeed ?? 0;
         var hasSpeed = speed > 0.05;
         NowSpeedText.Text = hasSpeed ? FormatRate(speed) : "–";
@@ -60,6 +67,7 @@ public partial class MainWindow
         if (meter is null)
         {
             _expandedSources.Clear();
+            _expandedSessions.Clear();
             NowStatusText.Text = !settings.HasEnabledLiveSource ? "已关闭" : _liveError is null ? "读取中" : "读取失败";
             NowActiveTitleText.Text = !settings.HasEnabledLiveSource ? "实时速度已关闭"
                 : _liveError is null ? "正在读取本机会话…" : "暂时无法读取本机会话";
@@ -77,15 +85,15 @@ public partial class MainWindow
             : hasSpeed ? "刚刚输出" : "空闲";
         var title = source is null ? "全部来源" : LiveSources.DisplayName(source.SourceId);
         if (session is not null) title += $" · {selectedName ?? SessionName(session)}";
-        else if (meter.IsGenerating) title += $" · {meter.GeneratingAgents} 个会话生成中";
-        else if (meter.ToolAgents > 0) title += $" · {meter.ToolAgents} 个会话调用工具";
+        else if (meter.IsGenerating) title += $" · {meter.GeneratingAgents} 个智能体生成中";
+        else if (meter.ToolAgents > 0) title += $" · {meter.ToolAgents} 个智能体调用工具";
         else if (source is null) title += " · 合计";
         NowActiveTitleText.Text = title;
         ToolTip.SetTip(NowActiveTitleText, session is null ? title : SessionTip(session, title));
         NowActiveDetailText.Text = _liveRead is not null && _liveRead.Sources.Where(s => s.Enabled).All(s => !s.RootExists)
                 ? "未找到已开启来源的会话目录"
                 : $"近 1 分钟输入 {FormatCount(meter.InputTokensLastMinute)} token"
-                    + (meter.WaitingAgents > 0 ? $"  ·  {meter.WaitingAgents} 个会话等待日志" : "");
+                    + (meter.WaitingAgents > 0 ? $"  ·  {meter.WaitingAgents} 个智能体等待日志" : "");
         NowAveragesText.Text = $"今日均速 (tok/s)   全程 {Rate(meter.AverageToday)}  ·  生成 {Rate(meter.GenerationAverageToday)}";
         ToolTip.SetTip(NowAveragesText, $"全程含首字等待。生成均速有 {meter.GenerationSamplesToday} 条有效样本，按生成时长加权。");
         NowPeakText.Text = meter.PeakToday is { } peak && meter.PeakAtMs is { } at
@@ -93,6 +101,21 @@ public partial class MainWindow
             : "今日实测峰值 —";
 
         static string Rate(double? value) => value.HasValue ? FormatRate(value.Value) : "–";
+    }
+
+    // 同一秒内多次刷新，或只有实测/估算其中一条线变化时，复用未变的样本和画面。
+    private IReadOnlyList<double> ChartSamples(IReadOnlyList<double>? buckets, IReadOnlyList<double>? previous)
+    {
+        if (buckets is null) return [];
+        var count = Math.Min(_liveChartSeconds, buckets.Count);
+        var offset = buckets.Count - count;
+        if (previous?.Count == count)
+        {
+            var i = 0;
+            while (i < count && previous[i] == buckets[offset + i]) i++;
+            if (i == count) return previous;
+        }
+        return offset == 0 ? buckets : buckets.TakeLast(count).ToArray();
     }
 
     private static bool HasActivity(LiveMeterFrame meter) =>
@@ -137,7 +160,7 @@ public partial class MainWindow
         {
             var id = source.SourceId;
             var expanded = _expandedSources.Contains(id);
-            var sessions = source.Sessions.Where(HasActivity).ToArray();
+            var sessions = source.Conversations.Where(HasActivity).ToArray();
             Update(new LiveScope(id), source, $"{LiveSources.DisplayName(id)}  ·  {sessions.Length}");
             if (!expanded) continue;
             // 先按稳定的会话顺序区分同名项，避免生成状态变化时编号跟着跳动。
@@ -152,8 +175,18 @@ public partial class MainWindow
                          .ThenByDescending(s => s.session.ToolAgents + s.session.WaitingAgents))
             {
                 var scope = new LiveScope(id, session.Key);
-                if (scope == _liveScope) selectedName = label;
-                Update(scope, session, label);
+                var children = session.Members.Count(m => m.Key != session.Key && HasActivity(m));
+                Update(scope, session, label, children);
+                if (children == 0 || !_expandedSessions.Contains(session.Key)) continue;
+
+                var index = 0;
+                foreach (var member in session.Members.Where(HasActivity).OrderByDescending(m => m.Key == session.Key))
+                {
+                    var name = member.Key == session.Key ? "主智能体" : $"子智能体 {++index}";
+                    var detail = member.Key == session.Key ? member.Agent.Model : member.Agent.SessionTitle ?? member.Agent.Model;
+                    if (!string.IsNullOrEmpty(detail)) name += $" · {detail}";
+                    Update(new LiveScope(id, session.Key, member.Key), member, name);
+                }
             }
         }
 
@@ -163,13 +196,14 @@ public partial class MainWindow
             NowSourcesPanel.Children.RemoveAt(visible.Count);
         return selectedName;
 
-        void Update(LiveScope scope, LiveMeterFrame meter, string name)
+        void Update(LiveScope scope, LiveMeterFrame meter, string name, int childCount = 0)
         {
+            if (scope == _liveScope) selectedName = name;
             var index = visible.Count;
             visible.Add(scope);
             if (!_liveRows.TryGetValue(scope, out var row))
                 _liveRows[scope] = row = new LiveRow(this, scope);
-            row.Update(this, scope, meter, name);
+            row.Update(this, scope, meter, name, childCount);
             var children = NowSourcesPanel.Children;
             if (index < children.Count && children[index] == row.Container) return;
             children.Remove(row.Container);
@@ -177,54 +211,98 @@ public partial class MainWindow
         }
     }
 
+    public void ApplyLiveColumns()
+    {
+        SetColumns(NowSourcesHeader);
+        foreach (var row in _liveRows.Values) row.ApplyColumns();
+    }
+
+    private static void SetColumns(Grid grid)
+    {
+        var settings = App.Settings;
+        Set(2, 62, settings.ShowLiveInputTpm);
+        Set(3, 72, settings.ShowLiveOutputSpeed);
+        Set(4, 66, settings.ShowLiveTodayOutput);
+        Set(5, 70, settings.ShowLiveCacheHitRate);
+
+        void Set(int column, int width, bool visible)
+        {
+            grid.ColumnDefinitions[column].Width = new GridLength(visible ? width : 0);
+            grid.Children.First(c => Grid.GetColumn(c) == column).IsVisible = visible;
+        }
+    }
+
+    private bool Expanded(LiveScope scope) => scope.Session is { } key
+        ? _expandedSessions.Contains(key) : _expandedSources.Contains(scope.Source);
+
+    private void Toggle(LiveScope scope)
+    {
+        if (scope.Session is { } key)
+        {
+            if (!_expandedSessions.Add(key))
+            {
+                _expandedSessions.Remove(key);
+                if (_liveScope?.Session == key) _liveScope = scope;
+            }
+        }
+        else if (!_expandedSources.Add(scope.Source))
+        {
+            _expandedSources.Remove(scope.Source);
+            if (_liveScope?.Source == scope.Source) _liveScope = scope;
+        }
+        RenderNow();
+    }
+
     private sealed class LiveRow
     {
         public Grid Container { get; } = new() { Height = 23, ColumnDefinitions = new("22,*") };
         private readonly Button _select = new() { Classes = { "liveRow" }, Height = 22 };
         private readonly Button? _toggle;
+        private readonly Grid _grid = new() { ColumnDefinitions = new("13,*,0,0,0,0") };
         private readonly Ellipse _dot = new() { Width = 6, Height = 6, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly TextBlock _name = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly TextBlock _count = new() { FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _input = Number(), _speed = Number(), _today = Number(), _cache = Number();
+        private LiveAgent? _tipAgent;
+        private int _childCount;
 
         private static TextBlock Number() => new() { FontSize = 11, TextAlignment = TextAlignment.Right };
+        public void ApplyColumns() => SetColumns(_grid);
 
         public LiveRow(MainWindow owner, LiveScope scope)
         {
             var isSource = scope.Session is null;
-            if (isSource)
+            Container.ColumnDefinitions[0].Width = new GridLength(isSource ? 22 : scope.Member is null ? 38 : 54);
+            if (scope.Member is null)
             {
                 _toggle = new Button
                 {
-                    Classes = { "liveRow" }, Width = 20, Height = 20,
+                    Classes = { "liveRow" }, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Right,
                     Content = new TextBlock { FontSize = 13, TextAlignment = TextAlignment.Center }
                 };
-                _toggle.Click += (_, _) =>
-                {
-                    if (!owner._expandedSources.Add(scope.Source))
-                    {
-                        owner._expandedSources.Remove(scope.Source);
-                        if (owner._liveScope?.Source == scope.Source) owner._liveScope = scope;
-                    }
-                    owner.RenderNow();
-                };
+                _toggle.Click += (_, _) => owner.Toggle(scope);
                 Container.Children.Add(_toggle);
             }
 
             _name.FontSize = isSource ? 12 : 11;
-            var grid = new Grid { ColumnDefinitions = new("13,*,62,72,66,70") };
-            if (!isSource)
+            if (!isSource) _dot.Width = _dot.Height = 4;
+            var title = new Grid
             {
-                grid.Margin = new Thickness(16, 0, 0, 0);
-                _dot.Width = _dot.Height = 4;
-            }
-            Control[] cells = [_dot, _name, _input, _speed, _today, _cache];
+                ColumnDefinitions = new("*,Auto"), Margin = new Thickness(0, 0, 5, 0),
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            title.Children.Add(_name);
+            title.Children.Add(_count);
+            Grid.SetColumn(_count, 1);
+            Control[] cells = [_dot, title, _input, _speed, _today, _cache];
             for (var i = 0; i < cells.Length; i++)
             {
                 cells[i].VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(cells[i], i);
-                grid.Children.Add(cells[i]);
+                _grid.Children.Add(cells[i]);
             }
-            _select.Content = grid;
+            ApplyColumns();
+            _select.Content = _grid;
             _select.Click += (_, _) =>
             {
                 owner._liveScope = scope;
@@ -235,20 +313,35 @@ public partial class MainWindow
             Container.Children.Add(_select);
         }
 
-        public void Update(MainWindow owner, LiveScope scope, LiveMeterFrame meter, string name)
+        public void Update(MainWindow owner, LiveScope scope, LiveMeterFrame meter, string name, int childCount)
         {
             var active = owner._liveScope == scope;
             _select.Classes.Set("active", active);
             if (_toggle?.Content is TextBlock arrow)
             {
-                arrow.Text = owner._expandedSources.Contains(scope.Source) ? "▾" : "▸";
+                _toggle.IsVisible = scope.Session is null || childCount > 0;
+                var expanded = owner.Expanded(scope);
+                arrow.Text = expanded ? "▾" : "▸";
+                ToolTip.SetTip(_toggle, scope.Session is null
+                    ? expanded ? "收起会话" : "展开会话"
+                    : expanded ? "收起智能体明细" : "展开智能体明细");
                 arrow.Foreground = owner.Brush("AppMutedBrush");
             }
-            _dot.Fill = owner.Brush(_toggle is not null ? LiveSources.BrushKey(scope.Source)
+            _dot.Fill = owner.Brush(scope.Session is null ? LiveSources.BrushKey(scope.Source)
                 : meter.IsGenerating || meter.OutputSpeed > 0.05 ? "AppLiveStartBrush" : "AppSubtleBrush");
+            if (meter is LiveSessionFrame session
+                && (_tipAgent != session.Agent || _name.Text != name || _childCount != childCount))
+            {
+                _tipAgent = session.Agent;
+                ToolTip.SetTip(_select, SessionTip(session, childCount > 0 ? $"{name} · 含 {childCount} 个子智能体" : name));
+            }
             _name.Text = name;
-            if (meter is LiveSessionFrame session)
-                ToolTip.SetTip(_select, SessionTip(session, name));
+            if (_childCount != childCount)
+            {
+                _childCount = childCount;
+                _count.Text = childCount > 0 ? $" · {childCount} 个子智能体" : "";
+            }
+            _count.Foreground = owner.Brush("AppMutedBrush");
             _name.Foreground = owner.Brush(active ? "AppLiveStartBrush" : "AppTextBrush");
             _input.Text = meter.InputTokensLastMinute > 0 ? FormatCount(meter.InputTokensLastMinute) : "–";
             _today.Text = meter.OutputTokensToday > 0 ? FormatCount(meter.OutputTokensToday) : "–";

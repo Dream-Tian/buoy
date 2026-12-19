@@ -15,7 +15,7 @@ internal sealed class LiveLineAccumulator
 
     public bool HasTail => _length > 0 || _discarding;
 
-    public bool TryFinishJson(LiveSpanHandler onLine)
+    public bool TryFinishJson(Action<ReadOnlyMemory<byte>> onLine)
     {
         if (_length == 0 || _discarding) return false;
         try
@@ -32,7 +32,7 @@ internal sealed class LiveLineAccumulator
         return true;
     }
 
-    public void Append(ReadOnlySpan<byte> data, LiveSpanHandler onLine)
+    public void Append(ReadOnlySpan<byte> data, Action<ReadOnlyMemory<byte>> onLine)
     {
         foreach (var value in data)
         {
@@ -53,8 +53,8 @@ internal sealed class LiveLineAccumulator
                     }
 
                     _atFileStart = false;
-                    var line = _line.AsSpan(start, length - start);
-                    if (!LiveJson.IsBlank(line))
+                    var line = _line.AsMemory(start, length - start);
+                    if (!LiveJson.IsBlank(line.Span))
                     {
                         onLine(line);
                     }

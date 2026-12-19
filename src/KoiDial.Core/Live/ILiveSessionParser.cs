@@ -15,7 +15,8 @@ internal interface ILiveSessionParser
 
     void RestoreState(string json);
 
-    void ApplyLine(ReadOnlySpan<byte> line, Action<LiveResponse> emit);
+    /// <summary>同步解析，返回后行缓冲即会被复用。不得保留原始内存或其中的 JSON 元素。</summary>
+    void ApplyLine(ReadOnlyMemory<byte> line, Action<LiveResponse> emit);
 
     LiveAgent Snapshot();
 }

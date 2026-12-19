@@ -323,7 +323,12 @@ public sealed class CodexArchiveAndSubagentTests
         }, home.Now - 1_000);
         home.WriteCodex("sessions/2026/12/17/subagents/rollout-child.jsonl", new[]
         {
-            LiveTestHome.CodexMeta(t, "thread-child", threadSource: "subagent", startOrdinal: 6, ordinal: 0),
+            LiveTestHome.CodexEnvelope(t, "session_meta", new()
+            {
+                ["id"] = "thread-child",
+                ["subagent_history_start_ordinal"] = 6,
+                ["source"] = new { subagent = new { thread_spawn = new { parent_thread_id = "thread-parent" } } }
+            }, ordinal: 0),
             // 复制的父会话历史（ordinal 低于 6）在去重前就被丢弃，不影响子 agent 的 pending 状态。
             LiveTestHome.CodexTaskStarted(t + 1_000, ordinal: 1),
             LiveTestHome.CodexReasoning(t + 1_500, ordinal: 2),
@@ -342,7 +347,11 @@ public sealed class CodexArchiveAndSubagentTests
         Assert.Equal(t + 6_500, child.FirstContentMs);
         Assert.Equal(40, child.OutputTokens);
         Assert.Equal(2, result.Agents.Count);
-        Assert.Single(result.Agents, a => a.IsSubagent);
+        Assert.Equal("thread-parent", Assert.Single(result.Agents, a => a.IsSubagent).ParentSessionId);
         Assert.Single(result.Agents, a => !a.IsSubagent);
+        var frame = new LiveSpeedEngine().Compute(result.Responses, result.Agents, home.Now, home.Day);
+        var group = Assert.Single(frame.Sources[0].Conversations);
+        Assert.Equal(2, group.Members.Count);
+        Assert.Equal(60, group.OutputTokensToday);
     }
 }

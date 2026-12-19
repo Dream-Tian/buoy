@@ -80,13 +80,13 @@
                     SelectionChanged="DeviceBox_SelectionChanged" />
           <Border Classes="track" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal">
-              <Button x:Name="RangeTodayButton" Classes="segment" Content="今天"
+              <Button x:Name="RangeTodayButton" Classes="segment active" Content="今天"
                       Click="RangeButton_Click" Tag="today" />
               <Button x:Name="RangeYesterdayButton" Classes="segment" Content="昨天"
                       Click="RangeButton_Click" Tag="yesterday" />
               <Button x:Name="Range7Button" Classes="segment" Content="7 天"
                       Click="RangeButton_Click" Tag="7d" />
-              <Button x:Name="Range30Button" Classes="segment active" Content="30 天"
+              <Button x:Name="Range30Button" Classes="segment" Content="30 天"
                       Click="RangeButton_Click" Tag="30d" />
               <Button x:Name="Range90Button" Classes="segment" Content="90 天"
                       Click="RangeButton_Click" Tag="90d" />

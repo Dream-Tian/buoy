@@ -14,7 +14,7 @@
          都会退回系统通用的空白图标。 -->
     <ApplicationIcon>..\..\assets\KoiDial.ico</ApplicationIcon>
     <Product>KoiDial（有余）</Product>
-    <Version>1.7.1</Version>
+    <Version>1.8.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

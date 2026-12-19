@@ -15,6 +15,7 @@ internal sealed class DshSessionParser : ILiveSessionParser
 
     private long? _createdMs;
     private string? _sessionId;
+    private string? _parentSessionId;
     private bool _isSubagent;
     private string? _project;
     private string? _model;
@@ -36,6 +37,7 @@ internal sealed class DshSessionParser : ILiveSessionParser
     {
         _createdMs = null;
         _sessionId = null;
+        _parentSessionId = null;
         _isSubagent = false;
         _project = null;
         _model = null;
@@ -57,7 +59,8 @@ internal sealed class DshSessionParser : ILiveSessionParser
         long? InFlightStartMs,
         long? LastLineMs,
         LiveAgentPhase Phase,
-        long MalformedLines);
+        long MalformedLines,
+        string? ParentSessionId);
 
     public string SaveState() => JsonSerializer.Serialize(new State(
         _createdMs,
@@ -69,13 +72,15 @@ internal sealed class DshSessionParser : ILiveSessionParser
         _inFlightStartMs,
         _lastLineMs,
         _phase,
-        MalformedLines));
+        MalformedLines,
+        _parentSessionId));
 
     public void RestoreState(string json)
     {
         var state = JsonSerializer.Deserialize<State>(json) ?? throw new InvalidDataException();
         _createdMs = state.CreatedMs;
         _sessionId = state.SessionId;
+        _parentSessionId = state.ParentSessionId;
         _isSubagent = state.IsSubagent;
         _project = state.Project;
         _model = state.Model;
@@ -97,12 +102,12 @@ internal sealed class DshSessionParser : ILiveSessionParser
             _inFlightStartMs,
             _lastLineMs,
             _project,
-            _isSubagent);
+            _isSubagent) { ParentSessionId = _parentSessionId };
     }
 
-    public void ApplyLine(ReadOnlySpan<byte> line, Action<LiveResponse> emit)
+    public void ApplyLine(ReadOnlyMemory<byte> line, Action<LiveResponse> emit)
     {
-        if (LiveJson.IsBlank(line))
+        if (LiveJson.IsBlank(line.Span))
         {
             return;
         }
@@ -110,7 +115,7 @@ internal sealed class DshSessionParser : ILiveSessionParser
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(line.ToArray(), new JsonDocumentOptions { MaxDepth = 256 });
+            document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 256 });
         }
         catch (JsonException)
         {
@@ -242,8 +247,8 @@ internal sealed class DshSessionParser : ILiveSessionParser
         var delegated = header.TryGetProperty("delegationDepth", out var depthValue)
                         && depthValue.ValueKind == JsonValueKind.Number
                         && depthValue.TryGetInt64(out var depth) && depth > 0;
-        var parentSession = LiveJson.String(header, "parentSession");
-        _isSubagent = originSubagent || delegated || parentSession is not null;
+        _parentSessionId = LiveJson.String(header, "parentSession");
+        _isSubagent = originSubagent || delegated || _parentSessionId is not null;
     }
 
     private void ApplyAssistantMessage(JsonElement element, long ts, Action<LiveResponse> emit)

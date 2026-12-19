@@ -118,6 +118,114 @@ public sealed class ZCodeReaderTests : IDisposable
         new(Path.Combine(_home.Root, "usage-history.json"), reader, nowMs: () => _home.Now + 1000);
 
     [Fact]
+    public async Task Named_ZCode_parent_and_seven_children_form_one_selectable_conversation()
+    {
+        var path = DbPath(_home);
+        var t = _home.Now - 4000;
+        using var db = Open(path);
+        CreateSchema(db);
+        InsertSession(db, "main", null, "/work/buoy", t, t);
+        Exec(db, "UPDATE session SET title=$name", ("$name", "  整理项目\n  名称与图标  "));
+        InsertUsage(db, "parent", "main", t, t + 3000, 3000, 100, 300, 0, 50, 0);
+        for (var i = 1; i <= 7; i++)
+        {
+            InsertSession(db, $"child{i}", "main", "/work/buoy", t, t);
+            InsertUsage(db, $"r{i}", $"child{i}", t, t + 3000, 3000, 100, 30, 0, 90, 0);
+        }
+        Exec(db, "UPDATE session SET title='    ' WHERE id='child1'");
+        _home.SetMtime(path, _home.Now);
+        using var reader = Reader();
+        var history = History(reader);
+        var read = await reader.ReadLiveAsync(_home.Now, Only);
+        var frame = new LiveSpeedEngine().Compute(read.Responses, read.Agents, _home.Now, _home.Day);
+        var source = frame.Sources.Single(s => s.SourceId == LiveSources.ZCode);
+        var group = Assert.Single(source.Conversations);
+        Assert.Equal("整理项目 名称与图标", group.Agent.SessionTitle);
+        Assert.Equal("buoy", group.Agent.Project);
+        Assert.Equal(8, group.Members.Count);
+        Assert.Equal(7, group.Members.Count(m => m.Agent.ParentSessionId == "main"));
+        Assert.Null(group.Members.Single(m => m.Agent.SessionId == "child1").Agent.SessionTitle);
+        Assert.Equal(510, group.OutputTokensToday);
+        Assert.Equal(510, frame.OutputTokensToday);
+        Assert.Equal(0.85, group.CacheHitRateToday!.Value, 8);
+        Assert.Equal(8, group.RequestsToday);
+        Assert.DoesNotContain("SessionTitle", JsonSerializer.Serialize(read));
+        Assert.Equal(510, (await history.RefreshAsync(Only, 0)).Rows.Sum(row => row.OutputTokens));
+
+        Exec(db, "UPDATE session SET title='重命名' WHERE id='main'");
+        _home.SetMtime(path, _home.Now + 1000);
+        var renamed = await reader.ReadLiveAsync(_home.Now + 1000, Only);
+        Assert.Equal("重命名", renamed.Agents.Single(a => a.SessionId == "main").SessionTitle);
+        Assert.Equal(read.Responses, renamed.Responses);
+    }
+
+    [Fact]
+    public async Task Unchanged_old_database_reuses_live_snapshot_until_the_signature_changes()
+    {
+        var path = DbPath(_home);
+        var t = _home.T0;
+        using (var db = Open(path))
+        {
+            CreateSchema(db);
+            InsertSession(db, "main", null, "/work/app", t, t);
+            InsertUsage(db, "usage", "main", t, t + 1000, 1000, 100, 30, 0, 90, 0);
+        }
+        _home.SetMtime(path, _home.Now - 3 * 86_400_000L);
+        using var reader = Reader();
+        var first = await reader.ReadLiveAsync(_home.Now, Only);
+        Assert.Single(first.Responses);
+        var next = await reader.ReadLiveAsync(_home.Now + 500, Only);
+        Assert.Same(first.Responses, next.Responses);
+        using (var db = Open(path)) Exec(db, "UPDATE model_usage SET output_tokens=44");
+        _home.SetMtime(path, _home.Now + 1000);
+        Assert.Equal(44, Assert.Single((await reader.ReadLiveAsync(_home.Now + 1000, Only)).Responses).OutputTokens);
+    }
+
+    [Fact]
+    public async Task ZCode_latest_valid_start_and_id_determine_phase_without_mixing_response_models()
+    {
+        var t = _home.T0;
+        using (var db = Open(DbPath(_home)))
+        {
+            CreateSchema(db);
+            InsertSession(db, "s", null, "/work/app", t, t);
+            InsertUsage(db, "z", "s", t + 2000, null, 0, 0, 0, 0, 0, 0, "running-model", "running");
+            InsertUsage(db, "a", "s", t + 2000, t + 3000, 1000, 100, 10, 0, 0, 0, "same-time");
+            InsertUsage(db, "b", "s", t, t + 1000, 1000, 100, 35, 0, 0, 0, "early");
+            InsertUsage(db, "x", "s", long.MaxValue, null, 0, 0, 0, 0, 0, 0, "invalid");
+        }
+        using var reader = Reader();
+        var result = await reader.ReadLiveAsync(_home.Now, Only);
+        var agent = Assert.Single(result.Agents);
+        Assert.Equal("running-model", agent.Model);
+        Assert.Equal(LiveAgentPhase.Generating, agent.Phase);
+        Assert.Equal(t + 2000, agent.InFlightStartMs);
+        Assert.Equal(new[] { "early", "same-time" }, result.Responses.Select(r => r.Model));
+    }
+
+    [Fact]
+    public async Task ZCode_title_is_optional_and_parent_can_have_no_usage_or_message()
+    {
+        var path = DbPath(_home);
+        var t = _home.T0;
+        using (var db = Open(path))
+        {
+            CreateSchema(db);
+            InsertSession(db, "main", null, "/work/buoy", t, t);
+            InsertSession(db, "child", "main", "/work/buoy", t, t);
+            InsertUsage(db, "r", "child", t, t + 1000, 1000, 100, 30, 0, 90, 0);
+            Exec(db, "ALTER TABLE session DROP COLUMN title");
+        }
+        using var reader = Reader();
+        var read = await reader.ReadLiveAsync(_home.Now, Only);
+        var frame = new LiveSpeedEngine().Compute(read.Responses, read.Agents, _home.Now, _home.Day);
+        var group = Assert.Single(frame.Sources.SelectMany(s => s.Conversations));
+        Assert.Equal("main", group.Agent.SessionId);
+        Assert.Null(group.Agent.SessionTitle);
+        Assert.Equal(30, Assert.Single(group.Members).OutputTokensToday);
+    }
+
+    [Fact]
     public async Task ZCode_reads_model_usage_and_uses_latest_message_and_running_tool_for_phase()
     {
         var dbPath = DbPath(_home);

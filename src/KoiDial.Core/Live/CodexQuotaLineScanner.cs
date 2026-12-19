@@ -10,10 +10,10 @@ internal sealed class CodexQuotaLineScanner(CodexSessionParser session)
 {
     private const long CopiedHistoryToleranceMs = 2000;
 
-    public void Apply(ReadOnlySpan<byte> line, List<LiveQuotaObservation> output)
+    public void Apply(ReadOnlyMemory<byte> line, List<LiveQuotaObservation> output)
     {
         // 不相关的大多数行直接跳过，避免为了额度再解析所有行。
-        if (line.IndexOf("rate_limits"u8) < 0)
+        if (line.Span.IndexOf("rate_limits"u8) < 0)
         {
             return;
         }
@@ -21,7 +21,7 @@ internal sealed class CodexQuotaLineScanner(CodexSessionParser session)
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(line.ToArray(), new JsonDocumentOptions { MaxDepth = 256 });
+            document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 256 });
         }
         catch (JsonException)
         {
