@@ -775,7 +775,13 @@ public partial class MainWindow : Window
         var fillBrush = Brush(warning ? "AppOrangeBrush" : "AppAccentBrush");
         var reset = FormatQuotaReset(window);
         var percent = window.UsedPercent is { } knownPercent ? $"{knownPercent:0.#}%" : "—";
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
+        // 第一行只放窗口标题，第二行放进度条与百分比 / 金额 / 重置时间。
+        // 数值列用固定宽度，5h / 7d 两行的进度条和右侧文字都对齐。
+        var grid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,40,124,100")
+        };
 
         grid.Children.Add(new TextBlock
         {
@@ -783,7 +789,8 @@ public partial class MainWindow : Window
             FontSize = 12,
             FontWeight = FontWeight.Normal,
             Foreground = Brush("AppTextBrush"),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
 
         var bar = new Controls.QuotaBar
@@ -792,7 +799,7 @@ public partial class MainWindow : Window
             Height = 5,
             MinHeight = 5,
             MinWidth = 80,
-            Margin = new Thickness(9, 0, 9, 0),
+            Margin = new Thickness(0, 6, 9, 0),
             VerticalAlignment = VerticalAlignment.Center,
             TrackBrush = Brush("AppBorderBrush"),
             FillBrush = fillBrush,
@@ -811,7 +818,7 @@ public partial class MainWindow : Window
             }
         }
 
-        Grid.SetColumn(bar, 1);
+        Grid.SetRow(bar, 1);
         grid.Children.Add(bar);
 
         var value = new TextBlock
@@ -825,11 +832,15 @@ public partial class MainWindow : Window
             Foreground = Brush(warning ? "AppOrangeBrush" : "AppTextBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(value, 2);
+        Grid.SetRow(value, 1);
+        Grid.SetColumn(value, 1);
         grid.Children.Add(value);
 
         var amount = BuildQuotaAmountText(estimate);
-        Grid.SetColumn(amount, 3);
+        amount.TextAlignment = TextAlignment.Right;
+        amount.TextTrimming = TextTrimming.CharacterEllipsis;
+        Grid.SetRow(amount, 1);
+        Grid.SetColumn(amount, 2);
         grid.Children.Add(amount);
 
         var resetText = new TextBlock
@@ -840,9 +851,11 @@ public partial class MainWindow : Window
             Margin = new Thickness(8, 0, 0, 0),
             MinWidth = 50,
             TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
-        Grid.SetColumn(resetText, 4);
+        Grid.SetRow(resetText, 1);
+        Grid.SetColumn(resetText, 3);
         grid.Children.Add(resetText);
 
         var row = new Border
