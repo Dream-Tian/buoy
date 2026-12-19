@@ -45,6 +45,8 @@ public partial class MainWindow : Window
     private const double FullHeight = 470;
     private const double MiniWidth = 180;
     private const double MiniHeight = 54;
+    private double _fullWidth = FullWidth;
+    private double _fullHeight = FullHeight;
     private bool _lastRefreshHadError;
     private DateTimeOffset? _lastSuccessfulRefreshUtc;
 
@@ -59,6 +61,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        FullScale.ScaleChanged += (_, _) => RefreshVibrancy();
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
         NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         PositionChanged += (_, _) =>
@@ -68,6 +71,15 @@ public partial class MainWindow : Window
             if (!_suppressCornerCheck &&
                 App.Settings.HasWindowCorner &&
                 !IsAtConfiguredCorner())
+            {
+                ClearWindowCorner();
+            }
+        };
+        Resized += (_, eventArgs) =>
+        {
+            // 用户缩放和拖动一样，都会让固定顶角的窗口离开原来的位置。
+            if (!_suppressCornerCheck && _hasBeenShown && eventArgs.Reason == WindowResizeReason.User
+                && App.Settings.HasWindowCorner)
             {
                 ClearWindowCorner();
             }
@@ -165,11 +177,13 @@ public partial class MainWindow : Window
     public void ApplyWindowMode()
     {
         var mode = CurrentMode();
-        var changed = mode != _appliedMode;
+        var previousMode = _appliedMode;
+        var changed = mode != previousMode;
         _appliedMode = mode;
 
-        FullShell.IsVisible = mode == ShellMode.Full;
+        FullScale.IsVisible = FullShell.IsVisible = mode == ShellMode.Full;
         MiniShell.IsVisible = mode == ShellMode.Mini;
+        WindowsResizeZones.IsVisible = OperatingSystem.IsWindows() && mode == ShellMode.Full;
         Topmost = App.Settings.KeepWindowOnTop;
         RefreshVibrancy();
 
@@ -186,18 +200,32 @@ public partial class MainWindow : Window
         _suppressCornerCheck = true;
         try
         {
-            switch (mode)
+            if (WindowState != WindowState.Normal)
             {
-                case ShellMode.Mini:
-                    Width = MiniWidth;
-                    Height = MiniHeight;
-                    RenderMini();
-                    break;
+                WindowState = WindowState.Normal;
+            }
 
-                default:
-                    Width = FullWidth;
-                    Height = FullHeight;
-                    break;
+            if (mode == ShellMode.Mini)
+            {
+                if (previousMode == ShellMode.Full)
+                {
+                    _fullWidth = Math.Max(FullWidth, Width);
+                    _fullHeight = Math.Max(FullHeight, Height);
+                }
+                CanResize = false;
+                MinWidth = MiniWidth;
+                MinHeight = MiniHeight;
+                Width = MiniWidth;
+                Height = MiniHeight;
+                RenderMini();
+            }
+            else
+            {
+                Width = _fullWidth;
+                Height = _fullHeight;
+                MinWidth = FullWidth;
+                MinHeight = FullHeight;
+                CanResize = true;
             }
 
             if (App.Settings.HasWindowCorner)
@@ -250,7 +278,8 @@ public partial class MainWindow : Window
     {
         // 迷你卡片高度只有 54，圆角最多收到 27，免得超过半高。
         var radius = App.Settings.NormalizedCornerRadius;
-        App.ApplyWindowVibrancy(this, CurrentMode() == ShellMode.Mini ? Math.Min(radius, 27) : radius);
+        App.ApplyWindowVibrancy(this, CurrentMode() == ShellMode.Mini
+            ? Math.Min(radius, 27) : radius * FullScale.Scale);
         _historyWindow?.ApplyShellStyle();
     }
 

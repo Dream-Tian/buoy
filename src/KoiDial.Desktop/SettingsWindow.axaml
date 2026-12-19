@@ -93,7 +93,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="置于顶角" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="窗口贴到当前屏幕的角落；手动拖动后自动取消" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="窗口贴到当前屏幕的角落；手动拖动或缩放后自动取消" />
                   </StackPanel>
                   <ComboBox x:Name="CornerBox" Grid.Column="1" Width="112" MinHeight="26" FontSize="11" HorizontalAlignment="Right"
                             SelectionChanged="CornerBox_SelectionChanged">

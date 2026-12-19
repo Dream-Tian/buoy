@@ -9,7 +9,9 @@
         ShowInTaskbar="False"
         Width="560"
         Height="470"
-        CanResize="False"
+        MinWidth="560"
+        MinHeight="470"
+        CanResize="True"
         WindowStartupLocation="CenterScreen">
   <Window.Styles>
     <Style Selector="Button.liveRow">
@@ -34,6 +36,7 @@
     </Style>
   </Window.Styles>
   <Grid>
+  <controls:WindowScaleHost x:Name="FullScale">
   <Border x:Name="FullShell" Classes="shell">
     <Grid RowDefinitions="34,*">
       <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
@@ -217,6 +220,7 @@
 
     </Grid>
   </Border>
+  </controls:WindowScaleHost>
 
   <!-- 迷你模式：只留今日 Token 与 API 等价费用，双击卡片回到标准窗口。 -->
   <Border x:Name="MiniShell" Classes="mini" IsVisible="False">
@@ -233,5 +237,26 @@
                  Text="$0.00" Margin="6,0,0,0" MinWidth="44" VerticalAlignment="Bottom" />
     </Grid>
   </Border>
+
+  <!-- Windows 的无边框窗口需要自行标记边缘命中区，才能用鼠标拖动缩放。 -->
+  <Grid x:Name="WindowsResizeZones" IsVisible="False"
+        ColumnDefinitions="6,*,6" RowDefinitions="6,*,6">
+    <Border Grid.Row="0" Grid.Column="0" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="TopLeft" />
+    <Border Grid.Row="0" Grid.Column="1" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="Top" />
+    <Border Grid.Row="0" Grid.Column="2" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="TopRight" />
+    <Border Grid.Row="1" Grid.Column="0" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="Left" />
+    <Border Grid.Row="1" Grid.Column="2" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="Right" />
+    <Border Grid.Row="2" Grid.Column="0" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="BottomLeft" />
+    <Border Grid.Row="2" Grid.Column="1" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="Bottom" />
+    <Border Grid.Row="2" Grid.Column="2" Background="Transparent"
+            Win32Properties.NonClientHitTestResult="BottomRight" />
+  </Grid>
   </Grid>
 </Window>
