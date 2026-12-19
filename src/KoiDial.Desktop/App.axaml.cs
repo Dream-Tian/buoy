@@ -81,6 +81,7 @@ public partial class App : Application
         // 系统弹窗（比如重启时的「中断了重启」）用的是这个名字，默认值是 "Avalonia Application"。
         Name = "KoiDial";
         Settings = SettingsStore.Load();
+        UpdateService.ProxyAddressProvider = () => Settings.EffectiveProxyAddress;
         StartupLaunch.MigrateLegacyEntry();
         AvaloniaXamlLoader.Load(this);
         ApplyTheme(Settings.UseDarkTheme);
@@ -98,6 +99,9 @@ public partial class App : Application
                 HistoryReader.Dispose();
             };
             MacWidgetSnapshotPublisher.StartServer();
+            // 更新后清理 LaunchServices 里旧构建副本的登记、旧的小组件进程，否则
+            // chronod 会以 bundle version did not match 拒绝新时间线（桌面小组件空白/冻结）。
+            MacWidgetRegistration.RepairInBackground();
             desktop.MainWindow = new MainWindow();
             // 应用级菜单（菜单栏第一项）。窗口菜单只负责「窗口」，两者合起来才是完整菜单栏。
             NativeMenu.SetMenu(this, BuildAppMenu());

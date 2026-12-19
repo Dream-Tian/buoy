@@ -708,7 +708,9 @@ public partial class MainWindow : Window
             return null;
         }
 
-        var chatQuota = await _chatGptClient.ReadAsync();
+        var chatQuota = await _chatGptClient.ReadAsync(
+            App.Settings.ChatGptBaseUrl,
+            App.Settings.EffectiveProxyAddress);
         _widgetChatGpt = new WidgetChatGptQuotaSnapshot(
             chatQuota.Message,
             chatQuota.PlanName,

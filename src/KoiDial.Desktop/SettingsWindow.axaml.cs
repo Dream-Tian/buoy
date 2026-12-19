@@ -15,6 +15,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using KoiDial.History;
 using KoiDial.Live;
+using KoiDial.Platform;
 using KoiDial.Settings;
 using KoiDial.Updates;
 
@@ -83,6 +84,9 @@ public partial class SettingsWindow : Window
         OpacitySlider.Value = Math.Round(settings.NormalizedOpacity * 100);
         BackgroundColorBox.Text = settings.BackgroundColor;
         TextColorBox.Text = settings.TextColor;
+        LocalProxyEnabledBox.IsChecked = settings.LocalProxyEnabled;
+        LocalProxyBox.Text = settings.LocalProxyAddress;
+        ChatGptBaseBox.Text = settings.ChatGptBaseUrl;
         UpdateStyleLabels();
         UpdateColorSwatches();
         UpdateFilterSummary();
@@ -558,6 +562,66 @@ public partial class SettingsWindow : Window
         var enabled = MiniModeBox.IsChecked == true;
         Save(App.Settings with { MiniMode = enabled });
         _mainWindow?.RefreshWindowMode();
+    }
+
+    private void LocalProxyEnabledBox_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var enabled = LocalProxyEnabledBox.IsChecked == true;
+        var proxy = App.Settings.LocalProxyAddress;
+        if (enabled)
+        {
+            if (!OutboundNetwork.TryNormalizeProxy(LocalProxyBox.Text, out proxy, out var error) || proxy.Length == 0)
+            {
+                LocalProxyEnabledBox.IsChecked = false;
+                ShowNetworkMessage(proxy.Length == 0 && error.Length == 0
+                    ? "开启本地代理前，请先填写代理地址，例如 127.0.0.1:7890。"
+                    : error, isError: true);
+                return;
+            }
+
+            LocalProxyBox.Text = proxy;
+        }
+
+        Save(App.Settings with { LocalProxyEnabled = enabled, LocalProxyAddress = proxy });
+        ShowNetworkMessage(enabled ? "已开启本地代理，正在重新读取 ChatGPT 配额。" : "已关闭本地代理，联网跟随系统代理。", isError: false);
+        _ = _mainWindow?.RefreshAfterSettingsAsync();
+    }
+
+    private void SaveNetworkButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        if (!OutboundNetwork.TryNormalizeProxy(LocalProxyBox.Text, out var proxy, out var proxyError))
+        {
+            ShowNetworkMessage(proxyError, isError: true);
+            return;
+        }
+
+        if (!OutboundNetwork.TryNormalizeChatGptBaseUrl(ChatGptBaseBox.Text, out var baseUrl, out var baseError))
+        {
+            ShowNetworkMessage(baseError, isError: true);
+            return;
+        }
+
+        var enabled = LocalProxyEnabledBox.IsChecked == true;
+        if (enabled && proxy.Length == 0)
+        {
+            ShowNetworkMessage("开启本地代理前，请先填写代理地址，例如 127.0.0.1:7890。", isError: true);
+            return;
+        }
+
+        LocalProxyBox.Text = proxy;
+        ChatGptBaseBox.Text = baseUrl;
+        Save(App.Settings with { LocalProxyEnabled = enabled, LocalProxyAddress = proxy, ChatGptBaseUrl = baseUrl });
+        ShowNetworkMessage("网络设置已保存，正在重新读取 ChatGPT 配额。", isError: false);
+        _ = _mainWindow?.RefreshAfterSettingsAsync();
+    }
+
+    private void ShowNetworkMessage(string text, bool isError)
+    {
+        NetworkMessage.Text = text;
+        NetworkMessage.IsVisible = text.Length > 0;
+        NetworkMessage.Foreground = (IBrush)this.FindResource(isError ? "AppRedBrush" : "AppMutedBrush")!;
     }
 
     private void OpenFolderButton_Click(object? sender, RoutedEventArgs e)

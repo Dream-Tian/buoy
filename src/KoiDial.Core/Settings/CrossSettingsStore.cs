@@ -37,7 +37,10 @@ public sealed record CrossAppSettings(
     bool ShowLiveInputTpm = true,
     bool ShowLiveOutputSpeed = true,
     bool ShowLiveTodayOutput = true,
-    bool ShowLiveCacheHitRate = true)
+    bool ShowLiveCacheHitRate = true,
+    bool LocalProxyEnabled = false,
+    string LocalProxyAddress = "",
+    string ChatGptBaseUrl = "")
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -177,6 +180,9 @@ public sealed record CrossAppSettings(
     public IReadOnlyList<string> SelectedModels => ModelFilter ?? [];
 
     public bool HasModelFilter => ModelFilter is { Count: > 0 };
+
+    /// <summary>实际交给 HttpClient 的本地代理地址；未开启时为空，沿用系统代理。</summary>
+    public string EffectiveProxyAddress => LocalProxyEnabled ? LocalProxyAddress.Trim() : string.Empty;
 }
 
 /// <summary>
@@ -279,7 +285,10 @@ public sealed class CrossSettingsStore
             ExplicitlyEnabledLiveSources = NormalizeSourceIds(settings.ExplicitlyEnabledLiveSources),
             UsageSyncFolder = settings.NormalizedUsageSyncFolder,
             UsageSyncEnabled = settings.UsageSyncEnabled,
-            DeviceName = string.IsNullOrWhiteSpace(settings.DeviceName) ? null : settings.DeviceName.Trim()
+            DeviceName = string.IsNullOrWhiteSpace(settings.DeviceName) ? null : settings.DeviceName.Trim(),
+            LocalProxyEnabled = settings.LocalProxyEnabled,
+            LocalProxyAddress = settings.LocalProxyAddress?.Trim() ?? string.Empty,
+            ChatGptBaseUrl = settings.ChatGptBaseUrl?.Trim() ?? string.Empty
         };
         // 写盘失败（目录只读、磁盘满、被安全软件挡住）不该让整个应用崩掉：
         // 内存里的设置照样生效，只是这次没落盘。
@@ -360,7 +369,10 @@ public sealed class CrossSettingsStore
         stored.ShowLiveInputTpm,
         stored.ShowLiveOutputSpeed,
         stored.ShowLiveTodayOutput,
-        stored.ShowLiveCacheHitRate);
+        stored.ShowLiveCacheHitRate,
+        stored.LocalProxyEnabled,
+        stored.LocalProxyAddress?.Trim() ?? string.Empty,
+        stored.ChatGptBaseUrl?.Trim() ?? string.Empty);
 
     private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
     {
@@ -454,6 +466,12 @@ public sealed class CrossSettingsStore
         public bool UsageSyncEnabled { get; set; }
 
         public string? DeviceName { get; set; }
+
+        public bool LocalProxyEnabled { get; set; }
+
+        public string? LocalProxyAddress { get; set; }
+
+        public string? ChatGptBaseUrl { get; set; }
     }
 
     /// <summary>

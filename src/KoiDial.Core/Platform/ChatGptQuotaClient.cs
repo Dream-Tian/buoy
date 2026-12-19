@@ -25,10 +25,11 @@ public sealed record ChatGptQuotaSnapshot(
 /// </summary>
 public sealed class ChatGptQuotaClient
 {
-    private const string UsageUrl = "https://chatgpt.com/backend-api/wham/usage";
     private const string TokenUrl = "https://auth.openai.com/oauth/token";
     private const string OAuthClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
-    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly object _clientGate = new();
+    private HttpClient? _httpClient;
+    private string _httpProxyKey = string.Empty;
 
     /// <summary>
     /// 本机是否存在 Codex 的 ChatGPT 官方登录。没有登录就不显示 ChatGPT 额度，
@@ -49,7 +50,18 @@ public sealed class ChatGptQuotaClient
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized))).ToLowerInvariant();
     }
 
-    public async Task<ChatGptQuotaSnapshot> ReadAsync(CancellationToken cancellationToken = default)
+    public Task<ChatGptQuotaSnapshot> ReadAsync(CancellationToken cancellationToken = default) =>
+        ReadAsync(null, null, cancellationToken);
+
+    /// <summary>
+    /// 读取官方 ChatGPT 配额。<paramref name="chatGptBaseUrl"/> 可以换成加速站为
+    /// chatgpt.com 生成的地址（留空用官方）；<paramref name="proxyAddress"/> 是设置页
+    /// 的本地 HTTP 代理（留空跟随系统代理）。token 刷新仍请求 auth.openai.com，不经过加速地址。
+    /// </summary>
+    public async Task<ChatGptQuotaSnapshot> ReadAsync(
+        string? chatGptBaseUrl,
+        string? proxyAddress,
+        CancellationToken cancellationToken = default)
     {
         if (ReadAuthTokens() is not { } credentials)
         {
@@ -57,7 +69,7 @@ public sealed class ChatGptQuotaClient
         }
 
         var (accessToken, accountId, refreshToken) = credentials;
-        var usage = await TryUsageAsync(accessToken, accountId, cancellationToken);
+        var usage = await TryUsageAsync(accessToken, accountId, chatGptBaseUrl, proxyAddress, cancellationToken);
         if (usage is { Snapshot: not null })
         {
             return usage.Snapshot;
@@ -70,30 +82,35 @@ public sealed class ChatGptQuotaClient
                 null, false, null, null);
         }
 
-        var refreshed = await TryRefreshAsync(refreshToken, cancellationToken);
+        var refreshed = await TryRefreshAsync(refreshToken, proxyAddress, cancellationToken);
         if (refreshed is null)
         {
             return new ChatGptQuotaSnapshot("登录已过期，请在 Codex 里重新登录 ChatGPT 账号。", null, false, null, null);
         }
 
         PersistTokens(refreshed.Value);
-        usage = await TryUsageAsync(refreshed.Value.accessToken, accountId, cancellationToken);
+        usage = await TryUsageAsync(refreshed.Value.accessToken, accountId, chatGptBaseUrl, proxyAddress, cancellationToken);
         return usage is { Snapshot: not null } ? usage.Snapshot
             : new ChatGptQuotaSnapshot("ChatGPT 额度接口没有返回可用数据", null, true, null, null);
     }
 
-    private async Task<(ChatGptQuotaSnapshot? Snapshot, bool AuthRejected)> TryUsageAsync(string accessToken, string? accountId, CancellationToken cancellationToken)
+    private async Task<(ChatGptQuotaSnapshot? Snapshot, bool AuthRejected)> TryUsageAsync(
+        string accessToken,
+        string? accountId,
+        string? chatGptBaseUrl,
+        string? proxyAddress,
+        CancellationToken cancellationToken)
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, UsageUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, OutboundNetwork.BuildUsageUrl(chatGptBaseUrl));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             if (!string.IsNullOrWhiteSpace(accountId))
             {
                 request.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", accountId);
             }
 
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            using var response = await HttpClientFor(proxyAddress).SendAsync(request, cancellationToken);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 return (null, true);
@@ -114,7 +131,10 @@ public sealed class ChatGptQuotaClient
         }
     }
 
-    private async Task<(string accessToken, string? refreshToken, string? idToken)?> TryRefreshAsync(string refreshToken, CancellationToken cancellationToken)
+    private async Task<(string accessToken, string? refreshToken, string? idToken)?> TryRefreshAsync(
+        string refreshToken,
+        string? proxyAddress,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -127,7 +147,7 @@ public sealed class ChatGptQuotaClient
                     ["refresh_token"] = refreshToken
                 })
             };
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            using var response = await HttpClientFor(proxyAddress).SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -145,6 +165,25 @@ public sealed class ChatGptQuotaClient
         catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException or TaskCanceledException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 代理设置变化后重建客户端。HttpClient 在构造时固定了代理，不能直接改。
+    /// </summary>
+    private HttpClient HttpClientFor(string? proxyAddress)
+    {
+        var key = proxyAddress?.Trim() ?? string.Empty;
+        lock (_clientGate)
+        {
+            if (_httpClient is null || !string.Equals(_httpProxyKey, key, StringComparison.Ordinal))
+            {
+                _httpClient?.Dispose();
+                _httpClient = OutboundNetwork.CreateClient(key, TimeSpan.FromSeconds(10));
+                _httpProxyKey = key;
+            }
+
+            return _httpClient;
         }
     }
 

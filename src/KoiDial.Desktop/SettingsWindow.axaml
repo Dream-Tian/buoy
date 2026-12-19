@@ -47,7 +47,7 @@
 
           </StackPanel>
 
-          <StackPanel x:Name="GeneralPage" IsVisible="False">
+          <StackPanel x:Name="GeneralPage" IsVisible="False" Spacing="8">
             <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="9">
                 <TextBlock Classes="section-title" Text="窗口与启动" />
@@ -120,6 +120,35 @@
                   </StackPanel>
                   <CheckBox x:Name="LaunchAtLoginBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Click="LaunchAtLoginBox_Click" />
                 </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="group" Padding="12,10">
+              <StackPanel Spacing="9">
+                <TextBlock Classes="section-title" Text="网络" />
+                <Border Classes="rule" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="使用本地代理" Foreground="{DynamicResource AppTextBrush}" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap"
+                               Text="只影响 KoiDial 的联网请求（ChatGPT 配额与更新），不改系统代理。代理软件需要开着并开启 HTTP 代理端口。" />
+                  </StackPanel>
+                  <CheckBox x:Name="LocalProxyEnabledBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
+                            Click="LocalProxyEnabledBox_Click" />
+                </Grid>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="muted" Text="本地代理地址（HTTP，主机:端口）" />
+                  <TextBox x:Name="LocalProxyBox" Classes="field" MinHeight="30" Watermark="127.0.0.1:7890" />
+                </StackPanel>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="muted" Text="ChatGPT 配额接口（留空使用官方 chatgpt.com）" />
+                  <TextBox x:Name="ChatGptBaseBox" Classes="field" MinHeight="30" Watermark="https://chatgpt.com" />
+                  <TextBlock Classes="muted" TextWrapping="Wrap"
+                             Text="可填 fast1.fly 等加速站为 chatgpt.com 生成的加速地址（带 /backend-api 的地址会自动截成源站）。只影响配额查询，不改变 Codex 的登录凭据。" />
+                </StackPanel>
+                <TextBlock x:Name="NetworkMessage" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                  <Button x:Name="SaveNetworkButton" Classes="action" Content="保存网络设置" Click="SaveNetworkButton_Click" />
+                </StackPanel>
               </StackPanel>
             </Border>
           </StackPanel>

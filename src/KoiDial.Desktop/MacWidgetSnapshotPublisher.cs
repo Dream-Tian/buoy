@@ -1,4 +1,5 @@
 using KoiDial.Settings;
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -111,6 +112,28 @@ internal static class MacWidgetSnapshotPublisher
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             _bridgeUnavailable = true;
+        }
+    }
+
+    /// <summary>
+    /// 不管刷新节流，立刻让 WidgetKit 重新取这个小组件的时间线。启动时修完
+    /// LaunchServices 登记后，用它把一个空白的旧小组件重新拉起来。
+    /// </summary>
+    public static void ReloadNow(WidgetKind kind)
+    {
+        if (!OperatingSystem.IsMacOS() || _bridgeUnavailable)
+        {
+            return;
+        }
+
+        try
+        {
+            ReloadWidget(kind == WidgetKind.Usage ? "BuoyUsageWidget" : "BuoyChatGptWidget");
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            _bridgeUnavailable = true;
+            Trace.WriteLine($"KoiDial widget bridge unavailable: {exception.Message}");
         }
     }
 

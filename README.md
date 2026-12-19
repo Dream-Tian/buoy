@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.8.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.9.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -115,8 +115,10 @@ GitHub Actions 构建的 macOS 包使用临时签名，未经公证，系统小�
 - 主窗口支持拖动边缘缩放，当前 560 × 470 为最小尺寸；放大后字号、表盘、曲线和留白一起按比例放大，多出来的高度仍留给来源列表。迷你卡片保持固定大小。
 - 在「现在」页点来源左侧的箭头，展开会话列表。Codex、DSH、ZCode 和 OpenCode 优先显示本机保存的会话名，缺少标题时显示项目名。同名会话用序号区分。鼠标悬停可查看名称、项目、模型和短编号。点击会话查看合计，点会话左侧的箭头展开智能体明细。只有同一来源提供明确的父会话 ID 才会合并。列表可以用触控板或滚轮滚动，右侧不显示滚动条。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
-- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、设备、关于六页；「来源」页管 16 个本机会话来源（自动检测已安装或使用过的来源，亦可手动开关），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管「现在」页显示列、主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「设备」页管多设备同步、共享文件夹、本机名称和设备列表；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
+- 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、设备、关于六页；「来源」页管 16 个本机会话来源（自动检测已安装或使用过的来源，亦可手动开关），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式、开机自启和本地代理 / ChatGPT 配额接口；「外观」页管「现在」页显示列、主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「设备」页管多设备同步、共享文件夹、本机名称和设备列表；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
 - 「系统小组件范围」决定 WidgetKit 小组件看的是今日、本周、本月，还是最近 7 天 / 30 天。
+- 「通用 → 网络」的**本地代理**只影响 KoiDial 自己的联网请求（ChatGPT 配额读取、token 刷新和更新检查），不会改动系统代理。填 HTTP 代理地址（如 `127.0.0.1:7890`，Clash / Mihomo 的混合端口即可）并勾选后，即使系统代理没开，KoiDial 也会走这个本地代理；代理软件本身需要在运行并开启 HTTP 端口。不勾选或留空时沿用系统代理。
+- **ChatGPT 配额接口**留空使用官方 `https://chatgpt.com`。若在用 fast1.fly 这类加速站，填它为 `chatgpt.com` 生成的加速地址（例如 `https://xxxx.fast1.fly`）即可让配额查询走加速线路；带 `/backend-api/codex` 的地址粘贴后会自动截成源站。它只替换配额查询的地址，Codex 的登录凭据不变，刷新 token 仍请求 `auth.openai.com`。加速地址只转发到它配置的源站：映射到 x.com 的地址不能用来取 ChatGPT 配额。
 
 ## macOS 系统小组件
 
@@ -126,6 +128,8 @@ GitHub Actions 构建的 macOS 包使用临时签名，未经公证，系统小�
 - **KoiDial ChatGPT 配额**显示 Codex 官方登录各窗口的**剩余**百分比和重置时间。未收到使用率或窗口已过期时，百分比显示 `—`。
 
 读取离线快照时，标题旁会标明「缓存」。点小组件可打开 KoiDial 并重新取数。主程序会分别通知用量和配额组件更新，连续的用量变化合并到约一分钟一次。切换统计时段、筛选模型或手动刷新时会立即请求更新，实际显示时间由 WidgetKit 调度。开启「仅窗口可见时刷新」后，隐藏主窗口会暂停定时取数。
+
+应用被原地更新后，macOS 的 LaunchServices 里可能还留着旧构建副本的登记，旧的 `KoiDialWidget` 进程也可能还映射着上一版扩展。此时 chronod 会以 `Bundle version did not match; LaunchServices DB may need to be rebuilt` 拒绝新时间线：配额小组件显示空白，用量小组件停在旧值。主程序每次启动都会在后台清理指向旧副本的登记、结束旧的小组件进程、重新登记当前 `.app` 与扩展，并在确实修过东西时重启 chronod、刷新两个组件；安装 / 更新脚本也会结束旧的小组件进程。
 
 主程序在本机回环地址 `127.0.0.1:47821/usage.json` 提供最新快照。接口不可用时，扩展通过只读的 `temporary-exception` 权限读取数据目录下的 `widget-snapshot.json`，兼容已有 Buoy 目录。快照也不可用时会提示打开 KoiDial。
 
@@ -150,7 +154,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 - 多设备同步默认关闭。启用后只由 KoiDial 读写你选择的同步文件夹下的 `devices/device-<本机 uuid>.json`（另在数据目录保存 `device-id.txt`）。除每日统计计数和模型 / 来源名外，同步文件还包含用于配额估算的最近 30 天 Codex 响应时间、模型、token 计数、官方额度观测，以及当前账号 id 的 SHA-256 指纹；不含对话正文、原始日志、本机路径、文件游标、token 或账号 id 原文。「现在」页、今日摘要、托盘、迷你卡片和系统小组件仍只使用本机数据；Codex 配额页只合并账号指纹相同的设备。
 - 首次索引后，普通日志从断点继续读取，文件监听配合定期检查。源日志被清理后，已保存的本机会话用量仍计入历史。改写、截断或变更的 Codex 压缩归档需要重新读取相应文件。OpenCode 每次按数据库当前快照重放，数据库文件或 WAL 变化时整体替换它的事件。
 - 在设置「关于」页管理本机会话历史。默认永久保留，也可只保留最近 30 / 90 / 180 / 365 / 730 天。清空后按现有日志重建，已删除日志的日子无法自动恢复。原始会话日志和一次性迁移备份不受此操作影响。
-- 除 Codex 官方登录的 ChatGPT 额度查询与更新检查外，不访问外部网络；系统小组件的本机回环接口 `127.0.0.1:47821` 只监听本机。
+- 除 Codex 官方登录的 ChatGPT 额度查询与更新检查外，不访问外部网络；系统小组件的本机回环接口 `127.0.0.1:47821` 只监听本机。若在「通用 → 网络」配置了本地代理或 ChatGPT 配额加速地址，这两类请求会分别改走你填写的地址。
 - 更新检查只访问更新清单；只有在用户点击「下载并安装」后才会下载当前平台的安装包并校验清单里的 SHA-256，不上传任何本机数据。下载和安装过程不会修改系统安全设置。
 
 ## 从源码运行

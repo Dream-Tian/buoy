@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using KoiDial.Platform;
 using KoiDial.Updates;
 
 namespace KoiDial;
@@ -19,7 +20,38 @@ internal sealed record UpdateDownloadProgress(long Received, long Total, double?
 /// </summary>
 internal static class UpdateService
 {
-    private static readonly HttpClient Http = CreateHttpClient();
+    private const string LsRegister =
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+    /// <summary>由 App 启动时设置：返回设置页里的本地代理地址；为空时跟随系统代理。</summary>
+    public static Func<string?> ProxyAddressProvider { get; set; } = static () => null;
+
+    private static readonly object HttpGate = new();
+    private static HttpClient? _http;
+    private static string _httpProxyKey = "\0";
+
+    /// <summary>
+    /// 设置页改了本地代理后，下一次请求自动换用新代理；留空时仍跟随系统代理。
+    /// </summary>
+    private static HttpClient Http
+    {
+        get
+        {
+            var key = ProxyAddressProvider() ?? string.Empty;
+            lock (HttpGate)
+            {
+                if (_http is not null && string.Equals(_httpProxyKey, key, StringComparison.Ordinal))
+                {
+                    return _http;
+                }
+
+                _http?.Dispose();
+                _http = CreateHttpClient(key);
+                _httpProxyKey = key;
+                return _http;
+            }
+        }
+    }
 
     public static Version CurrentVersion =>
         Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0);
@@ -256,6 +288,7 @@ internal static class UpdateService
         int processId)
     {
         var backup = appPath + ".update-backup";
+        var appexPath = Path.Combine(appPath, "Contents", "PlugIns", "KoiDialWidget.appex");
         var lines = new[]
         {
             "#!/bin/sh",
@@ -266,6 +299,10 @@ internal static class UpdateService
             $"  if /bin/mv {ShellQuote(newAppPath)} {ShellQuote(appPath)}; then",
             $"    /bin/rm -rf {ShellQuote(backup)}",
             $"    /bin/rm -rf {ShellQuote(stagingPath)}",
+            // 旧小组件进程还映射着被换掉的扩展，结束它；重新登记当前包，chronod 才会用新扩展。
+            $"    /usr/bin/pkill -f {ShellQuote("KoiDialWidget.appex/Contents/MacOS/KoiDialWidget")} >/dev/null 2>&1 || true",
+            $"    {ShellQuote(LsRegister)} -f {ShellQuote(appPath)} >/dev/null 2>&1 || true",
+            $"    [ -d {ShellQuote(appexPath)} ] && /usr/bin/pluginkit -a {ShellQuote(appexPath)} >/dev/null 2>&1 || true",
             $"    /usr/bin/open {ShellQuote(appPath)}",
             "    exit 0",
             "  fi",
@@ -300,9 +337,9 @@ internal static class UpdateService
         }
     }
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateHttpClient(string proxyAddress)
     {
-        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var client = OutboundNetwork.CreateClient(proxyAddress, Timeout.InfiniteTimeSpan);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("KoiDial");
         return client;
     }

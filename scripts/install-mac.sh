@@ -41,6 +41,8 @@ if ! mv "$stage/KoiDial.app" "$target"; then
   if [ -e "$stage/previous.app" ]; then mv "$stage/previous.app" "$previous"; fi
   exit 1
 fi
+# 旧的小组件进程还映射着被替换的扩展文件，结束它，chronod 才会拉起新扩展。
+/usr/bin/pkill -f 'KoiDialWidget.appex/Contents/MacOS/KoiDialWidget' 2>/dev/null || true
 # 替换 bundle 后 LaunchServices 可能还挂着旧记录（我们见过 launch-disabled），
 # 强制重新登记一次，再让 pluginkit 记录新的扩展路径。
 "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" -f "$target" 2>/dev/null || true
