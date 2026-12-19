@@ -36,6 +36,7 @@ def main() -> int:
         notes = {
             "1.6.0": "Buoy 现已更名为 KoiDial（有余）。1.5.0 用户请退出旧版，从 GitHub Releases 手动安装一次。原设置和历史会自动沿用。",
             "1.7.0": "新增 Codex / DSH 实时会话标题、今日缓存命中率，并支持主窗口自由缩放和界面等比放大。",
+            "1.7.1": "修复 macOS 主窗口拖动边缘无法缩放的问题。",
         }.get(args.version, f"KoiDial {args.version}")
     if args.notes_file:
         notes = Path(args.notes_file).read_text(encoding="utf-8").strip()
