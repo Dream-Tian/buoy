@@ -56,7 +56,7 @@ public partial class MainWindow
             NowEstimateText.Text = meter.EstimatedShare < 0.01 ? "< 1% 估算" : $"≈ {meter.EstimatedShare * 100:0}% 估算";
 
         SetNowStatusVisual(hasSpeed || meter?.IsGenerating == true);
-        RenderNowSources(sources);
+        var selectedName = RenderNowSources(sources);
         if (meter is null)
         {
             _expandedSources.Clear();
@@ -76,12 +76,12 @@ public partial class MainWindow
             : meter.ToolAgents > 0 ? "调用工具" : meter.WaitingAgents > 0 ? "等待日志"
             : hasSpeed ? "刚刚输出" : "空闲";
         var title = source is null ? "全部来源" : LiveSources.DisplayName(source.SourceId);
-        if (session is not null) title += $" · {SessionName(session)}";
+        if (session is not null) title += $" · {selectedName ?? SessionName(session)}";
         else if (meter.IsGenerating) title += $" · {meter.GeneratingAgents} 个会话生成中";
         else if (meter.ToolAgents > 0) title += $" · {meter.ToolAgents} 个会话调用工具";
         else if (source is null) title += " · 合计";
         NowActiveTitleText.Text = title;
-        ToolTip.SetTip(NowActiveTitleText, title);
+        ToolTip.SetTip(NowActiveTitleText, session is null ? title : SessionTip(session, title));
         NowActiveDetailText.Text = _liveRead is not null && _liveRead.Sources.Where(s => s.Enabled).All(s => !s.RootExists)
                 ? "未找到已开启来源的会话目录"
                 : $"近 1 分钟输入 {FormatCount(meter.InputTokensLastMinute)} token"
@@ -102,15 +102,20 @@ public partial class MainWindow
     private static string SessionName(LiveSessionFrame session)
     {
         var agent = session.Agent;
-        // 同一项目中经常并行运行多个同模型会话。用短标识区分，避免显示文件路径或原始会话 ID。
-        var bytes = Encoding.UTF8.GetBytes($"{agent.Id}\0{agent.SessionId}");
-        var suffix = Convert.ToHexString(SHA256.HashData(bytes).AsSpan(0, 3));
-        var model = string.IsNullOrWhiteSpace(agent.Model) ? "" : $" · {agent.Model}";
-        var name = agent.IsSubagent ? $"子会话 {agent.Project}".TrimEnd() : agent.Project ?? "会话";
-        return $"{name} #{suffix}{model}";
+        var name = agent.SessionTitle ?? agent.Project ?? "未命名会话";
+        return agent.IsSubagent ? $"子会话 · {name}" : name;
     }
 
-    private void RenderNowSources(LiveSourceFrame[] sources)
+    private static string SessionTip(LiveSessionFrame session, string name)
+    {
+        var agent = session.Agent;
+        var bytes = Encoding.UTF8.GetBytes($"{agent.Id}\0{agent.SessionId}");
+        var suffix = Convert.ToHexString(SHA256.HashData(bytes).AsSpan(0, 3));
+        var details = new[] { agent.SessionTitle is null ? null : agent.Project, agent.Model, $"#{suffix}" };
+        return $"{name}\n{string.Join(" · ", details.Where(s => !string.IsNullOrWhiteSpace(s)))}";
+    }
+
+    private string? RenderNowSources(LiveSourceFrame[] sources)
     {
         if (sources.Length == 0)
         {
@@ -122,11 +127,12 @@ public partial class MainWindow
                     Text = "今天还没有本机会话记录", FontSize = 11,
                     Foreground = Brush("AppMutedBrush"), Margin = new Thickness(0, 5, 0, 4)
                 });
-            return;
+            return null;
         }
 
         // 保持同一行的按钮实例，避免半秒刷新打断点击、键盘焦点或滚动。
         var visible = new HashSet<LiveScope>();
+        string? selectedName = null;
         foreach (var source in sources)
         {
             var id = source.SourceId;
@@ -134,15 +140,28 @@ public partial class MainWindow
             var sessions = source.Sessions.Where(HasActivity).ToArray();
             Update(new LiveScope(id), source, $"{LiveSources.DisplayName(id)}  ·  {sessions.Length}");
             if (!expanded) continue;
-            foreach (var session in sessions.OrderByDescending(s => s.IsGenerating || s.OutputSpeed > 0.05)
-                         .ThenByDescending(s => s.ToolAgents + s.WaitingAgents))
-                Update(new LiveScope(id, session.Key), session, SessionName(session));
+            // 先按稳定的会话顺序区分同名项，避免生成状态变化时编号跟着跳动。
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var named = sessions.Select(session =>
+            {
+                var name = SessionName(session);
+                var number = counts[name] = counts.GetValueOrDefault(name) + 1;
+                return (session, label: number == 1 ? name : $"{name} ({number})");
+            });
+            foreach (var (session, label) in named.OrderByDescending(s => s.session.IsGenerating || s.session.OutputSpeed > 0.05)
+                         .ThenByDescending(s => s.session.ToolAgents + s.session.WaitingAgents))
+            {
+                var scope = new LiveScope(id, session.Key);
+                if (scope == _liveScope) selectedName = label;
+                Update(scope, session, label);
+            }
         }
 
         foreach (var key in _liveRows.Keys.Where(k => !visible.Contains(k)).ToArray())
             _liveRows.Remove(key);
         while (NowSourcesPanel.Children.Count > visible.Count)
             NowSourcesPanel.Children.RemoveAt(visible.Count);
+        return selectedName;
 
         void Update(LiveScope scope, LiveMeterFrame meter, string name)
         {
@@ -228,6 +247,8 @@ public partial class MainWindow
             _dot.Fill = owner.Brush(_toggle is not null ? LiveSources.BrushKey(scope.Source)
                 : meter.IsGenerating || meter.OutputSpeed > 0.05 ? "AppLiveStartBrush" : "AppSubtleBrush");
             _name.Text = name;
+            if (meter is LiveSessionFrame session)
+                ToolTip.SetTip(_select, SessionTip(session, name));
             _name.Foreground = owner.Brush(active ? "AppLiveStartBrush" : "AppTextBrush");
             _input.Text = meter.InputTokensLastMinute > 0 ? FormatCount(meter.InputTokensLastMinute) : "–";
             _today.Text = meter.OutputTokensToday > 0 ? FormatCount(meter.OutputTokensToday) : "–";

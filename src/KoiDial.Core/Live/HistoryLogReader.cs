@@ -19,6 +19,7 @@ public sealed class HistoryLogReader : IDisposable
     private SessionIndex? _index;
     private bool _disposed;
     private LiveCache? _live;
+    private readonly LiveSessionTitles _titles;
     private readonly string _openCodeDbPath;
     private string? _openCodeSignature;
     private HistoryFileCursor[] _openCodeFiles = [];
@@ -43,6 +44,7 @@ public sealed class HistoryLogReader : IDisposable
         string? userHome = null)
     {
         var locations = new LiveSourceLocations(userHome, codexHome, dshHome);
+        _titles = new LiveSessionTitles(locations);
         _openCodeDbPath = locations.OpenCodeDatabasePath;
         _zcodeDbPath = locations.ZCodeDatabasePath;
         Action? notify = watch ? () => LogsChanged?.Invoke() : null;
@@ -411,7 +413,10 @@ public sealed class HistoryLogReader : IDisposable
         ReadLiveAsync(nowMs, LiveSources.LegacySelection(codexEnabled, dshEnabled), ct);
 
     public Task<LiveReadResult> ReadLiveAsync(long nowMs, IReadOnlyCollection<string> enabledSources,
-        CancellationToken ct = default) => Run(() =>
+        CancellationToken ct = default) =>
+        Run(() => _titles.Attach(ReadLive(nowMs, enabledSources, ct), nowMs), ct);
+
+    private LiveReadResult ReadLive(long nowMs, IReadOnlyCollection<string> enabledSources, CancellationToken ct)
     {
         const long window = 2 * 86_400_000L;
         var sources = SelectSources(enabledSources);
@@ -460,7 +465,7 @@ public sealed class HistoryLogReader : IDisposable
                 sources.Contains(LiveSources.ZCode) ? _zcodeSignature : null);
         }
         return result;
-    }, ct);
+    }
 
     private bool SourceRootExists(string id) =>
         _directories.TryGetValue(id, out var directory)

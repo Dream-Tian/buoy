@@ -34,6 +34,8 @@ internal sealed class LiveSourceLocations
 
         var codex = Home(codexHome, "CODEX_HOME", ".codex");
         var dsh = Home(dshHome, "DSH_HOME", ".dsh");
+        CodexSessionIndex = Path.Combine(codex, "session_index.jsonl");
+        DshSessionCache = Path.Combine(dsh, "storages", "session_projcache", "sessions");
         var directories = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
             [LiveSources.Codex] = [Path.Combine(codex, "sessions"), Path.Combine(codex, "archived_sessions")],
@@ -117,6 +119,8 @@ internal sealed class LiveSourceLocations
     }
 
     public string UserHome { get; }
+    public string CodexSessionIndex { get; }
+    public string DshSessionCache { get; }
     public IReadOnlyDictionary<string, string[]> Directories { get; }
     public string OpenCodeDatabasePath { get; }
     public string ZCodeDatabasePath { get; }

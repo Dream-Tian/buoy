@@ -46,6 +46,10 @@ public sealed record LiveAgent(
     string? Project,
     bool IsSubagent)
 {
+    /// <summary>只在实时视图中补充的本地会话标题，不写入索引或同步文件。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SessionTitle { get; init; }
+
     /// <summary>超过 300 秒没有任何新行的阶段视为空闲（与 Agent Speed METRICS 6.7 一致）。</summary>
     public const long StaleMs = 300_000;
 

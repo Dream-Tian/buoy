@@ -57,8 +57,8 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 
 | 来源 | 读取位置 | 说明 |
 | --- | --- | --- |
-| Codex | `~/.codex/sessions`、`archived_sessions`（`$CODEX_HOME`） | `.jsonl` 与 `.jsonl.zst`；ChatGPT 额度也来自它 |
-| DSH | `~/.dsh/sessions`（`$DSH_HOME`） | zstd 逐帧的 JSONL |
+| Codex | `~/.codex/sessions`、`archived_sessions`、`session_index.jsonl`（`$CODEX_HOME`） | 从 `.jsonl` 与 `.jsonl.zst` 读取用量和额度，从会话索引读取标题 |
+| DSH | `~/.dsh/sessions`、`storages/session_projcache/sessions`（`$DSH_HOME`） | 从 zstd 压缩的 JSONL 读取用量，从本地会话缓存读取标题 |
 | Claude Code | `~/.claude/projects`（`$CLAUDE_CONFIG_DIR/projects`） | 同一目录里 Claude Desktop 的 Code 会话也按 `entrypoint` 一并读取 |
 | Gemini CLI | `~/.gemini/tmp/*/chats`（`$GEMINI_CLI_HOME/.gemini/tmp`） | v0.39+ 的 `.jsonl`；v0.38 及更早的整份 `.json` 快照暂不读取 |
 | OpenCode | `~/.local/share/opencode/opencode.db`（`$XDG_DATA_HOME/opencode`） | 只读 SQLite（`session_v2` / `session_message`），不写库 |
@@ -112,6 +112,7 @@ GitHub Actions 构建的 macOS 包使用临时签名，未经公证，系统小�
 ## 使用
 
 - 主窗口默认打开「现在」，显示实时输出速度、1 / 2 / 5 分钟曲线、活跃来源和今日峰值。表盘右侧的「今日用量」显示所选范围的输入、输出和请求数。「配额」页显示 ChatGPT 的 5h / 7d 官方百分比与金额估算。两个页签右侧的「历史」按钮可打开独立的用量历史窗口。
+- 在「现在」页点来源左侧的箭头，展开会话列表。Codex 和 DSH 优先显示会话名，缺少标题时显示项目名。同名会话用序号区分。鼠标悬停可查看完整名称、项目、模型和短编号。点选会话后，表盘和曲线会切到该会话。
 - 标题栏右侧是关闭窗口按钮（关闭后仍留在菜单栏）。
 - 页签右边一行是刷新按钮和 ⚙ 设置。设置是独立窗口，分来源、通用、外观、筛选、设备、关于六页；「来源」页管 16 个本机会话来源（自动检测已安装或使用过的来源，亦可手动开关），它们同时供实时速度、用量历史、托盘提示、迷你卡片和系统小组件使用；「通用」页管刷新间隔、系统小组件范围、置顶、顶角、迷你模式和开机自启；「外观」页管主题、字体、圆角、不透明度和背景/文字色；「筛选」页决定统计哪些模型，改完立刻生效，不用等下次刷新；「设备」页管多设备同步、共享文件夹、本机名称和设备列表；「关于」页管更新检查、用量历史与每日汇总（已保存汇总、立即更新、保留期限、清空并回填）和本地数据目录。
 - 「系统小组件范围」决定 WidgetKit 小组件看的是今日、本周、本月，还是最近 7 天 / 30 天。
@@ -142,7 +143,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 ## 数据与隐私
 
 - 新安装的设置、快照和每日汇总放在 `~/Library/Application Support/KoiDial/`（Windows 是 `%LOCALAPPDATA%\KoiDial\`），`app-settings.json` 只存配置，不含用量明细；同目录的 `usage-history.json` 存用量历史的每日汇总（见下）。
-- 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本机会话目录。可在「来源」页逐个关闭。
+- 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本地数据源。可在「来源」页逐个关闭。会话标题仅用于本机实时显示，不写入用量索引或同步文件，也不会从聊天正文提取标题。
 - 已有 Buoy 数据时，继续使用 `~/Library/Application Support/Buoy/` 或 `%LOCALAPPDATA%\Buoy\`。在「设置 → 关于 → 本地数据」可打开实际目录。
 - `usage-history.sqlite3` 保存读取位置、文件校验摘要、会话状态、请求标识的 SHA-256 摘要、时间、模型、用量和日志中的额度观测。对话正文、提示词和工具输出不会写入索引或上传。首次建立索引时会先备份现有的 `usage-history.json` 到同目录的 `usage-history.json.pre-sqlite.bak`。
 - 多设备同步默认关闭。启用后只由 KoiDial 读写你选择的同步文件夹下的 `devices/device-<本机 uuid>.json`（另在数据目录保存 `device-id.txt`）。除每日统计计数和模型 / 来源名外，同步文件还包含用于配额估算的最近 30 天 Codex 响应时间、模型、token 计数、官方额度观测，以及当前账号 id 的 SHA-256 指纹；不含对话正文、原始日志、本机路径、文件游标、token 或账号 id 原文。「现在」页、今日摘要、托盘、迷你卡片和系统小组件仍只使用本机数据；Codex 配额页只合并账号指纹相同的设备。
