@@ -33,9 +33,9 @@ internal sealed class LiveTestHome : IDisposable
 
     public LiveSessionReader Reader() => new(CodexHome, DshHome);
 
-    public string CodexFile(string relativePath) => Path.Combine(CodexHome, relativePath);
+    public string CodexFile(string relativePath) => Path.GetFullPath(Path.Combine(CodexHome, relativePath));
 
-    public string DshFile(string relativePath) => Path.Combine(DshHome, relativePath);
+    public string DshFile(string relativePath) => Path.GetFullPath(Path.Combine(DshHome, relativePath));
 
     public string WriteCodex(string relativePath, IEnumerable<string> lines, long? mtimeMs = null)
     {
