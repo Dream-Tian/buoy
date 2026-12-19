@@ -268,6 +268,56 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void Today_cache_hit_rate_aggregates_cached_input_tokens_at_every_scope()
+    {
+        var responses = new[]
+        {
+            Response("codex:parent", Now - 2_000, Now, 100, input: 1_000, cached: 800),
+            Response("codex:child", Now - 2_000, Now, 50, agent: "child", input: 500, cached: 100),
+            Response("dsh:one", Now - 2_000, Now, 25, source: "dsh", agent: "dsh-agent", input: 400, cached: 300)
+        };
+
+        var frame = new LiveSpeedEngine().Compute(responses, [], Now, Today);
+
+        Assert.Equal(1_900, frame.InputTokensToday);
+        Assert.Equal(1_200, frame.CachedInputTokensToday);
+        Close(1_200.0 / 1_900.0, frame.CacheHitRateToday!.Value);
+        var codex = frame.Sources.Single(source => source.SourceId == "codex");
+        Assert.Equal(1_500, codex.InputTokensToday);
+        Assert.Equal(900, codex.CachedInputTokensToday);
+        Close(0.6, codex.CacheHitRateToday!.Value);
+        Assert.Equal(800, Assert.Single(codex.Sessions.Where(session => session.Agent.Id == "agent-a")).CachedInputTokensToday);
+        Assert.Equal(100, Assert.Single(codex.Sessions.Where(session => session.Agent.Id == "child")).CachedInputTokensToday);
+        Close(0.2, Assert.Single(codex.Sessions.Where(session => session.Agent.Id == "child")).CacheHitRateToday!.Value);
+        var dsh = frame.Sources.Single(source => source.SourceId == "dsh");
+        Assert.Equal(300, dsh.CachedInputTokensToday);
+        Close(0.75, dsh.CacheHitRateToday!.Value);
+    }
+
+    [Fact]
+    public void Cache_hit_rate_today_is_null_without_input_and_ignores_previous_days()
+    {
+        var engine = new LiveSpeedEngine();
+        Assert.Null(engine.Compute([], [], Now, Today).CacheHitRateToday);
+
+        var yesterday = Response("yesterday", Today - 2_000, Today - 1, input: 10_000, cached: 9_000);
+        var noCache = Response("no-cache", Now - 2_000, Now, input: 100, cached: 0, cacheWrite: 25);
+        var zeroCache = engine.Compute([yesterday, noCache], [], Now, Today);
+        Assert.Equal(100, zeroCache.InputTokensToday);
+        Assert.Equal(0, zeroCache.CachedInputTokensToday);
+        Close(0, zeroCache.CacheHitRateToday!.Value);
+
+        var withCache = Response("with-cache", Now - 2_000, Now, input: 100, cached: 75, cacheWrite: 25);
+        Close(0.75, engine.Compute([withCache], [], Now, Today).CacheHitRateToday!.Value);
+
+        // 对异常日志也保持 0–100%，不把超过输入总量的缓存读取算成命中。
+        var clamped = engine.Compute(
+            [Response("clamped", Now - 2_000, Now, input: 100, cached: 1_000)], [], Now, Today);
+        Assert.Equal(100, clamped.CachedInputTokensToday);
+        Close(1, clamped.CacheHitRateToday!.Value);
+    }
+
+    [Fact]
     public void Silent_agent_estimates_fade_then_wait_and_never_raise_the_measured_peak()
     {
         var engine = new LiveSpeedEngine();

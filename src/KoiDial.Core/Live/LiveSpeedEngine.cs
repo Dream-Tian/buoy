@@ -134,7 +134,7 @@ public sealed class LiveSpeedEngine
 
     private sealed class DayStats
     {
-        private long _input, _output, _requests;
+        private long _input, _cachedInput, _output, _requests;
         private double _measured, _duration, _generated, _generationDuration;
         private int _generationSamples;
         private readonly Dictionary<long, double> _slopeChanges = new();
@@ -143,8 +143,11 @@ public sealed class LiveSpeedEngine
         public void Add(LiveResponse r, long dayStart)
         {
             var output = NonNegative(r.OutputTokens);
+            var input = NonNegative(r.InputTokens);
             _output = LiveJson.AddSaturating(_output, output);
-            _input = LiveJson.AddSaturating(_input, NonNegative(r.InputTokens));
+            _input = LiveJson.AddSaturating(_input, input);
+            _cachedInput = LiveJson.AddSaturating(_cachedInput,
+                Math.Min(NonNegative(r.CachedInputTokens), input));
             _requests++;
             if (!r.Final || !TryGetSpeedInterval(r, out var start, out var duration)) return;
 
@@ -195,7 +198,8 @@ public sealed class LiveSpeedEngine
 
             return new LiveMeterFrame
             {
-                InputTokensToday = _input, OutputTokensToday = _output, RequestsToday = _requests,
+                InputTokensToday = _input, CachedInputTokensToday = _cachedInput,
+                OutputTokensToday = _output, RequestsToday = _requests,
                 AverageToday = _duration > 0 ? _measured * 1000 / _duration : null,
                 GenerationAverageToday = _generationDuration > 0 ? _generated * 1000 / _generationDuration : null,
                 GenerationSamplesToday = _generationSamples,

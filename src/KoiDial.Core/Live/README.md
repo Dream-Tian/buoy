@@ -101,6 +101,8 @@ public sealed class LiveSpeedEngine {
   同样按 EndMs 归日。Input 已包含缓存（Codex `input_tokens`；DSH `inputTokens + cacheRead + cacheWrite`；
   Claude `input + cacheCreation + cacheRead`；Gemini `input + tool`；OpenCode `input + cache.read + cache.write` 等，
   每家的归一化口径在对应解析器顶部注明）。
+- `CachedInputTokensToday` 是 `InputTokensToday` 中命中缓存读取的部分，聚合时不超过同范围的输入总量；
+  `CacheHitRateToday = CachedInputTokensToday / InputTokensToday`，今日尚无输入时为 `null`。
 - `AgentId` 是 Reader 内部会话文件身份（完整路径），只用于关联，不要显示。
 - `SessionTitle` 按来源和会话 ID 匹配。Codex 使用 `session_index.jsonl` 中最后一条有效的 `thread_name`，DSH 使用 `storages/session_projcache/sessions/<id>.json` 中的 `record.rows.title.val`。标题在读取日志后单独补充，改名不影响统计或选中状态。标题缺失或缓存损坏时，界面退回项目名。
 - `FirstContentMs` 是首个输出行 / 首 token 的时间；Codex、Claude、CodeBuddy 与 WorkBuddy（新版 attempts）等会填，DSH、Gemini 等不记录所以为 `null`。

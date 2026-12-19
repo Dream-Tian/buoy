@@ -182,11 +182,13 @@
             </Grid>
 
             <Grid Grid.Row="2" Margin="14,2,14,8" RowDefinitions="Auto,*">
-              <Grid ColumnDefinitions="22,*,80,88,78">
+              <Grid ColumnDefinitions="22,*,62,72,66,70">
                 <TextBlock Grid.Column="1" Classes="micro" Text="来源 / 会话" />
                 <TextBlock Grid.Column="2" Classes="micro" Text="输入 TPM" TextAlignment="Right" />
                 <TextBlock Grid.Column="3" Classes="micro" Text="输出 tok/s" TextAlignment="Right" />
                 <TextBlock Grid.Column="4" Classes="micro" Text="今日输出" TextAlignment="Right" />
+                <TextBlock Grid.Column="5" Classes="micro" Text="缓存命中率" TextAlignment="Right"
+                           ToolTip.Tip="今日缓存命中率 = 今日缓存读取输入 ÷ 今日全部输入（含缓存读写）&#10;今日尚无输入时显示 –。" />
               </Grid>
               <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">

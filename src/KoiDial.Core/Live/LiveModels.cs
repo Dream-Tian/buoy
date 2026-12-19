@@ -194,6 +194,13 @@ public record LiveMeterFrame
     public long InputTokensLastMinute { get; init; }
     public long OutputTokensToday { get; init; }
     public long InputTokensToday { get; init; }
+    /// <summary>今日输入（含缓存）中命中缓存读取的部分。</summary>
+    public long CachedInputTokensToday { get; init; }
+    /// <summary>今日缓存命中率：缓存读取输入 / 全部输入；今日无输入时为 null。</summary>
+    public double? CacheHitRateToday =>
+        InputTokensToday > 0
+            ? Math.Clamp(CachedInputTokensToday, 0, InputTokensToday) / (double)InputTokensToday
+            : null;
     public long RequestsToday { get; init; }
     /// <summary>全程均速 = 实测总输出 / 请求总耗时，包含首字等待。</summary>
     public double? AverageToday { get; init; }

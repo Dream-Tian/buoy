@@ -184,7 +184,7 @@ public partial class MainWindow
         private readonly Button? _toggle;
         private readonly Ellipse _dot = new() { Width = 6, Height = 6, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly TextBlock _name = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-        private readonly TextBlock _input = Number(), _speed = Number(), _today = Number();
+        private readonly TextBlock _input = Number(), _speed = Number(), _today = Number(), _cache = Number();
 
         private static TextBlock Number() => new() { FontSize = 11, TextAlignment = TextAlignment.Right };
 
@@ -211,13 +211,13 @@ public partial class MainWindow
             }
 
             _name.FontSize = isSource ? 12 : 11;
-            var grid = new Grid { ColumnDefinitions = new("13,*,80,88,78") };
+            var grid = new Grid { ColumnDefinitions = new("13,*,62,72,66,70") };
             if (!isSource)
             {
                 grid.Margin = new Thickness(16, 0, 0, 0);
                 _dot.Width = _dot.Height = 4;
             }
-            Control[] cells = [_dot, _name, _input, _speed, _today];
+            Control[] cells = [_dot, _name, _input, _speed, _today, _cache];
             for (var i = 0; i < cells.Length; i++)
             {
                 cells[i].VerticalAlignment = VerticalAlignment.Center;
@@ -252,11 +252,18 @@ public partial class MainWindow
             _name.Foreground = owner.Brush(active ? "AppLiveStartBrush" : "AppTextBrush");
             _input.Text = meter.InputTokensLastMinute > 0 ? FormatCount(meter.InputTokensLastMinute) : "–";
             _today.Text = meter.OutputTokensToday > 0 ? FormatCount(meter.OutputTokensToday) : "–";
-            _input.Foreground = _today.Foreground = owner.Brush("AppMutedBrush");
+            _cache.Text = FormatPercent(meter.CacheHitRateToday);
+            ToolTip.SetTip(_cache, meter.CacheHitRateToday is null
+                ? null
+                : $"今日缓存命中 {FormatCount(meter.CachedInputTokensToday)} / 输入 {FormatCount(meter.InputTokensToday)}");
+            _input.Foreground = _today.Foreground = _cache.Foreground = owner.Brush("AppMutedBrush");
             _speed.Text = meter.OutputSpeed > 0.05
                 ? (meter.EstimatedShare > 0 ? "≈ " : "") + FormatRate(meter.OutputSpeed)
                 : meter.IsGenerating ? "等待样本" : meter.WaitingAgents > 0 ? "等待日志" : meter.ToolAgents > 0 ? "工具中" : "–";
             _speed.Foreground = owner.Brush(meter.OutputSpeed > 0.05 ? "AppTextBrush" : "AppMutedBrush");
         }
     }
+
+    private static string FormatPercent(double? value) =>
+        value is { } ratio ? $"{ratio * 100:0.#}%" : "–";
 }
