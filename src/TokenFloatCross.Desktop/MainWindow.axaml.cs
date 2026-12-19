@@ -596,6 +596,7 @@ public partial class MainWindow : Window
 
         QuotaPageSummary.Text = JoinSummary(chatGpt);
         QuotaStatus.Text = chatGpt?.Message ?? "已用百分比";
+        QuotaStatus.IsVisible = chatGpt is not { Primary: not null } and not { Secondary: not null };
         if (_historyRows.Count == 0)
         {
             SetStatus(QuotaStatus.Text);
@@ -631,7 +632,6 @@ public partial class MainWindow : Window
 
     private string BuildQuotaEstimateNote()
     {
-        if (!string.IsNullOrEmpty(_chatGptQuotaScopeHint)) return _chatGptQuotaScopeHint;
         if (_chatGptQuotaDeviceCount > 1)
         {
             return $"已合并同账号 {_chatGptQuotaDeviceCount} 台设备的 Codex 花费；≈ 为上限估算，悬停可看范围与置信度";
@@ -665,7 +665,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// 用当前官方百分比 + Codex 响应做 5h / 7d 的 API 等价额度上限估算。
     /// 开多设备同步且账号 id 一致时，合并其他设备的 Codex 花费和额度观测；
-    /// 否则只使用本机数据，并在界面明确提示上限可能偏低。
+    /// 否则只使用本机数据，并在悬停提示中说明上限可能偏低。
     /// </summary>
     private async Task<IReadOnlyList<QuotaWindowEstimate>> ReadChatGptQuotaEstimatesAsync(ChatGptQuotaSnapshot? chatQuota)
     {
@@ -780,7 +780,7 @@ public partial class MainWindow : Window
         var grid = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,Auto"),
-            ColumnDefinitions = new ColumnDefinitions("*,40,124,100")
+            ColumnDefinitions = new ColumnDefinitions("*,40,112,92")
         };
 
         grid.Children.Add(new TextBlock
@@ -837,7 +837,7 @@ public partial class MainWindow : Window
         grid.Children.Add(value);
 
         var amount = BuildQuotaAmountText(estimate);
-        amount.TextAlignment = TextAlignment.Right;
+        amount.TextAlignment = TextAlignment.Left;
         amount.TextTrimming = TextTrimming.CharacterEllipsis;
         Grid.SetRow(amount, 1);
         Grid.SetColumn(amount, 2);
@@ -850,7 +850,7 @@ public partial class MainWindow : Window
             Foreground = Brush("AppMutedBrush"),
             Margin = new Thickness(8, 0, 0, 0),
             MinWidth = 50,
-            TextAlignment = TextAlignment.Right,
+            TextAlignment = TextAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
@@ -876,7 +876,7 @@ public partial class MainWindow : Window
             FontSize = 11,
             FontWeight = FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center,
-            TextAlignment = TextAlignment.Right,
+            TextAlignment = TextAlignment.Left,
             Foreground = Brush("AppTextBrush")
         };
         if (estimate is null)
