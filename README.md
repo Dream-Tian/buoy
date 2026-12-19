@@ -188,6 +188,17 @@ scripts/package-mac.sh
 
 ## 发版
 
+推荐把待发布改动留在工作区，然后用一条命令发版：
+
+```sh
+scripts/release.sh patch "面向用户的更新说明" --message "可选的提交标题"
+```
+
+脚本会先跑 Core 测试和 Release 构建，再同步下面列出的版本号、递增 widget build 号、把说明写入
+`scripts/make-update-manifest.py`，最后提交全部改动、创建附注标签 `v<version>`、推送 `main` 和标签，并打印
+GitHub Actions 的 Release 运行链接。`patch` / `minor` / `major` 或具体的 `X.Y.Z` 都可以；`--dry-run`
+只预览，发版须在 `main` 上执行。
+
 1. 版本号要一起改：`KoiDial.Desktop.csproj` 的 `<Version>`、`macos-widget/Widget-Info.plist` 的
    `CFBundleShortVersionString` / `CFBundleVersion`（build 号）、`installer/KoiDial.iss` 的默认版本（仅本地无参数编译会用到），以及 README 的版本徽章。
 2. 本地验证可以跑 `scripts/package-mac.sh` 和 `scripts/package-windows.ps1`。清单由
