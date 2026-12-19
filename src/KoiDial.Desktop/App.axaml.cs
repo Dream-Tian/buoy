@@ -313,6 +313,23 @@ public partial class App : Application
     /// 将本机每日汇总写到共享文件夹，并读回所有设备。同步不可用时只保留本机视图和错误信息，
     /// 不把共享目录的 IO 错误抛给刷新 / 历史窗口。
     /// </summary>
+    private static void SetUsageSyncState(UsageSyncViewState state)
+    {
+        Volatile.Write(ref _usageSyncState, state);
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main })
+        {
+            // 同步可能在后台线程完成；主窗口的「现在」今日用量和迷你卡片要复用同一份设备快照。
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                main.RefreshSyncedUsage();
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(main.RefreshSyncedUsage);
+            }
+        }
+    }
+
     public static async Task<UsageSyncViewState> RefreshUsageSyncStateAsync(
         DailyUsageSnapshot? localSnapshot = null,
         bool forceWrite = false)
@@ -341,7 +358,7 @@ public partial class App : Application
                 var localOnly = new UsageSyncViewState(
                     false, folder, localId, localName, new[] { localView }, true, null,
                     Array.Empty<string>(), 0, 0);
-                Volatile.Write(ref _usageSyncState, localOnly);
+                SetUsageSyncState(localOnly);
                 return localOnly;
             }
 
@@ -372,7 +389,7 @@ public partial class App : Application
                     result.Read.Warnings,
                     nowMs,
                     result.Read.ScannedFiles);
-                Volatile.Write(ref _usageSyncState, state);
+                SetUsageSyncState(state);
                 return state;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -388,7 +405,7 @@ public partial class App : Application
                     Array.Empty<string>(),
                     nowMs,
                     0);
-                Volatile.Write(ref _usageSyncState, failed);
+                SetUsageSyncState(failed);
                 Trace.WriteLine($"KoiDial usage sync failed: {exception.GetType().Name}: {exception.Message}");
                 return failed;
             }

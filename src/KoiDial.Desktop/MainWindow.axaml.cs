@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     private string _currentPage = "Now";
     private IReadOnlyList<DailyUsageRow> _allHistoryRows = [];
     private IReadOnlyList<DailyUsageRow> _historyRows = [];
+    private bool _hasHistorySnapshot;
 
     // 窗口收起来以后没人看，数据继续刷（托盘提示和小组件要用），但没必要按 10 秒的节奏打接口。
     private static readonly TimeSpan HiddenRefreshInterval = TimeSpan.FromSeconds(60);
@@ -1249,11 +1250,75 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 迷你卡片只留今日 Token 和费用（API 等价），口径与托盘提示、用量历史的今日汇总保持一致。
+    /// 多设备同步状态里的所有设备每日汇总。本机用最新本地快照，其他设备取同步快照；
+    /// 同步未开启、失败或没有其他设备时就是本机数据。
+    /// </summary>
+    private IReadOnlyList<DailyUsageRow> AllDeviceHistoryRows()
+    {
+        var state = App.UsageSyncState;
+        if (state is null)
+        {
+            return _allHistoryRows;
+        }
+
+        List<DailyUsageRow>? rows = null;
+        foreach (var device in state.Devices)
+        {
+            if (string.Equals(device.DeviceId, App.LocalDeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            rows ??= [];
+            rows.AddRange(device.Rows);
+        }
+
+        if (rows is null)
+        {
+            return _allHistoryRows;
+        }
+
+        rows.AddRange(_allHistoryRows);
+        return rows;
+    }
+
+    /// <summary>
+    /// 「现在」页的今日用量改为所有已同步设备的每日汇总，不随实时视图的来源 / 会话选择变化。
+    /// 还没有历史快照时保持占位符，避免把尚未加载误显示成 0。
+    /// </summary>
+    private void RenderTodayUsage()
+    {
+        var rows = AllDeviceHistoryRows();
+        if (!_hasHistorySnapshot || (!App.Settings.HasEnabledLiveSource && rows.Count == 0))
+        {
+            NowTodayInputText.Text = "—";
+            NowTodayOutputText.Text = "—";
+            NowTodayRequestsText.Text = "—";
+            return;
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var totals = DailyUsageReports.Build(rows, today, today).Totals;
+        NowTodayInputText.Text = FormatCount(totals.InputTokens);
+        NowTodayOutputText.Text = FormatCount(totals.OutputTokens);
+        NowTodayRequestsText.Text = totals.Requests.ToString("N0");
+    }
+
+    /// <summary>多设备快照更新后，重算合并了全部设备的今日用量和迷你卡片。</summary>
+    public void RefreshSyncedUsage()
+    {
+        RenderTodayUsage();
+        RenderMini();
+    }
+
+    /// <summary>
+    /// 迷你卡片只留今日 Token 和费用（API 等价），和「现在」页今日用量一样合并全部已同步设备，
+    /// 并继续套用模型筛选。
     /// </summary>
     private void RenderMini()
     {
-        if (!App.Settings.HasEnabledLiveSource && _allHistoryRows.Count == 0)
+        var allDeviceRows = AllDeviceHistoryRows();
+        if (!App.Settings.HasEnabledLiveSource && allDeviceRows.Count == 0)
         {
             MiniTokensText.Text = "--";
             MiniCostText.Text = "--";
@@ -1261,7 +1326,8 @@ public partial class MainWindow : Window
         }
 
         var today = DateOnly.FromDateTime(DateTime.Now);
-        var totals = DailyUsageReports.Build(_historyRows, today, today).Totals;
+        var rows = DailyUsageReports.FilterByModels(allDeviceRows, App.Settings.SelectedModels);
+        var totals = DailyUsageReports.Build(rows, today, today).Totals;
         MiniTokensText.Text = FormatCount(totals.TotalTokens);
         MiniCostText.Text = FormatCost(totals);
     }
@@ -1282,12 +1348,14 @@ public partial class MainWindow : Window
     private void UpdateHistorySummary(DailyUsageSnapshot snapshot, bool failed)
     {
         _allHistoryRows = snapshot.Rows;
+        _hasHistorySnapshot = true;
         _lastRefreshHadError = failed;
         if (!failed)
         {
             _lastSuccessfulRefreshUtc = DateTimeOffset.UtcNow;
         }
         ApplyModelFilter();
+        RenderTodayUsage();
         Render();
     }
 

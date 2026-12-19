@@ -45,9 +45,7 @@ public partial class MainWindow
         }
 
         LiveMeterFrame? meter = session ?? (LiveMeterFrame?)source ?? frame;
-        NowTodayInputText.Text = meter is null ? "—" : FormatCount(meter.InputTokensToday);
-        NowTodayOutputText.Text = meter is null ? "—" : FormatCount(meter.OutputTokensToday);
-        NowTodayRequestsText.Text = meter?.RequestsToday.ToString("N0") ?? "—";
+        RenderTodayUsage();
         NowOverviewButton.IsVisible = _liveScope.HasValue;
         NowChartStartLabel.Text = ChartRangeLabel();
         NowSparkline.Measured = ChartSamples(meter?.MeasuredOutputBuckets, NowSparkline.Measured);
