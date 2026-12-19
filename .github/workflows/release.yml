@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to validate and build (for example v1.5.0)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,18 +19,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - id: version
         name: Check tag against project version
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          tag="$RELEASE_TAG"
+          version="${tag#v}"
           expected=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj | head -1)
           if [ "$version" != "$expected" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match project version $expected"
+            echo "::error::Tag $tag does not match project version $expected"
             exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   macos:
@@ -78,19 +89,26 @@ jobs:
       - name: Build update manifest
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           python3 scripts/make-update-manifest.py \
             --version "$VERSION" \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$RELEASE_TAG" \
             --artifacts dist \
             --require-all \
             --notes "自动更新与 Windows 安装器。"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
       - name: Publish GitHub Release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             "dist/Buoy.dmg" \
             "dist/Buoy-$VERSION-macos-arm64.zip" \
             "dist/Buoy-Setup-$VERSION.exe" \
