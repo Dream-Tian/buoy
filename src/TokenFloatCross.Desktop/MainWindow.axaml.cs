@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<QuotaWindowEstimate> _chatGptQuotaEstimates = [];
     private int _chatGptQuotaDeviceCount = 1;
     private string? _chatGptQuotaScopeHint;
+    private string? _chatGptQuotaStaleHint;
 
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
@@ -632,6 +633,11 @@ public partial class MainWindow : Window
 
     private string BuildQuotaEstimateNote()
     {
+        if (!string.IsNullOrEmpty(_chatGptQuotaStaleHint))
+        {
+            return $"已合并同账号 {_chatGptQuotaDeviceCount} 台设备的 Codex 花费；{_chatGptQuotaStaleHint}";
+        }
+
         if (_chatGptQuotaDeviceCount > 1)
         {
             return $"已合并同账号 {_chatGptQuotaDeviceCount} 台设备的 Codex 花费；≈ 为上限估算，悬停可看范围与置信度";
@@ -671,6 +677,7 @@ public partial class MainWindow : Window
     {
         _chatGptQuotaDeviceCount = 1;
         _chatGptQuotaScopeHint = null;
+        _chatGptQuotaStaleHint = null;
         if (chatQuota is null || !App.Settings.CodexLiveEnabled)
         {
             return [];
@@ -713,6 +720,7 @@ public partial class MainWindow : Window
                 .ToArray() ?? [];
             var accountKey = ChatGptQuotaClient.CurrentAccountKey;
             var mergedDevices = 0;
+            var staleDevices = new List<string>();
             if (accountKey is not null)
             {
                 foreach (var device in remoteDevices)
@@ -723,10 +731,23 @@ public partial class MainWindow : Window
                         continue;
                     }
 
+                    if (UsageSyncQuotaData.IsSnapshotStale(device.UpdatedAtMs, nowMs))
+                    {
+                        staleDevices.Add(device.DeviceName);
+                    }
+
                     responses.AddRange(UsageSyncQuotaData.ExpandResponses(quota));
                     observations.AddRange(UsageSyncQuotaData.ExpandObservations(quota));
                     mergedDevices++;
                 }
+            }
+
+            if (staleDevices.Count > 0)
+            {
+                var names = string.Join("、", staleDevices.Distinct(StringComparer.OrdinalIgnoreCase));
+                var staleHours = UsageSyncQuotaData.StaleAfterMs / 3_600_000L;
+                _chatGptQuotaStaleHint =
+                    $"{names} 的配额快照超过 {staleHours} 小时未更新，最近花费可能未计入，上限可能偏低。";
             }
 
             if (mergedDevices > 0)
@@ -946,6 +967,10 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(_chatGptQuotaScopeHint))
         {
             lines.Add(_chatGptQuotaScopeHint);
+        }
+        if (!string.IsNullOrEmpty(_chatGptQuotaStaleHint))
+        {
+            lines.Add(_chatGptQuotaStaleHint);
         }
 
         if (estimate.UsedUsd <= 0 && (window.UsedPercent ?? 0) >= 5)

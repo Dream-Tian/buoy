@@ -56,7 +56,19 @@ public sealed record UsageSyncQuota(
 public static class UsageSyncQuotaData
 {
     public const int LookbackDays = 30;
+    public const long StaleAfterMs = 24L * 60 * 60 * 1000;
     private const long MaxTokenCount = 1_000_000_000_000L;
+
+    /// <summary>
+    /// 远端配额快照是否超过 24 小时没有更新。快照只在内容变化时写入，所以这是一个
+    /// 保守提示：旧快照仍可能包含有效的历史窗口数据，不能被直接丢弃。
+    /// </summary>
+    public static bool IsSnapshotStale(long updatedAtMs, long nowMs)
+    {
+        if (updatedAtMs <= 0) return true;
+        var age = nowMs > updatedAtMs ? nowMs - updatedAtMs : 0;
+        return age > StaleAfterMs;
+    }
 
     public static string? NormalizeAccountKey(string? accountKey)
     {

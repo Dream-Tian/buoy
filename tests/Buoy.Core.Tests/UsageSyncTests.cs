@@ -264,6 +264,18 @@ public sealed class UsageSyncTests : IDisposable
     }
 
     [Fact]
+    public void Quota_snapshot_is_stale_after_24_hours_without_an_update()
+    {
+        var now = 1_700_000_000_000L;
+        var exactlyADay = now - UsageSyncQuotaData.StaleAfterMs;
+
+        Assert.False(UsageSyncQuotaData.IsSnapshotStale(exactlyADay, now));
+        Assert.True(UsageSyncQuotaData.IsSnapshotStale(exactlyADay - 1, now));
+        Assert.True(UsageSyncQuotaData.IsSnapshotStale(0, now));
+        Assert.False(UsageSyncQuotaData.IsSnapshotStale(now + 1_000, now));
+    }
+
+    [Fact]
     public void Quota_payload_round_trips_only_codex_spend_and_observations_and_bumps_revision_when_changed()
     {
         var folder = new UsageSyncFolder(_root);

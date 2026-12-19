@@ -4,7 +4,8 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.3.1-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
+[![Version](https://img.shields.io/badge/version-1.4.0-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
+[![CI](https://github.com/Dream-Tian/buoy/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/buoy/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/buoy?style=flat)](https://github.com/Dream-Tian/buoy/stargazers)
 
 用量浮窗。用 Avalonia 同时编译 Windows 和 macOS，统计和用量历史索引放在不依赖系统的核心库里。
@@ -34,7 +35,7 @@
   - 进行中的输出只参考同会话同模型的近期实测，以 `≈` 和虚线标出。无新日志 10 秒后估算逐渐降低，满 30 秒停止。今日峰值只统计已完成的实测输出。
   - 只读时间、模型、token 数等结构字段，不读取对话内容。来源按本机自动检测结果启用：只在检测到已安装或使用过时默认开启，设置页会显示检测到的安装 / 数据路径，也可逐一手动开启或关闭。实时速度和用量历史都来自本机会话日志，但按各自口径展示，不会重复相加。
 - **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。覆盖所有已开启的本机会话来源，按本地日汇总；可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线；底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
-- **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `BuoySync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。「现在」实时速度、今日摘要、托盘、迷你卡片和小组件仍只显示本机。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
+- **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `BuoySync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。远端配额快照超过 24 小时未更新时仍会参与估算，但备注会提示最近花费可能未计入。「现在」实时速度、今日摘要、托盘、迷你卡片和小组件仍只显示本机。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **模型筛选**：设置「筛选」页只统计指定模型，可单选可多选。列表来自今日用过的模型，不勾选表示统计全部；托盘提示、迷你卡片和系统小组件一起生效。
 - **ChatGPT 配额与 5h / 7d 金额估算**：检测到 Codex 的 ChatGPT 官方登录（`~/.codex/auth.json`）时自动读取 5 小时和每周用量窗口，不需要开关；没有官方登录（例如只用 API Key）时整块不显示。每个窗口显示官方已用百分比、进度条（细刻度是窗口已过时间）、重置时间，以及按 Codex 花费和官方 API 列表价折算的 `US$已用 / ≈上限`。上限是从多个历史窗口的官方百分比和 API 等价花费反推的**估算**；启用多设备同步且登录同一个 ChatGPT 账号时，会合并各设备的 Codex 花费与额度观测（按账号指纹隔离）。悬停可看区间与置信度；没有证据时不编数字。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
@@ -169,7 +170,7 @@ scripts/package-mac.sh
 
 1. 版本号要一起改：`scripts/package-mac.sh` 里的 `CFBundleShortVersionString` / `CFBundleVersion`、`macos-widget/Widget-Info.plist` 里的小组件版本，以及 `TokenFloatCross.Desktop.csproj` 的 `<Version>`。
 2. 跑 `scripts/package-mac.sh`，产出 `artifacts/Buoy.app`、`artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json`（清单里的 `version` / `installerUrl` 也写死在脚本里，发版时同步改）。
-3. 打标签并推送：`git tag v1.3.1 && git push origin v1.3.1`。
+3. 打标签并推送：`git tag v1.4.0 && git push origin v1.4.0`。
 4. 在 GitHub 的 Releases 里基于该标签新建发布，附上 `artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json` 两个 asset。只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内「检查更新」依赖这一点。
 
 签名和公证没有搞定之前，发布说明里最好注明「开发证书签名，首次打开需手动放行」，避免安装的人以为是包坏了。
