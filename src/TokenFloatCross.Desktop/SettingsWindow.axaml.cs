@@ -16,6 +16,7 @@ using Avalonia.VisualTree;
 using Buoy.History;
 using Buoy.Live;
 using Buoy.Settings;
+using Buoy.Updates;
 
 namespace Buoy;
 
@@ -24,6 +25,8 @@ public partial class SettingsWindow : Window
     private readonly MainWindow? _mainWindow;
     private bool _loading = true;
     private string? _pendingRemoveDeviceId;
+    private UpdateManifest? _availableUpdate;
+    private bool _updateBusy;
 
     public SettingsWindow()
         : this(null)
@@ -636,11 +639,20 @@ public partial class SettingsWindow : Window
         }
 
         Save(App.Settings with { ManifestUrl = url });
+        _availableUpdate = null;
+        InstallUpdateButton.IsVisible = false;
+        UpdateProgressBar.IsVisible = false;
         UpdateResult.Text = "更新清单已保存";
     }
 
     private async void CheckUpdateButton_Click(object? sender, RoutedEventArgs e)
     {
+        await CheckForUpdatesAsync();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (_updateBusy) return;
         UpdateResult.IsVisible = true;
         var url = ManifestBox.Text?.Trim() ?? string.Empty;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -649,36 +661,107 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        _updateBusy = true;
         CheckUpdateButton.IsEnabled = false;
+        InstallUpdateButton.IsEnabled = false;
+        UpdateProgressBar.IsVisible = false;
         UpdateResult.Text = "正在检查更新…";
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-            var json = await http.GetStringAsync(uri);
-            using var document = JsonDocument.Parse(json);
-            var remoteText = document.RootElement.TryGetProperty("version", out var versionElement)
-                ? versionElement.GetString()
-                : null;
-            Save(App.Settings with { ManifestUrl = url, UpdateLastCheckedUtc = DateTimeOffset.UtcNow });
-            var current = Assembly.GetExecutingAssembly().GetName().Version;
-            if (!Version.TryParse(remoteText, out var remote) || current is null)
+            var result = await UpdateService.CheckAsync(url);
+            Save(App.Settings with
             {
-                UpdateResult.Text = "清单里没有可用的版本号";
-                return;
-            }
+                ManifestUrl = url,
+                UpdateLastCheckedUtc = DateTimeOffset.UtcNow
+            });
 
-            UpdateResult.Text = remote > current
-                ? $"发现新版本 {remote}。跨平台安装包还不能自动安装。"
-                : $"已是当前清单中的最新版本 {remote}";
+            if (result.IsNewer)
+            {
+                ShowUpdateAvailable(result.Manifest);
+            }
+            else
+            {
+                _availableUpdate = null;
+                InstallUpdateButton.IsVisible = false;
+                UpdateResult.Text = $"当前已是最新版本（{result.CurrentVersion.ToString(3)}）。";
+            }
         }
         catch (Exception exception)
         {
-            UpdateResult.Text = $"检查更新失败。{exception.Message}";
+            _availableUpdate = null;
+            InstallUpdateButton.IsVisible = false;
+            UpdateResult.Text = $"检查更新失败：{exception.Message}";
         }
         finally
         {
+            _updateBusy = false;
             CheckUpdateButton.IsEnabled = true;
+            InstallUpdateButton.IsEnabled = _availableUpdate is not null;
         }
+    }
+
+    /// <summary>自动检查发现新版时由 App 调到设置窗口的「关于」页。</summary>
+    public void ShowUpdateAvailable(UpdateManifest manifest)
+    {
+        _availableUpdate = manifest;
+        InstallUpdateButton.IsVisible = true;
+        InstallUpdateButton.IsEnabled = !_updateBusy;
+        UpdateProgressBar.IsVisible = false;
+        UpdateProgressBar.Value = 0;
+        UpdateResult.IsVisible = true;
+        UpdateResult.Text = string.IsNullOrWhiteSpace(manifest.Notes)
+            ? $"发现新版本 {manifest.VersionText}。"
+            : $"发现新版本 {manifest.VersionText}。\n{manifest.Notes}";
+    }
+
+    private async void InstallUpdateButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_updateBusy || _availableUpdate is not { } manifest) return;
+        _updateBusy = true;
+        CheckUpdateButton.IsEnabled = false;
+        InstallUpdateButton.IsEnabled = false;
+        UpdateProgressBar.IsVisible = true;
+        UpdateProgressBar.Value = 0;
+        UpdateResult.IsVisible = true;
+        UpdateResult.Text = "正在下载更新…";
+        try
+        {
+            var progress = new Progress<UpdateDownloadProgress>(UpdateDownloadProgress);
+            var path = await UpdateService.DownloadAsync(manifest, progress);
+            UpdateProgressBar.Value = 100;
+            UpdateResult.Text = "下载完成，正在安装并重启…";
+            App.IsExiting = true;
+            if (!UpdateService.StartInstall(path, manifest, out var error))
+            {
+                App.IsExiting = false;
+                UpdateProgressBar.IsVisible = false;
+                UpdateResult.Text = $"无法自动安装：{error} 请到发布页手动下载安装。";
+                return;
+            }
+
+            await Task.Delay(250);
+            App.ExitApp();
+        }
+        catch (Exception exception)
+        {
+            UpdateProgressBar.IsVisible = false;
+            UpdateResult.Text = $"更新失败：{exception.Message}";
+        }
+        finally
+        {
+            _updateBusy = false;
+            CheckUpdateButton.IsEnabled = true;
+            InstallUpdateButton.IsEnabled = _availableUpdate is not null;
+        }
+    }
+
+    private void UpdateDownloadProgress(UpdateDownloadProgress progress)
+    {
+        if (progress.Percent is { } percent) UpdateProgressBar.Value = percent;
+        var percentText = progress.Percent is { } value ? $"（{value:0}%）" : string.Empty;
+        UpdateResult.Text = progress.Total > 0
+            ? $"正在下载更新… {FormatSize(progress.Received)} / {FormatSize(progress.Total)}{percentText}"
+            : $"正在下载更新… {FormatSize(progress.Received)}{percentText}";
     }
 
     /// <summary>

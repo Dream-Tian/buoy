@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.4.0-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
+[![Version](https://img.shields.io/badge/version-1.5.0-informational.svg)](https://github.com/Dream-Tian/buoy/releases)
 [![CI](https://github.com/Dream-Tian/buoy/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/buoy/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/buoy?style=flat)](https://github.com/Dream-Tian/buoy/stargazers)
 
@@ -44,7 +44,8 @@
 - **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 Buoy 图标、菜单栏提供「Buoy」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 Buoy」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。托盘右键菜单提供显示主窗口、用量历史、设置、刷新和退出。
 - **外观**：浅色 / 深色、系统默认 / 圆体 / 宋体 / 思源宋体 / 思源黑体 / 楷体 / 等宽七套字体、窗口置顶、贴到屏幕四角之一。思源两款取系统里装的 Noto Serif / Noto Sans SC（macOS 上是 Source Han Serif / Sans SC），没装时退回宋体或系统黑体。macOS 上开启系统材质时，macOS 26 及以上用 Liquid Glass（`NSGlassEffectView`），更早的系统回退 `NSVisualEffectView`。
 - **窗口样式** 在「设置 → 外观」中可调整窗口圆角、主窗口不透明度、背景色和文字色。macOS 27 及以上开启系统玻璃材质时，可以单独关闭「点击放大效果」，保留玻璃背景。颜色支持 `#RRGGBB`，留空跟随浅色或深色主题。面板、边框和控件明暗会按底色自动调整，文字色和背景色太接近时会被拒绝。
-- **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新、手动检查更新清单。
+- **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新。
+- **应用内更新**：设置「关于」页会读取更新清单，默认启动后每 24 小时检查一次（可关闭）。发现新版后由用户点击「下载并安装」；应用会下载当前平台的包、校验 SHA-256，再启动安装器或替换 `.app` 并重启。当前未签名构建仍可能触发 Gatekeeper / SmartScreen 提示。详见 [应用内更新](docs/auto-update.md)。
 
 ## 支持的 agent 来源
 
@@ -136,7 +137,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 - 首次索引后，普通日志从断点继续读取，文件监听配合定期检查。源日志被清理后，已保存的本机会话用量仍计入历史。改写、截断或变更的 Codex 压缩归档需要重新读取相应文件。OpenCode 每次按数据库当前快照重放，数据库文件或 WAL 变化时整体替换它的事件。
 - 在设置「关于」页管理本机会话历史。默认永久保留，也可只保留最近 30 / 90 / 180 / 365 / 730 天。清空后按现有日志重建，已删除日志的日子无法自动恢复。原始会话日志和一次性迁移备份不受此操作影响。
 - 除 Codex 官方登录的 ChatGPT 额度查询与更新检查外，不访问外部网络；系统小组件的本机回环接口 `127.0.0.1:47821` 只监听本机。
-- 更新检查只拉清单里的版本号并和当前版本比对，不上传数据，也不会自动安装。
+- 更新检查只访问更新清单；只有在用户点击「下载并安装」后才会下载当前平台的安装包并校验清单里的 SHA-256，不上传任何本机数据。下载和安装过程不会修改系统安全设置。
 
 ## 从源码运行
 
@@ -155,8 +156,11 @@ Dock 隐藏由 `Program.cs` 里的 `MacOSPlatformOptions.ShowInDock = false` 完
 Windows：
 
 ```powershell
-dotnet publish src\TokenFloatCross.Desktop\TokenFloatCross.Desktop.csproj -c Release -r win-x64 --self-contained true
+scripts\package-windows.ps1
 ```
+
+需要 Windows 上已安装 .NET 8 SDK、[Inno Setup 6](https://jrsoftware.org/isinfo.php) 和 Python 3（用于生成清单）。脚本产出
+`artifacts/Buoy-Setup-<version>.exe`；默认按用户安装到 `%LOCALAPPDATA%\Programs\Buoy`，不需要管理员权限。
 
 macOS（在 macOS 上执行）：
 
@@ -164,14 +168,20 @@ macOS（在 macOS 上执行）：
 scripts/package-mac.sh
 ```
 
-脚本会发布 `osx-arm64` 自包含版本、用 actool 生成图标、编译并嵌入 WidgetKit 扩展、签名，最后产出 `artifacts/Buoy.app`、`artifacts/Buoy.dmg`。需要 `xcrun`、`swiftc`、`codesign`，以及钥匙串里至少一张 `Apple Development` 证书；缺 `swiftc` 时跳过扩展，缺证书时退回 ad-hoc 签名（小组件不可用）。
+脚本会发布 `osx-arm64` 自包含版本、用 actool 生成图标、编译并嵌入 WidgetKit 扩展、签名，最后产出
+`artifacts/Buoy.app`、`artifacts/Buoy.dmg` 和供自动更新使用的
+`artifacts/Buoy-<version>-macos-arm64.zip`。需要 `xcrun`、`swiftc`、`codesign`、Python 3，以及钥匙串里至少一张 `Apple Development` 证书；缺 `swiftc` 时跳过扩展，缺证书时退回 ad-hoc 签名（小组件不可用）。
 
 ## 发版
 
-1. 版本号要一起改：`scripts/package-mac.sh` 里的 `CFBundleShortVersionString` / `CFBundleVersion`、`macos-widget/Widget-Info.plist` 里的小组件版本，以及 `TokenFloatCross.Desktop.csproj` 的 `<Version>`。
-2. 跑 `scripts/package-mac.sh`，产出 `artifacts/Buoy.app`、`artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json`（清单里的 `version` / `installerUrl` 也写死在脚本里，发版时同步改）。
-3. 打标签并推送：`git tag v1.4.0 && git push origin v1.4.0`。
-4. 在 GitHub 的 Releases 里基于该标签新建发布，附上 `artifacts/Buoy.dmg` 和 `artifacts/update-manifest.json` 两个 asset。只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内「检查更新」依赖这一点。
+1. 版本号要一起改：`TokenFloatCross.Desktop.csproj` 的 `<Version>`、`macos-widget/Widget-Info.plist` 的
+   `CFBundleShortVersionString` / `CFBundleVersion`（build 号）、`installer/Buoy.iss` 的默认版本（仅本地无参数编译会用到），以及 README 的版本徽章。
+2. 本地验证可以跑 `scripts/package-mac.sh` 和 `scripts/package-windows.ps1`。清单由
+   `scripts/make-update-manifest.py` 根据两个平台的产物生成；`--require-all` 要求两个平台的包都在。
+3. 提交并推送 `main` 后，打版本标签：`git tag v1.5.0 && git push origin v1.5.0`。
+4. `.github/workflows/release.yml` 会在标签上构建 macOS 包和 Windows 安装器，生成
+   `update-manifest.json`，创建 GitHub Release 并上传 DMG、macOS 更新 zip、Windows 安装器和清单。
+   只有**非 pre-release** 的版本才会被 `releases/latest` 指向，应用内检查更新依赖这一点。
 
 签名和公证没有搞定之前，发布说明里最好注明「开发证书签名，首次打开需手动放行」，避免安装的人以为是包坏了。
 

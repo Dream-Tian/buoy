@@ -152,6 +152,7 @@ public partial class MainWindow : Window
                 // 首屏数据出来后再在后台回填每日汇总，不和第一次刷新抢磁盘 / 线程。
                 // 放进 finally：RefreshAsync 里配额读取失败也不能让回填永远不启动。
                 App.StartUsageHistoryBackfill();
+                App.StartUpdateCheck();
             }
         };
         RenderNow();

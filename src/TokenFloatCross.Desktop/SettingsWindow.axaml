@@ -320,7 +320,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="1">
                     <TextBlock Text="自动检查更新" Foreground="{DynamicResource AppTextBrush}" />
-                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="启动后每 24 小时检查一次清单。跨平台安装包还不能自动安装。" />
+                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="启动后每 24 小时检查一次清单。发现新版会打开这里，由你确认后下载并安装。" />
                   </StackPanel>
                   <CheckBox x:Name="AutoUpdateBox" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Click="AutoUpdateBox_Click" />
                 </Grid>
@@ -332,7 +332,11 @@
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                   <Button Classes="action" Content="保存" Click="SaveUpdateButton_Click" />
                   <Button x:Name="CheckUpdateButton" Classes="action" Content="检查更新" Click="CheckUpdateButton_Click" />
+                  <Button x:Name="InstallUpdateButton" Classes="primary" Content="下载并安装"
+                          IsVisible="False" Click="InstallUpdateButton_Click" />
                 </StackPanel>
+                <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Height="6"
+                             IsVisible="False" />
                 <TextBlock x:Name="UpdateResult" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
               </StackPanel>
             </Border>

@@ -66,6 +66,8 @@ public partial class App : Application
 
     private static int _usageHistoryBackfillStarted;
     private static DispatcherTimer? _usageHistoryTimer;
+    private static int _updateCheckStarted;
+    private static DispatcherTimer? _updateCheckTimer;
 
     public static bool IsExiting { get; set; }
 
@@ -208,6 +210,51 @@ public partial class App : Application
         _usageHistoryTimer.Tick += async (_, _) => await RefreshUsageHistoryQuietlyAsync();
         _usageHistoryTimer.Start();
         _ = RefreshUsageHistoryQuietlyAsync();
+    }
+
+    /// <summary>
+    /// 启动后检查一次更新（之后每小时检查是否又过了 24 小时）。只在发现新版时
+    /// 打开「设置 → 关于」让用户确认下载安装，不自动替换。
+    /// </summary>
+    public static void StartUpdateCheck()
+    {
+        if (Interlocked.Exchange(ref _updateCheckStarted, 1) != 0)
+        {
+            return;
+        }
+
+        _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+        _updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesQuietlyAsync();
+        _updateCheckTimer.Start();
+        _ = CheckForUpdatesQuietlyAsync();
+    }
+
+    private static async Task CheckForUpdatesQuietlyAsync()
+    {
+        var settings = Settings;
+        if (!settings.AutoUpdateCheck) return;
+        if (settings.UpdateLastCheckedUtc is { } checkedAt
+            && DateTimeOffset.UtcNow - checkedAt < TimeSpan.FromHours(24))
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await UpdateService.CheckAsync(settings.ManifestUrl).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                Settings = Settings with { UpdateLastCheckedUtc = DateTimeOffset.UtcNow };
+                SettingsStore.Save(Settings);
+                if (!Settings.AutoUpdateCheck || !result.IsNewer) return;
+                ShowSettings("About");
+                _settingsWindow?.ShowUpdateAvailable(result.Manifest);
+            });
+        }
+        catch (Exception exception)
+        {
+            Trace.WriteLine($"Buoy automatic update check failed: {exception.GetType().Name}: {exception.Message}");
+        }
     }
 
     /// <summary>刷新每日汇总并落盘；失败向上抛，由调用方决定提示还是忽略。</summary>
@@ -669,7 +716,7 @@ public partial class App : Application
 
     private static bool? RegularApplied { get; set; }
 
-    private static void ExitApp()
+    internal static void ExitApp()
     {
         IsExiting = true;
         if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

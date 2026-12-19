@@ -1,6 +1,18 @@
 #!/bin/sh
 set -eu
 root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj" | head -1)"
+widget_info="$root/macos-widget/Widget-Info.plist"
+widget_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$widget_info" 2>/dev/null || true)"
+build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$widget_info" 2>/dev/null || true)"
+if [ -z "$version" ] || [ -z "$build_number" ]; then
+  echo "无法从 csproj / Widget-Info.plist 读取版本号" >&2
+  exit 1
+fi
+if [ "$version" != "$widget_version" ]; then
+  echo "版本号不一致：csproj=$version，Widget-Info.plist=$widget_version" >&2
+  exit 1
+fi
 publish="$root/artifacts/osx-arm64"
 app="$root/artifacts/Buoy.app"
 dmg="$root/artifacts/Buoy.dmg"
@@ -41,7 +53,7 @@ cp -R "$publish"/. "$app/Contents/MacOS/"
 # 不要在这里写 LSUIElement：应用一旦标成 UIElement，ExtensionKit 会把它的
 # WidgetKit 扩展当成 “restricted or unknown” 直接忽略，小组件库和桌面小部件
 # 都会消失。Dock 隐藏交给 Program.cs 里的 MacOSPlatformOptions.ShowInDock = false。
-cat > "$app/Contents/Info.plist" <<'EOF'
+cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -53,8 +65,8 @@ cat > "$app/Contents/Info.plist" <<'EOF'
   <key>CFBundleExecutable</key><string>Buoy</string>
   <key>CFBundleIdentifier</key><string>app.buoy.desktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4.0</string>
-  <key>CFBundleVersion</key><string>34</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build_number</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
@@ -138,17 +150,9 @@ rm -f "$dmg"
 if ! hdiutil create -volname Buoy -srcfolder "$app" -ov -format UDZO "$dmg"; then
   echo "警告：hdiutil 生成 DMG 失败，Buoy.app 仍然可用。"
 fi
-manifest="$root/artifacts/update-manifest.json"
-if [ -f "$dmg" ]; then
-  dmg_hash="$(shasum -a 256 "$dmg" | awk '{print $1}')"
-  # 发版时和上面的版本号、标签一起改。
-  cat > "$manifest" <<EOF
-{
-  "version": "1.4.0",
-  "installerUrl": "https://github.com/Dream-Tian/buoy/releases/download/v1.4.0/Buoy.dmg",
-  "sha256": "$dmg_hash"
-}
-EOF
-  echo "已生成 $manifest"
-fi
+update_zip="$root/artifacts/Buoy-$version-macos-arm64.zip"
+rm -f "$update_zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$update_zip"
+echo "已生成 $update_zip"
+python3 "$root/scripts/make-update-manifest.py" --version "$version" --artifacts "$root/artifacts"
 echo "已生成 $app"

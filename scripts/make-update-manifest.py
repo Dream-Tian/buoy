@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Build the cross-platform update manifest from release artifacts."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--artifacts", default="artifacts")
+    parser.add_argument("--repo", default="Dream-Tian/buoy")
+    parser.add_argument("--tag", default="")
+    parser.add_argument("--notes", default="自动更新与 Windows 安装器。")
+    parser.add_argument("--notes-file", default="")
+    parser.add_argument("--require-all", action="store_true")
+    return parser.parse_args()
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def main() -> int:
+    args = parse_args()
+    artifacts = Path(args.artifacts).resolve()
+    tag = args.tag or f"v{args.version}"
+    notes = args.notes
+    if args.notes_file:
+        notes = Path(args.notes_file).read_text(encoding="utf-8").strip()
+
+    filenames = {
+        "macos-arm64": f"Buoy-{args.version}-macos-arm64.zip",
+        "windows-x64": f"Buoy-Setup-{args.version}.exe",
+    }
+    platforms: dict[str, dict[str, object]] = {}
+    for platform_key, filename in filenames.items():
+        path = artifacts / filename
+        if not path.is_file():
+            continue
+        platforms[platform_key] = {
+            "url": f"https://github.com/{args.repo}/releases/download/{tag}/{filename}",
+            "sha256": sha256(path),
+            "size": path.stat().st_size,
+        }
+
+    missing = [key for key in filenames if key not in platforms]
+    if args.require_all and missing:
+        raise SystemExit("缺少发布安装包：" + ", ".join(missing))
+    if not platforms:
+        raise SystemExit("没有找到任何可发布安装包")
+
+    manifest = {"version": args.version, "notes": notes, "platforms": platforms}
+    output = artifacts / "update-manifest.json"
+    output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"已生成 {output}（{', '.join(platforms)}）")
+    if missing:
+        print("未包含平台：" + ", ".join(missing))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

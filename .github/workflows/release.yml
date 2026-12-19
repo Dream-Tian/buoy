@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Check tag against project version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          expected=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/TokenFloatCross.Desktop/TokenFloatCross.Desktop.csproj | head -1)
+          if [ "$version" != "$expected" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match project version $expected"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build macOS app, DMG, and update zip
+        run: scripts/package-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            artifacts/Buoy.dmg
+            artifacts/Buoy-${{ needs.version.outputs.version }}-macos-arm64.zip
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Build Windows installer
+        run: ./scripts/package-windows.ps1 -Version '${{ needs.version.outputs.version }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: artifacts/Buoy-Setup-${{ needs.version.outputs.version }}.exe
+
+  release:
+    needs: [version, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Build update manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 scripts/make-update-manifest.py \
+            --version "$VERSION" \
+            --tag "$GITHUB_REF_NAME" \
+            --artifacts dist \
+            --require-all \
+            --notes "自动更新与 Windows 安装器。"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/Buoy.dmg" \
+            "dist/Buoy-$VERSION-macos-arm64.zip" \
+            "dist/Buoy-Setup-$VERSION.exe" \
+            "dist/update-manifest.json" \
+            --title "Buoy $VERSION" \
+            --generate-notes
