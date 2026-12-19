@@ -834,7 +834,7 @@ public partial class MainWindow : Window
 
         var resetText = new TextBlock
         {
-            Text = reset,
+            Text = string.IsNullOrEmpty(reset) ? string.Empty : $"重置 {reset}",
             FontSize = 10,
             Foreground = Brush("AppMutedBrush"),
             Margin = new Thickness(8, 0, 0, 0),
@@ -1002,7 +1002,7 @@ public partial class MainWindow : Window
         var reset = DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime;
         if ((window.WindowSeconds ?? 0) >= 172800)
         {
-            return $"周{"日一二三四五六"[(int)reset.DayOfWeek]} {reset:HH:mm}";
+            return $"{reset:MM/dd} {reset:HH:mm}";
         }
 
         return reset.ToString("HH:mm");
