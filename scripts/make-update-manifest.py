@@ -52,16 +52,16 @@ def main() -> int:
 
     missing = [key for key in filenames if key not in platforms]
     if args.require_all and missing:
-        raise SystemExit("缺少发布安装包：" + ", ".join(missing))
+        raise SystemExit("Missing release packages: " + ", ".join(missing))
     if not platforms:
-        raise SystemExit("没有找到任何可发布安装包")
+        raise SystemExit("No release packages found")
 
     manifest = {"version": args.version, "notes": notes, "platforms": platforms}
     output = artifacts / "update-manifest.json"
     output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"已生成 {output}（{', '.join(platforms)}）")
+    print(f"Wrote {output} ({', '.join(platforms)})")
     if missing:
-        print("未包含平台：" + ", ".join(missing))
+        print("Missing platforms: " + ", ".join(missing))
     return 0
 
 
