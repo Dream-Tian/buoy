@@ -780,7 +780,7 @@ public partial class MainWindow : Window
         var grid = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,Auto"),
-            ColumnDefinitions = new ColumnDefinitions("*,36,102,82")
+            ColumnDefinitions = new ColumnDefinitions("*,36,104")
         };
 
         grid.Children.Add(new TextBlock
@@ -827,7 +827,7 @@ public partial class MainWindow : Window
             FontSize = 12,
             FontWeight = FontWeight.Normal,
             MinWidth = 30,
-            TextAlignment = TextAlignment.Right,
+            TextAlignment = TextAlignment.Left,
             Margin = new Thickness(0, 0, 4, 0),
             Foreground = Brush(warning ? "AppOrangeBrush" : "AppTextBrush"),
             VerticalAlignment = VerticalAlignment.Center
@@ -837,7 +837,7 @@ public partial class MainWindow : Window
         grid.Children.Add(value);
 
         var amount = BuildQuotaAmountText(estimate);
-        amount.TextAlignment = TextAlignment.Right;
+        amount.TextAlignment = TextAlignment.Left;
         amount.TextTrimming = TextTrimming.CharacterEllipsis;
         Grid.SetRow(amount, 1);
         Grid.SetColumn(amount, 2);
@@ -854,8 +854,8 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        Grid.SetRow(resetText, 1);
-        Grid.SetColumn(resetText, 3);
+        Grid.SetRow(resetText, 0);
+        Grid.SetColumn(resetText, 2);
         grid.Children.Add(resetText);
 
         var row = new Border
