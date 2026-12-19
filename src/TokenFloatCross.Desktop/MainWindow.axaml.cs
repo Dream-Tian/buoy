@@ -780,7 +780,7 @@ public partial class MainWindow : Window
         var grid = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,Auto"),
-            ColumnDefinitions = new ColumnDefinitions("*,40,112,92")
+            ColumnDefinitions = new ColumnDefinitions("*,36,102,82")
         };
 
         grid.Children.Add(new TextBlock
@@ -826,9 +826,9 @@ public partial class MainWindow : Window
             Text = percent,
             FontSize = 12,
             FontWeight = FontWeight.Normal,
-            MinWidth = 34,
+            MinWidth = 30,
             TextAlignment = TextAlignment.Right,
-            Margin = new Thickness(0, 0, 6, 0),
+            Margin = new Thickness(0, 0, 4, 0),
             Foreground = Brush(warning ? "AppOrangeBrush" : "AppTextBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -837,7 +837,7 @@ public partial class MainWindow : Window
         grid.Children.Add(value);
 
         var amount = BuildQuotaAmountText(estimate);
-        amount.TextAlignment = TextAlignment.Left;
+        amount.TextAlignment = TextAlignment.Right;
         amount.TextTrimming = TextTrimming.CharacterEllipsis;
         Grid.SetRow(amount, 1);
         Grid.SetColumn(amount, 2);
@@ -848,9 +848,9 @@ public partial class MainWindow : Window
             Text = string.IsNullOrEmpty(reset) ? string.Empty : $"重置 {reset}",
             FontSize = 10,
             Foreground = Brush("AppMutedBrush"),
-            Margin = new Thickness(8, 0, 0, 0),
+            Margin = new Thickness(4, 0, 0, 0),
             MinWidth = 50,
-            TextAlignment = TextAlignment.Left,
+            TextAlignment = TextAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
