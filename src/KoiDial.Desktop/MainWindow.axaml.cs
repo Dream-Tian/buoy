@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -19,6 +20,7 @@ namespace KoiDial;
 public partial class MainWindow : Window
 {
     private readonly ChatGptQuotaClient _chatGptClient = new();
+    private readonly ZaiStartPlanQuotaClient _zaiStartPlanQuotaClient = new();
     private CancellationTokenSource _quotaNetworkSettings = new();
     private int _quotaReadVersion;
     private readonly QuotaEstimator _quotaEstimator = new();
@@ -658,6 +660,7 @@ public partial class MainWindow : Window
         _widgetChatGpt = chatGpt is null ? null : new WidgetChatGptQuotaSnapshot(
             chatGpt.Message, chatGpt.PlanName, ToWidgetWindow(chatGpt.Primary), ToWidgetWindow(chatGpt.Secondary),
             DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var zaiQuota = ReadZaiStartPlanQuota();
 
         QuotaList.Children.Clear();
         if (chatGpt is { } chatQuota)
@@ -702,7 +705,12 @@ public partial class MainWindow : Window
             }
         }
 
-        if (chatGpt is null)
+        if (zaiQuota is not null)
+        {
+            AddZaiStartPlanQuotaBlock(zaiQuota);
+        }
+
+        if (chatGpt is null && zaiQuota is null)
         {
             QuotaList.Children.Add(new TextBlock
             {
@@ -716,7 +724,7 @@ public partial class MainWindow : Window
             });
         }
 
-        QuotaPageSummary.Text = JoinSummary(chatGpt);
+        QuotaPageSummary.Text = JoinSummary(chatGpt, zaiQuota);
         QuotaStatus.Text = chatGpt?.Message ?? "已用百分比";
         QuotaStatus.IsVisible = chatGpt is not { Primary: not null } and not { Secondary: not null };
         if (_historyRows.Count == 0)
@@ -727,7 +735,7 @@ public partial class MainWindow : Window
         PublishWidgetSnapshot(WidgetKind.Quota, forceWidgetReload);
     }
 
-    private static string JoinSummary(ChatGptQuotaSnapshot? chatGpt)
+    private static string JoinSummary(ChatGptQuotaSnapshot? chatGpt, ZaiStartPlanQuotaSnapshot? zai)
     {
         var parts = new List<string>();
         if (chatGpt is { } chat && (chat.Primary is not null || chat.Secondary is not null))
@@ -746,6 +754,20 @@ public partial class MainWindow : Window
 
                 var used = value.UsedPercent is { } percent ? $"{percent:0.#}%" : "—";
                 parts.Add($"{ShortWindowLabel(value.WindowSeconds)} 已用 {used}");
+            }
+        }
+
+        if (zai is { Buckets.Count: > 0 })
+        {
+            var nowSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var active = zai.Buckets
+                .Where(bucket => bucket.ExpiresAtUnixSeconds is null || bucket.ExpiresAtUnixSeconds > nowSeconds)
+                .ToArray();
+            var total = active.Sum(bucket => bucket.TotalUnits);
+            if (total > 0)
+            {
+                var remaining = active.Sum(bucket => bucket.RemainingUnits);
+                parts.Add($"{zai.ProviderLabel} 剩余 {Math.Clamp(remaining / total * 100d, 0d, 100d):0.#}%");
             }
         }
 
@@ -776,6 +798,196 @@ public partial class MainWindow : Window
         if (!settings.ChatGptQuotaEnabled || !ChatGptQuotaClient.HasOfficialLogin) return null;
         return await _chatGptClient.ReadAsync(settings.ChatGptBaseUrl, settings.EffectiveProxyAddress, ct,
             approvedOrigin: settings.ApprovedChatGptOrigin);
+    }
+
+    /// <summary>
+    /// Start Plan 的额度由 ZCode 自己查询后写进 ~/.zcode/v2/logs。这里只读那份日志，
+    /// 不读取、不解密 ZCode 的登录凭据。用户关闭 ZCode 来源时也不显示。
+    /// </summary>
+    private ZaiStartPlanQuotaSnapshot? ReadZaiStartPlanQuota()
+    {
+        if (!App.Settings.IsLiveSourceEnabled(LiveSources.ZCode)) return null;
+        try
+        {
+            return _zaiStartPlanQuotaClient.ReadLatest();
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"读取 Z.ai Start Plan 配额失败：{exception}");
+            return null;
+        }
+    }
+
+    private void AddZaiStartPlanQuotaBlock(ZaiStartPlanQuotaSnapshot quota)
+    {
+        var nowSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var title = quota.PlanName is { Length: > 0 } plan
+            ? $"{quota.ProviderLabel} Start Plan · {plan}"
+            : $"{quota.ProviderLabel} Start Plan";
+        QuotaList.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 11,
+            FontWeight = FontWeight.Normal,
+            Foreground = Brush("AppTextBrush"),
+            Margin = new Thickness(0, 12, 0, 2)
+        });
+        foreach (var bucket in quota.Buckets)
+        {
+            AddZaiStartPlanQuotaRow(bucket, quota, nowSeconds);
+        }
+
+        QuotaList.Children.Add(new TextBlock
+        {
+            Text = BuildZaiStartPlanNote(quota, nowSeconds),
+            FontSize = 10,
+            Foreground = Brush("AppMutedBrush"),
+            Margin = new Thickness(4, 7, 4, 2),
+            TextWrapping = TextWrapping.Wrap
+        });
+    }
+
+    private void AddZaiStartPlanQuotaRow(ZaiStartPlanQuotaBucket bucket, ZaiStartPlanQuotaSnapshot quota,
+        long nowSeconds)
+    {
+        if (bucket.ExpiresAtUnixSeconds is { } expiresAt && expiresAt <= nowSeconds)
+        {
+            var expiredAt = DateTimeOffset.FromUnixTimeSeconds(expiresAt).LocalDateTime;
+            QuotaList.Children.Add(new TextBlock
+            {
+                Text = $"{bucket.ModelName} · 已在 {expiredAt:MM/dd HH:mm} 过期（已用 {bucket.UsedPercent:0.#}%）",
+                FontSize = 11,
+                Foreground = Brush("AppMutedBrush"),
+                Margin = new Thickness(4, 4, 4, 2),
+                TextWrapping = TextWrapping.Wrap
+            });
+            return;
+        }
+
+        var usedPercent = bucket.UsedPercent;
+        var warning = usedPercent >= 80;
+        var grid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,36,104")
+        };
+
+        grid.Children.Add(new TextBlock
+        {
+            Text = bucket.ModelName,
+            FontSize = 12,
+            FontWeight = FontWeight.Normal,
+            Foreground = Brush("AppTextBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        var bar = new Controls.QuotaBar
+        {
+            Value = usedPercent,
+            Height = 5,
+            MinHeight = 5,
+            MinWidth = 80,
+            Margin = new Thickness(0, 6, 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TrackBrush = Brush("AppBorderBrush"),
+            FillBrush = Brush(warning ? "AppOrangeBrush" : "AppAccentBrush"),
+            PaceBrush = Brush("AppMutedBrush")
+        };
+        Grid.SetRow(bar, 1);
+        grid.Children.Add(bar);
+
+        var value = new TextBlock
+        {
+            Text = $"{usedPercent:0.#}%",
+            FontSize = 12,
+            FontWeight = FontWeight.Normal,
+            MinWidth = 30,
+            TextAlignment = TextAlignment.Left,
+            Margin = new Thickness(0, 0, 4, 0),
+            Foreground = Brush(warning ? "AppOrangeBrush" : "AppTextBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetRow(value, 1);
+        Grid.SetColumn(value, 1);
+        grid.Children.Add(value);
+
+        var amount = new TextBlock
+        {
+            Text = $"剩 {FormatZaiStartPlanUnits(bucket.RemainingUnits)}",
+            FontSize = 11,
+            FontWeight = FontWeight.Normal,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Left,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Brush("AppTextBrush")
+        };
+        Grid.SetRow(amount, 1);
+        Grid.SetColumn(amount, 2);
+        grid.Children.Add(amount);
+
+        var expiry = new TextBlock
+        {
+            Text = bucket.ExpiresAtUnixSeconds is { } expires
+                ? $"到期 {DateTimeOffset.FromUnixTimeSeconds(expires).LocalDateTime:MM/dd HH:mm}"
+                : string.Empty,
+            FontSize = 10,
+            Foreground = Brush("AppMutedBrush"),
+            Margin = new Thickness(4, 0, 0, 0),
+            MinWidth = 50,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetRow(expiry, 0);
+        Grid.SetColumn(expiry, 2);
+        grid.Children.Add(expiry);
+
+        var row = new Border
+        {
+            Padding = new Thickness(4, 4),
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.Transparent,
+            Child = grid
+        };
+        ToolTip.SetTip(row, BuildZaiStartPlanTooltip(bucket, quota));
+        QuotaList.Children.Add(row);
+    }
+
+    private static string BuildZaiStartPlanNote(ZaiStartPlanQuotaSnapshot quota, long nowSeconds)
+    {
+        var text = "Start Plan 为一次性额度，不按 5 小时 / 周重置，到期作废。";
+        if (quota.CapturedAtUnixSeconds <= 0) return text;
+        var captured = DateTimeOffset.FromUnixTimeSeconds(quota.CapturedAtUnixSeconds).LocalDateTime;
+        text += $" 来自 ZCode 最近一次额度查询（{captured:MM/dd HH:mm}）";
+        if (nowSeconds - quota.CapturedAtUnixSeconds >= 6 * 3600) text += "，可能不是最新";
+        return text + "。";
+    }
+
+    private static string BuildZaiStartPlanTooltip(ZaiStartPlanQuotaBucket bucket, ZaiStartPlanQuotaSnapshot quota)
+    {
+        var unit = bucket.UnitType.Equals("token", StringComparison.OrdinalIgnoreCase) ? "tokens" : bucket.UnitType;
+        var lines = new List<string>
+        {
+            $"已用 {bucket.UsedPercent:0.##}% · {bucket.UsedUnits.ToString("N0", CultureInfo.InvariantCulture)} / " +
+            $"{bucket.TotalUnits.ToString("N0", CultureInfo.InvariantCulture)} {unit}",
+            $"剩余 {bucket.RemainingUnits.ToString("N0", CultureInfo.InvariantCulture)} {unit}"
+        };
+        if (bucket.ExpiresAtUnixSeconds is { } expires)
+        {
+            lines.Add($"到期 {DateTimeOffset.FromUnixTimeSeconds(expires).LocalDateTime:yyyy/MM/dd HH:mm}");
+        }
+
+        if (quota.PlanName is { Length: > 0 } plan) lines.Add($"套餐：{plan}");
+        lines.Add("数据来自 ZCode 最近一次额度查询；Start Plan 不按 5 小时 / 周重置。");
+        return string.Join("\n", lines);
+    }
+
+    private static string FormatZaiStartPlanUnits(double value)
+    {
+        if (value >= 100_000_000) return (value / 100_000_000).ToString("0.##", CultureInfo.InvariantCulture) + " 亿";
+        if (value >= 10_000) return (value / 10_000).ToString("0.#", CultureInfo.InvariantCulture) + " 万";
+        return value.ToString("N0", CultureInfo.InvariantCulture);
     }
 
     private sealed record QuotaDetails(IReadOnlyList<QuotaWindowEstimate> Estimates, int DeviceCount,

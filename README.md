@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.10.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.10.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -42,6 +42,7 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **模型筛选**支持单选、多选和清空。列表汇总本机与已同步设备今日用过的模型，并标明仅在其他设备出现的模型。迷你卡片按选中的模型合计，筛选时显示漏斗图标。托盘提示和用量小组件在本机记录中筛选。「现在」的今日用量始终包含全部模型。清空筛选可自动计入之后出现的新模型。
 - **ChatGPT 配额与 5h / 7d 金额估算**默认在检测到 Codex 的 ChatGPT 官方登录时查询。会话日志、标题和登录文件共用 `CODEX_HOME`，未设置时使用 `~/.codex`。如果指定目录缺少有效的 `auth.json`，不会改用其他目录的账号。纯 API Key 登录无法查询。每个窗口显示官方已用百分比、进度条、重置时间和 `US$已用 / ≈上限`。上限根据历史窗口的官方百分比和 API 等价花费估算。同步开启时，只合并账号指纹相同的设备。悬停可看区间与置信度。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **Z.ai Start Plan 配额**：启用 ZCode 来源且 ZCode 最近查询过额度时，配额页显示 GLM 模型的一次性 Token 额度、已用百分比、剩余量和到期时间。数据只读自 ZCode 写在本机 `~/.zcode/v2/logs` 的最近一次额度响应，不读取 ZCode 登录凭据，不参与多设备同步；更新依赖 ZCode 自己再次查询。Start Plan 和 GLM Coding Plan 的 5 小时 / 周额度是两套接口，后者尚未支持。
 - **系统小组件**：随 macOS `.app` 打包的 WidgetKit 小组件（macOS 14+），使用本地用量历史显示所选时间段的 Token、请求数、模型和 API 等价费用。
 - **迷你模式**：双击窗口缩成一张只显示「今日 Token」和 API 等价费用的卡片，再双击回到标准窗口，状态会记住。
 - **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 KoiDial 图标、菜单栏提供「KoiDial」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 KoiDial」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。托盘右键菜单提供显示主窗口、用量历史、设置、刷新和退出。
