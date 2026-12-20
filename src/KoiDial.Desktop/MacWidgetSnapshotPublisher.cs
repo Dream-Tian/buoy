@@ -28,8 +28,24 @@ internal static class MacWidgetSnapshotPublisher
     private static readonly object Gate = new();
     private static readonly WidgetReloadPolicy ReloadPolicy = new();
     private static string _latestJson = "{}";
+    private static WidgetUsageSnapshot? _latestSnapshot;
     private static bool _bridgeUnavailable;
     private static bool _serverStarted;
+
+    /// <summary>
+    /// 最近一次已经发布的小组件数据。轻量模式下没有主窗口，托盘刷新也要能复用其中的配额快照，
+    /// 不能因为发布用量就把小组件的配额信息覆盖成空。
+    /// </summary>
+    public static WidgetUsageSnapshot? LatestUsageSnapshot
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _latestSnapshot;
+            }
+        }
+    }
 
     static MacWidgetSnapshotPublisher()
     {
@@ -49,6 +65,7 @@ internal static class MacWidgetSnapshotPublisher
         }
 
         _serverStarted = true;
+        LoadLatestFromDisk();
         try
         {
             var listener = new HttpListener();
@@ -83,6 +100,7 @@ internal static class MacWidgetSnapshotPublisher
         lock (Gate)
         {
             _latestJson = json;
+            _latestSnapshot = snapshot;
         }
 
         // 再落一份文件，主程序没开时小组件可以读到最后一次快照。
@@ -152,6 +170,28 @@ internal static class MacWidgetSnapshotPublisher
             }
 
             _ = Task.Run(() => RespondAsync(context));
+        }
+    }
+
+    /// <summary>先读盘上的上一份快照：轻量模式冷启动时、第一次刷新完成前，接口也能返回旧数据与配额。</summary>
+    private static void LoadLatestFromDisk()
+    {
+        try
+        {
+            if (!File.Exists(SnapshotPath)) return;
+            var json = File.ReadAllText(SnapshotPath);
+            var snapshot = JsonSerializer.Deserialize<WidgetUsageSnapshot>(json, JsonOptions);
+            if (snapshot is null) return;
+            lock (Gate)
+            {
+                _latestSnapshot = snapshot;
+                _latestJson = json;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                              or JsonException or NotSupportedException)
+        {
+            // 缓存不可读时等下一条新快照即可，不影响主流程。
         }
     }
 

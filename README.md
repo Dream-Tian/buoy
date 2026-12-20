@@ -4,13 +4,13 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.10.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.11.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
 ![KoiDial 有余，应用图标和深浅色菜单栏预览](docs/screenshots/koidial.png)
 
-**AI 编程助手现在生成得多快，今天用了多少 Token，额度还剩多少？** KoiDial 把这些数字放在一个小浮窗里。关掉窗口后，点击 macOS 菜单栏或 Windows 托盘里的锦鲤就能再打开。
+**AI 编程助手现在生成得多快，今天用了多少 Token，额度还剩多少？** KoiDial 把这些数字放在一个小浮窗里。关掉窗口后，点 macOS 菜单栏或 Windows 托盘里的锦鲤即可查看用量面板，再从面板打开主窗口。
 
 KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。它从本机日志统计生成速度、用量和 API 等价费用，可按来源、模型和设备查看历史。使用 Codex 官方登录的用户还可以查看 ChatGPT 配额与 5 小时、7 天的额度估算。
 
@@ -40,12 +40,14 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 - **多设备同步**在「设备」页设置。各台电脑选择同一云盘文件夹后，用量历史、「现在」页的今日用量和迷你卡片会合并可用的日报。同一 ChatGPT 账号还能合并 Codex 配额估算所需的计数。实时速度、今日均速与峰值、托盘和小组件仍只使用本机数据。单台快照上限为 16 MiB，超限时保留上一份可用文件。
 - **同步状态**显示在主窗和历史窗顶部，点击可查看最近检查时间、各台设备的写入时间、异常文件和重试入口。个别文件不可读时会跳过并提示，目录不可用时退回本机。超过 24 小时未改写的远端快照会有提醒，已有记录仍计入。详情见 [多设备用量同步](docs/usage-sync.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
-- **模型筛选**支持单选、多选和清空。列表汇总本机与已同步设备今日用过的模型，并标明仅在其他设备出现的模型。迷你卡片按选中的模型合计，筛选时显示漏斗图标。托盘提示和用量小组件在本机记录中筛选。「现在」的今日用量始终包含全部模型。清空筛选可自动计入之后出现的新模型。
+- **模型筛选**支持单选、多选和清空。列表汇总本机与已同步设备今日用过的模型，并标明仅在其他设备出现的模型。迷你卡片按选中的模型合计，筛选时显示漏斗图标。托盘提示、用量面板和用量小组件在本机记录中筛选。「现在」的今日用量始终包含全部模型。清空筛选可自动计入之后出现的新模型。
 - **ChatGPT 配额与 5h / 7d 金额估算**默认在检测到 Codex 的 ChatGPT 官方登录时查询。会话日志、标题和登录文件共用 `CODEX_HOME`，未设置时使用 `~/.codex`。如果指定目录缺少有效的 `auth.json`，不会改用其他目录的账号。纯 API Key 登录无法查询。每个窗口显示官方已用百分比、进度条、重置时间和 `US$已用 / ≈上限`。上限根据历史窗口的官方百分比和 API 等价花费估算。同步开启时，只合并账号指纹相同的设备。悬停可看区间与置信度。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **Z.ai Start Plan 配额**：启用 ZCode 来源且 ZCode 最近查询过额度时，配额页显示 GLM 模型的一次性 Token 额度、已用百分比、剩余量和到期时间。数据只读自 ZCode 写在本机 `~/.zcode/v2/logs` 的最近一次额度响应，不读取 ZCode 登录凭据，不参与多设备同步；更新依赖 ZCode 自己再次查询。Start Plan 和 GLM Coding Plan 的 5 小时 / 周额度是两套接口，后者尚未支持。
 - **系统小组件**：随 macOS `.app` 打包的 WidgetKit 小组件（macOS 14+），使用本地用量历史显示所选时间段的 Token、请求数、模型和 API 等价费用。
 - **迷你模式**：双击窗口缩成一张只显示「今日 Token」和 API 等价费用的卡片，再双击回到标准窗口，状态会记住。
-- **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出，点菜单栏图标回到主窗口。有窗口（主窗口或设置窗口）打开时应用临时切成普通应用，Dock 里出现 KoiDial 图标、菜单栏提供「KoiDial」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 KoiDial」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。托盘右键菜单提供显示主窗口、用量历史、设置、刷新和退出。
+- **常驻菜单栏 / 托盘**：macOS 平时只占菜单栏，关窗口不退出。点菜单栏图标（左键或右键）弹出用量面板；Windows 左键打开主窗口、右键弹出用量面板。面板只展示用量：当天 / 近 7 天 / 近 30 天 / 全部四个范围，总成本、总请求数、真实消耗 Tokens、缓存命中率四张摘要卡，以及 Tokens / 请求 / 成本三种指标的随时间趋势；会记住上次的范围和指标，打开期间每分钟刷新一次，点面板外即收起。右上角齿轮打开设置，底部有「轻量模式」「打开主窗口」「退出」。
+- **轻量模式**：只保留菜单栏图标，主窗口会被关闭并释放，用量面板按时从本机数据重新取数，收起后也释放窗口；关掉开关或点「打开主窗口」会重建主窗口并退出轻量模式。该状态会保存，下次启动仍进入轻量模式。轻量模式下没有主窗口，刷新用量面板时仍会同步更新系统小组件快照。
+- **窗口切换与快捷键**：有主窗口、设置或用量历史窗口打开时应用临时切成普通应用，Dock 里出现 KoiDial 图标、菜单栏提供「KoiDial」「编辑」「窗口」菜单；⌘, / ⌘H / ⌥⌘H / ⌘Q / ⌘W / ⌘M / ⌘Y / ⌘Z / ⌘C / ⌘V 等标准快捷键可用。窗口菜单动态列出已打开的主窗口、设置和用量历史，另有最小化、缩放、前置全部窗口；关闭 ⌘W 只作用于当前窗口。「隐藏 KoiDial」使用 macOS 隐藏应用语义，重新显示时恢复原窗口；隐藏主窗口后从托盘重新显示会回到「现在」页。
 - **外观**：浅色 / 深色、系统默认 / 圆体 / 宋体 / 思源宋体 / 思源黑体 / 楷体 / 等宽七套字体、窗口置顶、贴到屏幕四角之一。思源两款取系统里装的 Noto Serif / Noto Sans SC（macOS 上是 Source Han Serif / Sans SC），没装时退回宋体或系统黑体。macOS 上开启系统材质时，macOS 26 及以上用 Liquid Glass（`NSGlassEffectView`），更早的系统回退 `NSVisualEffectView`。
 - **窗口样式** 在「设置 → 外观」中可分别显示或隐藏「输入 TPM」「输出 tok/s」「今日输出」「缓存命中率」，也可调整窗口圆角、主窗口不透明度、背景色和文字色。macOS 27 及以上开启系统玻璃材质时，可以单独关闭「点击放大效果」，保留玻璃背景。颜色支持 `#RRGGBB`，留空跟随浅色或深色主题。面板、边框和控件明暗会按底色自动调整，文字色和背景色太接近时会被拒绝。
 - **其他**：开机自启、刷新间隔 10 / 30 / 60 / 300 秒、仅窗口可见时刷新。

@@ -1,29 +1,357 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:KoiDial.Controls"
         x:Class="KoiDial.TrayMenuWindow"
         Icon="avares://KoiDial/Assets/KoiDial.png"
-        Title="KoiDial"
+        Title="KoiDial 用量"
         FontFamily="{DynamicResource AppFontFamily}"
-        Width="120"
-        SizeToContent="Height"
+        Width="360"
+        Height="540"
+        MinWidth="360"
+        MaxWidth="360"
+        MinHeight="500"
         CanResize="False"
+        WindowStartupLocation="Manual"
         ShowInTaskbar="False"
         Topmost="True"
         SystemDecorations="None"
         Background="Transparent"
         TransparencyLevelHint="Transparent">
-  <Border Background="{DynamicResource AppVibrancyBrush}"
-          BorderBrush="{DynamicResource AppFrameBrush}"
+  <Window.Styles>
+    <Style Selector="Border.popTrack">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverTrackBrush}" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="2" />
+    </Style>
+
+    <Style Selector="Border.popCard">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverCardBrush}" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="11,8" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector="Button.popRange">
+      <Setter Property="Theme" Value="{x:Null}" />
+      <Setter Property="Height" Value="27" />
+      <Setter Property="Margin" Value="1" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource AppSegmentTextBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              Content="{TemplateBinding Content}"
+                              Foreground="{TemplateBinding Foreground}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.popRange:pointerover">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.popRange.active">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverSelectedBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.popRange.active:pointerover">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverSelectedBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+
+    <Style Selector="Button.popMetric">
+      <Setter Property="Theme" Value="{x:Null}" />
+      <Setter Property="Height" Value="21" />
+      <Setter Property="MinHeight" Value="21" />
+      <Setter Property="MinWidth" Value="35" />
+      <Setter Property="Margin" Value="1" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource AppSegmentTextBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="FontSize" Value="10.5" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              Content="{TemplateBinding Content}"
+                              Foreground="{TemplateBinding Foreground}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.popMetric:pointerover">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.popMetric.active">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverSelectedBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+
+    <Style Selector="Button.popAction">
+      <Setter Property="Theme" Value="{x:Null}" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="7,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              Content="{TemplateBinding Content}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.popAction:pointerover">
+      <Setter Property="Background" Value="{DynamicResource AppPopoverHoverBrush}" />
+    </Style>
+
+    <Style Selector="ToggleButton.popSwitch">
+      <Setter Property="Theme" Value="{x:Null}" />
+      <Setter Property="Width" Value="38" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="{DynamicResource AppPopoverSwitchOffBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}"
+                  CornerRadius="11" Width="38" Height="22">
+            <Ellipse Name="PART_Knob" Width="18" Height="18" Fill="White"
+                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ToggleButton.popSwitch:checked">
+      <Setter Property="Background" Value="{DynamicResource AppAccentBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.popSwitch:checked /template/ Ellipse#PART_Knob">
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="Margin" Value="0,0,2,0" />
+    </Style>
+
+    <Style Selector="TextBlock.popStatTitle">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.popStatValue">
+      <Setter Property="FontSize" Value="19" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+      <Setter Property="Margin" Value="0,1,0,0" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="TextBlock.popStatSub">
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+  </Window.Styles>
+
+  <Border x:Name="PopoverSurface"
+          Background="{DynamicResource AppPopoverSurfaceBrush}"
+          BorderBrush="{DynamicResource AppPopoverBorderBrush}"
           BorderThickness="1"
-          CornerRadius="9"
-          Padding="4,4">
-    <StackPanel Spacing="0">
-      <Button x:Name="ShowButton" Classes="tray" Content="显示主窗口" Click="ShowButton_Click" />
-      <Button x:Name="HistoryButton" Classes="tray" Content="用量历史…" Click="HistoryButton_Click" />
-      <Button x:Name="SettingsButton" Classes="tray" Content="设置…" Click="SettingsButton_Click" />
-      <Button x:Name="RefreshButton" Classes="tray" Content="刷新" Click="RefreshButton_Click" />
-      <Border Classes="rule" Margin="6,3" />
-      <Button x:Name="ExitButton" Classes="tray" Content="退出" Click="ExitButton_Click" />
-    </StackPanel>
+          CornerRadius="16"
+          Padding="16,13,16,12"
+          ClipToBounds="True">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+      <!-- 只保留用量页，不再有「配置 / 用量」两个标签。 -->
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Height="28">
+        <TextBlock Text="KoiDial"
+                   FontSize="18.5"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource AppTextBrush}"
+                   VerticalAlignment="Center" />
+        <Button x:Name="SettingsButton" Grid.Column="1" Classes="icon"
+                Width="28" Height="28" CornerRadius="14" Padding="0"
+                VerticalAlignment="Center" Click="SettingsButton_Click"
+                ToolTip.Tip="设置" AutomationProperties.Name="设置">
+          <Grid Width="15" Height="15">
+            <Path Stretch="Uniform"
+                  Data="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+                  Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7"
+                  StrokeLineCap="Round" StrokeJoin="Round" />
+            <Ellipse Width="3.8" Height="3.8" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7" />
+          </Grid>
+        </Button>
+      </Grid>
+
+      <!-- 时间范围 -->
+      <Border Grid.Row="1" Classes="popTrack" Margin="0,10,0,0">
+        <Grid ColumnDefinitions="*,*,*,*">
+          <Button x:Name="RangeTodayButton" Grid.Column="0" Classes="popRange active"
+                  Content="当天" Tag="today" Click="RangeButton_Click" />
+          <Button x:Name="Range7Button" Grid.Column="1" Classes="popRange"
+                  Content="近 7 天" Tag="7d" Click="RangeButton_Click" />
+          <Button x:Name="Range30Button" Grid.Column="2" Classes="popRange"
+                  Content="近 30 天" Tag="30d" Click="RangeButton_Click" />
+          <Button x:Name="RangeAllButton" Grid.Column="3" Classes="popRange"
+                  Content="全部" Tag="all" Click="RangeButton_Click" />
+        </Grid>
+      </Border>
+
+      <!-- 四张摘要卡 -->
+      <Grid x:Name="StatsGrid" Grid.Row="2" Margin="0,10,0,0"
+            ColumnDefinitions="*,8,*" RowDefinitions="Auto,7,Auto">
+        <Border Grid.Row="0" Grid.Column="0" Classes="popCard" MinHeight="64"
+                ToolTip.Tip="按内置 API 等价价格估算；未收录价格的请求不计入金额。">
+          <StackPanel>
+            <TextBlock Classes="popStatTitle" Text="总成本" />
+            <TextBlock x:Name="CostValueText" Classes="popStatValue" Text="—" />
+            <TextBlock x:Name="CostSubText" Classes="popStatSub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Row="0" Grid.Column="2" Classes="popCard" MinHeight="64">
+          <StackPanel>
+            <TextBlock Classes="popStatTitle" Text="总请求数" />
+            <TextBlock x:Name="RequestsValueText" Classes="popStatValue" Text="—" />
+            <TextBlock x:Name="RequestsSubText" Classes="popStatSub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Row="2" Grid.Column="0" Classes="popCard" MinHeight="68"
+                ToolTip.Tip="全部 Token 消耗 = 输入（含缓存读取和缓存写入）+ 输出。&#10;下方分别列出未命中缓存的输入与输出。">
+          <StackPanel>
+            <TextBlock Classes="popStatTitle" Text="真实消耗 Tokens" />
+            <TextBlock x:Name="TokensValueText" Classes="popStatValue" Text="—" />
+            <TextBlock x:Name="TokensSubText" Classes="popStatSub" Text=" " />
+          </StackPanel>
+        </Border>
+        <Border Grid.Row="2" Grid.Column="2" Classes="popCard" MinHeight="68"
+                ToolTip.Tip="缓存命中率 = 缓存读取输入 ÷ 全部输入。">
+          <StackPanel>
+            <TextBlock Classes="popStatTitle" Text="缓存命中率" />
+            <TextBlock x:Name="CacheHitRateText" Classes="popStatValue" Text="—" />
+            <TextBlock x:Name="CacheSubText" Classes="popStatSub" Text=" " />
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- 趋势图 -->
+      <Border x:Name="TrendCard" Grid.Row="3" Classes="popCard"
+              Margin="0,10,0,0" Padding="11,9,11,4">
+        <Grid RowDefinitions="Auto,*">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock x:Name="TrendTitleText" Text="使用趋势 · 当天"
+                       FontSize="11.5" FontWeight="Medium"
+                       Foreground="{DynamicResource AppMutedBrush}"
+                       VerticalAlignment="Center" />
+            <Border Grid.Column="1" Classes="popTrack" Padding="1.5" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="MetricTokensButton" Classes="popMetric active"
+                        Content="Tokens" Tag="tokens" Click="MetricButton_Click" />
+                <Button x:Name="MetricRequestsButton" Classes="popMetric"
+                        Content="请求" Tag="requests" Click="MetricButton_Click" />
+                <Button x:Name="MetricCostButton" Classes="popMetric"
+                        Content="成本" Tag="cost" Click="MetricButton_Click" />
+              </StackPanel>
+            </Border>
+          </Grid>
+          <Border Grid.Row="1" Margin="0,4,0,0" Background="Transparent">
+            <controls:UsageTrendChart x:Name="TrendChart"
+                                      MinHeight="128"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Stretch"
+                                      FontFamily="{DynamicResource AppFontFamily}"
+                                      BarBrush="{DynamicResource AppUsageBarBrush}"
+                                      AxisBrush="{DynamicResource AppMutedBrush}"
+                                      GridBrush="{DynamicResource AppBorderBrush}"
+                                      HoverBrush="{DynamicResource AppPopoverHoverBrush}" />
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- 与 CC Switch 一样，无数据时收起摘要和图表，只留空状态。 -->
+      <Border x:Name="EmptyStateCard" Grid.Row="2" Grid.RowSpan="2" Classes="popCard"
+              Margin="0,10,0,0" IsVisible="False">
+        <TextBlock x:Name="EmptyStateText" Text="暂无数据"
+                   FontSize="12" Foreground="{DynamicResource AppMutedBrush}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Border>
+
+      <!-- 底部操作 -->
+      <Grid Grid.Row="4" Margin="0,10,0,0" RowDefinitions="Auto,8,Auto,3,Auto">
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" Opacity="0.78" />
+
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" Height="30">
+          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
+                      ToolTip.Tip="只驻留菜单栏：关闭并释放主窗口；关闭开关或点「打开主窗口」即可恢复">
+            <Path Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"
+                  Data="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z M16 8 2 22 M17.5 15H9"
+                  Stroke="{DynamicResource AppMutedBrush}" StrokeThickness="1.7"
+                  StrokeLineCap="Round" StrokeJoin="Round" />
+            <TextBlock Text="轻量模式" FontSize="12"
+                       Foreground="{DynamicResource AppTextBrush}"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+          <ToggleButton x:Name="LightweightSwitch" Grid.Column="2" Classes="popSwitch"
+                        VerticalAlignment="Center" HorizontalAlignment="Right"
+                        ToolTip.Tip="轻量模式" AutomationProperties.Name="轻量模式" />
+        </Grid>
+
+        <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Height="28">
+          <Button x:Name="ShowButton" Classes="popAction" Margin="-7,0,0,0"
+                  Click="ShowButton_Click" ToolTip.Tip="打开完整窗口">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
+                    Data="M15 3h6v6 M10 14 21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"
+                    Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7"
+                    StrokeLineCap="Round" StrokeJoin="Round" />
+              <TextBlock Text="打开主窗口" FontSize="12"
+                         Foreground="{DynamicResource AppTextBrush}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="ExitButton" Grid.Column="1" Classes="popAction" Margin="0,0,-7,0"
+                  Click="ExitButton_Click" ToolTip.Tip="退出 KoiDial">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
+                    Data="M18.36 6.64a9 9 0 1 1-12.73 0 M12 2v10"
+                    Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7"
+                    StrokeLineCap="Round" StrokeJoin="Round" />
+              <TextBlock Text="退出" FontSize="12"
+                         Foreground="{DynamicResource AppTextBrush}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </Grid>
+    </Grid>
   </Border>
 </Window>

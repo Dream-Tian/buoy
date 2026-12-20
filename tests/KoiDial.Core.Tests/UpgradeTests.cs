@@ -38,6 +38,23 @@ public sealed class UpgradeTests
         }
     }
 
+    [Fact]
+    public void Lightweight_mode_defaults_off_and_persists_in_settings()
+    {
+        using var home = new LiveTestHome();
+        var store = new CrossSettingsStore(home.Root, new LiveSourceDetector(home.Root, "", [], _ => null));
+        File.WriteAllText(Path.Combine(home.Root, "app-settings.json"), """{"UseDarkTheme":true}""");
+        Assert.False(store.Load().LightweightMode);
+
+        store.Save(store.Load() with { LightweightMode = true });
+        var enabled = store.Load();
+        Assert.True(enabled.LightweightMode);
+        Assert.True(enabled.UseDarkTheme);
+
+        store.Save(enabled with { LightweightMode = false });
+        Assert.False(store.Load().LightweightMode);
+    }
+
     [Theory]
     [InlineData("app-settings.json")]
     [InlineData("usage-history.sqlite3")]

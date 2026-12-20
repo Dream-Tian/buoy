@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     private HistoryWindow? _historyWindow;
     private ShellMode? _appliedMode;
     private bool _hasBeenShown;
+    private bool _allowCloseForLightweight;
     private DateTimeOffset _lastPressUtc;
     private Point _lastPressPoint;
     private bool _suppressCornerCheck;
@@ -61,7 +62,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<DailyUsageRow> _historyRows = [];
     private string[] _appliedModels = [];
     private DateOnly _trayDay;
-    private WidgetSummary? _widgetSummary;
+    private WidgetUsageSummary? _widgetSummary;
     private bool _hasHistorySnapshot;
     private TodayUsage? _todayUsage;
     private TodayUsage? _renderedToday;
@@ -139,7 +140,7 @@ public partial class MainWindow : Window
         };
         Closing += (_, eventArgs) =>
         {
-            if (!App.IsExiting)
+            if (!App.IsExiting && !_allowCloseForLightweight)
             {
                 eventArgs.Cancel = true;
                 _historyWindow?.Close();
@@ -296,6 +297,16 @@ public partial class MainWindow : Window
     }
 
     public void RefreshWindowMode() => ApplyWindowMode();
+
+    /// <summary>
+    /// 「轻量模式」销毁主窗口（而不是像关闭按钮那样只隐藏），下次打开时重新创建。
+    /// 由 App 统一处理设置、托盘和激活策略。
+    /// </summary>
+    public void CloseForLightweight()
+    {
+        _allowCloseForLightweight = true;
+        Close();
+    }
 
     /// <summary>设置页改完圆角/不透明度后立即应用，不用等窗口重新打开。</summary>
     public void RefreshStyle()
@@ -1636,71 +1647,13 @@ public partial class MainWindow : Window
     {
         if (!OperatingSystem.IsMacOS()) return;
 
-        var now = DateTime.Now;
-        var today = DateOnly.FromDateTime(now);
-        var range = ResolveWidgetRange(App.Settings.WidgetRange, today);
+        var now = DateTimeOffset.Now;
+        var range = WidgetSnapshotBuilder.ResolveRange(App.Settings.WidgetRange, DateOnly.FromDateTime(now.DateTime));
         // 更新配额和用量时共享聚合结果，时间、速率与异常状态仍按本次刷新计算。
-        if (_widgetSummary?.Range != range) _widgetSummary = BuildWidgetSummary(range);
-        var (_, totals, topModels, trend) = _widgetSummary;
-        var elapsedMinutes = Math.Max(1d, (now - range.Start.ToDateTime(TimeOnly.MinValue)).TotalMinutes);
-        MacWidgetSnapshotPublisher.Publish(new WidgetUsageSnapshot(
-            totals.TotalTokens,
-            totals.Requests,
-            totals.Requests / elapsedMinutes,
-            totals.TotalTokens / elapsedMinutes,
-            _lastSuccessfulRefreshUtc?.ToUnixTimeSeconds() ?? 0,
-            App.Settings.HasEnabledLiveSource || _historyRows.Count > 0,
-            _lastRefreshHadError,
-            topModels,
-            totals.CostMicroUsd / 1_000_000d,
-            range.Label,
-            _widgetChatGpt,
-            trend,
-            totals.InputTokens,
-            totals.OutputTokens,
-            totals.UnpricedRequests,
-            App.Settings.HasModelFilter), kind, force);
-    }
-
-    private sealed record WidgetSummary(WidgetRange Range, DailyUsageTotals Totals,
-        WidgetModelUsage[] TopModels, double[]? Trend);
-
-    private WidgetSummary BuildWidgetSummary(WidgetRange range)
-    {
-        var report = DailyUsageReports.Build(_historyRows, range.Start, range.End);
-        var totals = report.Totals;
-        var models = DailyUsageReports.ModelsFor(_historyRows, range.Start, range.End);
-        var topModels = models
-            .Take(3)
-            .Select(item => new WidgetModelUsage(
-                item.QualifiedModel,
-                item.TotalTokens,
-                item.Requests,
-                totals.TotalTokens > 0 ? item.TotalTokens / (double)totals.TotalTokens : 0,
-                item.CostMicroUsd / 1_000_000d,
-                item.UnpricedRequests))
-            .ToArray();
-        // 历史只有日粒度：范围不止一天时用每日总量画走势；只有今天一天时不画伪小时曲线。
-        var trend = report.Days.Count > 1
-            ? report.Days.Select(day => (double)day.Totals.TotalTokens).ToArray()
-            : null;
-
-        return new WidgetSummary(range, totals, topModels, trend);
-    }
-
-    private readonly record struct WidgetRange(DateOnly Start, DateOnly End, string Label);
-
-    private static WidgetRange ResolveWidgetRange(string key, DateOnly today)
-    {
-        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
-        return key switch
-        {
-            "week" => new WidgetRange(monday, today, "本周"),
-            "month" => new WidgetRange(new DateOnly(today.Year, today.Month, 1), today, "本月"),
-            "7d" => new WidgetRange(today.AddDays(-6), today, "最近 7 天"),
-            "30d" => new WidgetRange(today.AddDays(-29), today, "最近 30 天"),
-            _ => new WidgetRange(today, today, "今日")
-        };
+        if (_widgetSummary?.Range != range) _widgetSummary = WidgetSnapshotBuilder.BuildSummary(_historyRows, range);
+        var snapshot = WidgetSnapshotBuilder.BuildSnapshot(_widgetSummary, App.Settings, now,
+            _lastSuccessfulRefreshUtc, _lastRefreshHadError, _widgetChatGpt);
+        MacWidgetSnapshotPublisher.Publish(snapshot, kind, force);
     }
 
     private static string FormatCost(DailyUsageTotals totals)

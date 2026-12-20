@@ -108,14 +108,21 @@ public partial class App : Application
             // 更新后清理 LaunchServices 里旧构建副本的登记、旧的小组件进程，否则
             // chronod 会以 bundle version did not match 拒绝新时间线（桌面小组件空白/冻结）。
             MacWidgetRegistration.RepairInBackground();
-            desktop.MainWindow = new MainWindow();
+            // 轻量模式冷启动只驻留托盘；主窗口等用户点「打开主窗口」时再创建。
+            if (!Settings.LightweightMode)
+            {
+                desktop.MainWindow = new MainWindow();
+            }
             // 应用级菜单（菜单栏第一项）。窗口菜单只负责「窗口」，两者合起来才是完整菜单栏。
             NativeMenu.SetMenu(this, BuildAppMenu());
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
             // 启动流程马上会把主窗口显示出来。趁它还没出现在屏幕上先切成普通应用：
             // 窗口已经在屏幕上了再切策略，macOS 会把窗口重新摆一遍（切 Space、菜单栏闪一下）。
-            SetRegularApplication(true);
+            if (!Settings.LightweightMode)
+            {
+                SetRegularApplication(true);
+            }
 
             // 菜单栏常驻用 OnExplicitShutdown，关窗口不退出；但系统注销/重启发来的退出请求要放行，
             // 否则 macOS 会认为应用拒绝退出，弹「中断了重启」并卡住重启。
@@ -171,6 +178,12 @@ public partial class App : Application
                 WindowsTrayIcon.Install();
                 WindowsTrayIcon.UpdateTip("今日 0 · 0次 · 费用 $0.00");
                 desktop.Exit += (_, _) => WindowsTrayIcon.Remove();
+            }
+            else if (OperatingSystem.IsMacOS() && MacTrayIcon.TryInstall())
+            {
+                // Avalonia 11.3 的 macOS TrayIcon 不触发 Clicked；使用原生 NSStatusItem，
+                // 让单击菜单栏锦鲤直接打开用量浮层。插入失败时退回下面的原生菜单。
+                desktop.Exit += (_, _) => MacTrayIcon.Remove();
             }
             else
             {
@@ -276,19 +289,55 @@ public partial class App : Application
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays,
             force);
-        SyncHistorySummary(result, reloadWidget);
+        if (!SyncHistorySummary(result.Snapshot, reloadWidget, result.SourceWarning))
+        {
+            PublishUsageWidgetStandalone(result.Snapshot, reloadWidget, result.SourceWarning);
+        }
+
         await RefreshUsageSyncStateAsync(result.Snapshot, recheck: recheckSync, sourceWarning: result.SourceWarning)
             .ConfigureAwait(false);
         return result;
     }
 
-    private static void SyncHistorySummary(DailyUsageRefreshResult result, bool reloadWidget)
+    private static bool SyncHistorySummary(DailyUsageSnapshot snapshot, bool reloadWidget, string? sourceWarning)
     {
         if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main }
             && (reloadWidget || !Settings.RefreshOnlyWhenVisible || main.IsVisible))
         {
-            main.ApplyUpdatedHistory(result.Snapshot, reloadWidget, result.SourceWarning);
+            main.ApplyUpdatedHistory(snapshot, reloadWidget, sourceWarning);
+            return true;
         }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 没有主窗口时（轻量模式），主窗口的 PublishWidgetSnapshot 不会运行；
+    /// 这里直接从新汇总发布同一份小组件快照，避免轻量模式下小组件永远停在进入前的数据。
+    /// </summary>
+    private static void PublishUsageWidgetStandalone(
+        DailyUsageSnapshot snapshot, bool reloadWidget, string? sourceWarning)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        var latest = MacWidgetSnapshotPublisher.LatestUsageSnapshot;
+        var now = DateTimeOffset.Now;
+        DateTimeOffset? lastGood = sourceWarning is null
+            ? DateTimeOffset.UtcNow
+            : latest?.UpdatedAtUnixSeconds is > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(latest.UpdatedAtUnixSeconds)
+                : null;
+        var widget = WidgetSnapshotBuilder.BuildSnapshot(
+            snapshot.Rows,
+            Settings,
+            now,
+            lastGood,
+            sourceWarning is not null,
+            latest?.ChatGptQuota);
+        MacWidgetSnapshotPublisher.Publish(widget, WidgetKind.Usage, reloadWidget);
     }
 
     /// <summary>后台回填 / 定时刷新用：失败只写 Trace，不能从定时器里抛出去。</summary>
@@ -311,7 +360,11 @@ public partial class App : Application
         var result = await UsageHistory.ClearAndRefreshAsync(
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays);
-        SyncHistorySummary(result, true);
+        if (!SyncHistorySummary(result.Snapshot, true, result.SourceWarning))
+        {
+            PublishUsageWidgetStandalone(result.Snapshot, true, result.SourceWarning);
+        }
+
         await RefreshUsageSyncStateAsync(result.Snapshot, sourceWarning: result.SourceWarning).ConfigureAwait(false);
         return result;
     }
@@ -767,6 +820,7 @@ public partial class App : Application
         }
 
         var visible = desktop.MainWindow is { IsVisible: true } || _settingsWindow is { IsVisible: true } ||
+                      _trayMenu is { IsVisible: true } ||
                       desktop.Windows.OfType<HistoryWindow>().Any(window => window.IsVisible);
         SetRegularApplication(visible);
     }
@@ -886,6 +940,15 @@ public partial class App : Application
             return;
         }
 
+        // 从轻量模式打开主窗口会退出轻量模式；下次普通启动也会恢复成完整窗口。
+        if (Settings.LightweightMode)
+        {
+            Settings = Settings with { LightweightMode = false };
+            SettingsStore.Save(Settings);
+            _trayMenu?.SyncModeSwitches();
+            SyncSettingsWindow();
+        }
+
         var window = desktop.MainWindow ?? new MainWindow();
         var showNow = !window.IsVisible;
         desktop.MainWindow = window;
@@ -998,13 +1061,116 @@ public partial class App : Application
     }
 
     private static TrayMenuWindow? _trayMenu;
+    private static long _trayMenuClosedAt;
 
+    /// <summary>
+    /// 打开 / 收起用量浮层。Avalonia 和原生菜单栏的点击都没有可靠的「按钮」参数，
+    /// 浮层失焦关闭后紧接着到来的图标单击用 300ms 内的时间窗视为同一次开关，不再重新打开。
+    /// </summary>
     public static void ShowTrayMenu()
     {
-        _trayMenu?.Close();
-        _trayMenu = new TrayMenuWindow();
-        _trayMenu.Closed += (_, _) => _trayMenu = null;
+        var now = Environment.TickCount64;
+        if (_trayMenu is { IsVisible: true } open)
+        {
+            _trayMenuClosedAt = now;
+            open.HideMenu();
+            if (Settings.LightweightMode)
+            {
+                ReleaseTrayMenuWindow();
+            }
+
+            return;
+        }
+
+        if (now - _trayMenuClosedAt < 300)
+        {
+            return;
+        }
+
+        if (_trayMenu is null)
+        {
+            var menu = new TrayMenuWindow();
+            menu.Closed += (_, _) =>
+            {
+                if (!ReferenceEquals(_trayMenu, menu))
+                {
+                    return;
+                }
+
+                _trayMenu = null;
+                MacTrayIcon.SetHighlighted(false);
+            };
+            _trayMenu = menu;
+        }
+
         _trayMenu.OpenAtCursor();
+        MacTrayIcon.SetHighlighted(true);
+    }
+
+    /// <summary>浮层因为失焦而收起；紧跟着到达的托盘单击会被当成"关闭"而不是重新打开。</summary>
+    public static void NotifyTrayMenuDismissed()
+    {
+        _trayMenuClosedAt = Environment.TickCount64;
+        MacTrayIcon.SetHighlighted(false);
+        if (Settings.LightweightMode)
+        {
+            ReleaseTrayMenuWindow();
+        }
+
+        SyncActivationPolicySoon();
+    }
+
+    private static void ReleaseTrayMenuWindow()
+    {
+        var window = _trayMenu;
+        _trayMenu = null;
+        window?.Close();
+    }
+
+    /// <summary>
+    /// 轻量模式：关闭并销毁主窗口，只留下菜单栏图标和按需创建的用量浮层。
+    /// 再次关闭开关（或在浮层里打开主窗口）会重建主窗口并退出轻量模式。
+    /// </summary>
+    public static void SetLightweightMode(bool enabled)
+    {
+        if (enabled == Settings.LightweightMode)
+        {
+            return;
+        }
+
+        if (!enabled)
+        {
+            // 与 CC Switch 的开关语义一致：退出轻量模式会立即打开主窗口。
+            ShowMain();
+            return;
+        }
+
+        if (Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            Settings = Settings with { LightweightMode = true };
+            SettingsStore.Save(Settings);
+            _trayMenu?.SyncModeSwitches();
+            return;
+        }
+
+        // 轻量模式只驻留托盘：其他窗口也收起，主窗口直接销毁（不是隐藏），下次打开时重建。
+        // 先收窗口再改设置，设置窗口的关闭回调才不会把这次模式切换当成普通设置变更。
+        _settingsWindow?.Close();
+        foreach (var history in desktop.Windows.OfType<HistoryWindow>().ToArray())
+        {
+            history.Close();
+        }
+
+        if (desktop.MainWindow is MainWindow main)
+        {
+            desktop.MainWindow = null;
+            main.CloseForLightweight();
+        }
+
+        Settings = Settings with { LightweightMode = true };
+        SettingsStore.Save(Settings);
+        _trayMenu?.SyncModeSwitches();
+        SyncActivationPolicySoon();
     }
 
     /// <summary>
@@ -1107,6 +1273,7 @@ public partial class App : Application
             ApplyCustomTheme(effectiveDark, vibrancy, customBackground, customText);
         }
 
+        ApplyPopoverBrushes(effectiveDark, vibrancy);
         ThemeApplied?.Invoke();
     }
 
@@ -1245,6 +1412,21 @@ public partial class App : Application
         SetBrush("AppCobaltBrush", dark ? "#88A6FF" : "#3657D6");
         SetBrush("AppLiveSoftBrush", dark ? "#2663E5D3" : "#190E9384");
         SetBrush("AppLiveEstimateBrush", dark ? "#A5EFE2" : "#58A99D");
+    }
+
+    /// <summary>托盘用量浮层的独立材质色：浅色下是偏冷的灰玻璃，深色下保持低对比的分层。</summary>
+    private static void ApplyPopoverBrushes(bool dark, bool vibrancy)
+    {
+        SetBrush("AppPopoverSurfaceBrush", vibrancy
+            ? (dark ? "#E6202125" : "#E6F1F2F5")
+            : (dark ? "#1C1C1E" : "#F2F3F6"));
+        SetBrush("AppPopoverCardBrush", dark ? "#B32C2D32" : "#B3E2E5EA");
+        SetBrush("AppPopoverTrackBrush", dark ? "#802F3035" : "#FFDDE0E5");
+        SetBrush("AppPopoverSelectedBrush", dark ? "#FF474950" : "#FFFFFFFF");
+        SetBrush("AppPopoverHoverBrush", dark ? "#24FFFFFF" : "#16000000");
+        SetBrush("AppPopoverSwitchOffBrush", dark ? "#FF585A61" : "#FFC7CBD2");
+        SetBrush("AppPopoverBorderBrush", dark ? "#3DFFFFFF" : "#A6FFFFFF");
+        SetBrush("AppUsageBarBrush", dark ? "#FF56CCF2" : "#FF31C1EE");
     }
 
     private static Color? TryParseColor(string? value) =>

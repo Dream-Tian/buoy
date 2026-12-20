@@ -42,7 +42,8 @@ public sealed record CrossAppSettings(
     string LocalProxyAddress = "",
     string ChatGptBaseUrl = "",
     string ApprovedChatGptOrigin = "",
-    bool ChatGptQuotaEnabled = true)
+    bool ChatGptQuotaEnabled = true,
+    bool LightweightMode = false)
 {
     /// <summary>贴边设置是否启用；none 表示窗口可以自由摆放。</summary>
     public bool HasWindowCorner => WindowCorner is not "none";
@@ -266,6 +267,7 @@ public sealed class CrossSettingsStore
             UpdateLastCheckedUtc = settings.UpdateLastCheckedUtc,
             LaunchAtLogin = settings.LaunchAtLogin,
             MiniMode = settings.MiniMode,
+            LightweightMode = settings.LightweightMode,
             FontStyle = NormalizeFont(settings.FontStyle),
             WidgetRange = NormalizeRange(settings.WidgetRange),
             ModelFilter = NormalizeModels(settings.ModelFilter)?.ToArray(),
@@ -378,7 +380,8 @@ public sealed class CrossSettingsStore
         stored.LocalProxyAddress?.Trim() ?? string.Empty,
         stored.ChatGptBaseUrl?.Trim() ?? string.Empty,
         stored.ApprovedChatGptOrigin ?? string.Empty,
-        stored.ChatGptQuotaEnabled);
+        stored.ChatGptQuotaEnabled,
+        stored.LightweightMode);
 
     private static string[]? NormalizeSourceIds(IEnumerable<string>? ids)
     {
@@ -431,6 +434,8 @@ public sealed class CrossSettingsStore
         public bool LaunchAtLogin { get; set; }
 
         public bool MiniMode { get; set; }
+
+        public bool LightweightMode { get; set; }
 
         public string? FontStyle { get; set; }
 

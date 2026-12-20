@@ -45,6 +45,7 @@ def main() -> int:
             "1.9.3": "修复 OpenCode 暂不可读时历史丢失、多设备全选漏计和超大快照覆盖问题。配额查询跟随 CODEX_HOME，可单独关闭。自定义配额接口仅支持 HTTPS，升级后请在「通用 → 网络」重新确认站点。",
             "1.10.0": "加快多设备同步和历史查询，切换日期、来源或设备时复用已加载的数据。主窗和历史窗新增同步状态入口，可查看各设备更新时间、异常文件和上次完整同步时间，并直接重试。",
             "1.10.1": "配额页新增 Z.ai Start Plan 额度：当 ZCode 最近查询过额度时，显示 GLM 模型的一次性 Token 额度、已用百分比、剩余量和到期时间。数据只读自本机 ZCode 日志，不参与多设备同步。",
+            "1.11.0": "新增菜单栏用量快捷面板和轻量模式；修复轻量模式下系统小组件不随用量更新、与面板数据不一致的问题。",
         }.get(args.version, f"KoiDial {args.version}")
     if args.notes_file:
         notes = Path(args.notes_file).read_text(encoding="utf-8").strip()

@@ -9,7 +9,7 @@ using Avalonia.Threading;
 namespace KoiDial;
 
 /// <summary>
-/// Windows 托盘：左键打开主窗口，右键弹出圆角菜单。
+/// Windows 托盘：左键打开主窗口，右键弹出用量面板（与 CC Switch 的平台习惯一致）。
 /// </summary>
 internal static class WindowsTrayIcon
 {
