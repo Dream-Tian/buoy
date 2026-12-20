@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.9.3-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.10.0-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -36,8 +36,9 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
   - 全程均速包含首字等待。生成均速只统计首段输出到结束至少 0.5 秒的有效请求，缺少样本时显示“–”。
   - 进行中的输出只参考同会话同模型的近期实测，以 `≈` 和虚线标出。无新日志 10 秒后估算逐渐降低，满 30 秒停止。今日峰值只统计已完成的实测输出。
   - 只读时间、模型、token 数等结构字段，不读取对话内容。来源按本机自动检测结果启用：只在检测到已安装或使用过时默认开启，设置页会显示检测到的安装 / 数据路径，也可逐一手动开启或关闭。实时速度和用量历史都来自本机会话日志，但按各自口径展示，不会重复相加。
-- **用量历史**：点击主窗口顶部「配额」右侧的「历史」打开独立窗口。默认打开「7 天」，覆盖所有已开启的本机会话来源，按本地日汇总。可选今天 / 昨天 / 7 / 30 / 90 天 / 今年 / 全部，来源可在下拉框里选「全部来源」或任意一个来源。五张摘要卡（输出、输入含缓存、请求、平均速度、API 等价费用）带迷你趋势和上一段对比；主图按来源堆叠每日输出（可切费用），叠加平均速度线。悬停查看当天输出量最高的三个模型，以输出量、百分比和进度条展示占比。占比以当前设备和来源范围内的当日全部输出为分母。底部说明未定价请求。支持导出 CSV。每日汇总（按日 × 来源 × 模型）保存在本机 SQLite，并同步到 `usage-history.json`，源日志被清理后历史仍在；可在设置「关于」页设保留期限（默认永久）或清空并按现有日志回填。详细口径与参考实现对照见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
-- **多设备同步**：在设置「设备」页选一个共享文件夹（Windows + macOS 最省事的是同一个 OneDrive 里的 `KoiDialSync`）。每台电脑只写自己的每日汇总快照，历史窗口可按「全部设备 / 本机 / 某台设备」筛选并合并 token、请求和费用；「现在」页的「今日用量」和迷你卡片会合并全部已同步设备的今日汇总（同步关闭、失败或没有其他设备时只统计本机）。开启同步并使用同一 ChatGPT 账号时，配额页也会合并各设备的 Codex 花费与额度观测来估算账号上限，按账号指纹隔离；不同账号、旧版设备或同步失败时只按本机花费估算，悬停提示会说明上限可能偏低。远端配额快照超过 24 小时未更新时仍会参与估算，但备注会提示最近花费可能未计入。「现在」实时速度、今日均速 / 峰值、托盘和小组件仍只显示本机。单台快照上限为 16 MiB，超限时保留上一份可用文件并提示。设置步骤与文件格式见 [多设备用量同步](docs/usage-sync.md)。
+- **用量历史**默认显示最近 7 天。可选今天、昨天、7 / 30 / 90 天、今年或全部，并按来源和设备筛选。切换条件会复用当前快照。点「刷新」可重新检查日志和共享目录。摘要卡显示输出、输入含缓存、请求、平均速度和 API 等价费用。主图显示每日输出或费用、平均速度和模型输出前三名。支持上一段对比及 CSV 导出。详情见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
+- **多设备同步**在「设备」页设置。各台电脑选择同一云盘文件夹后，用量历史、「现在」页的今日用量和迷你卡片会合并可用的日报。同一 ChatGPT 账号还能合并 Codex 配额估算所需的计数。实时速度、今日均速与峰值、托盘和小组件仍只使用本机数据。单台快照上限为 16 MiB，超限时保留上一份可用文件。
+- **同步状态**显示在主窗和历史窗顶部，点击可查看最近检查时间、各台设备的写入时间、异常文件和重试入口。个别文件不可读时会跳过并提示，目录不可用时退回本机。超过 24 小时未改写的远端快照会有提醒，已有记录仍计入。详情见 [多设备用量同步](docs/usage-sync.md)。
 - **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
 - **模型筛选**支持单选、多选和清空。列表汇总本机与已同步设备今日用过的模型，并标明仅在其他设备出现的模型。迷你卡片按选中的模型合计，筛选时显示漏斗图标。托盘提示和用量小组件在本机记录中筛选。「现在」的今日用量始终包含全部模型。清空筛选可自动计入之后出现的新模型。
 - **ChatGPT 配额与 5h / 7d 金额估算**默认在检测到 Codex 的 ChatGPT 官方登录时查询。会话日志、标题和登录文件共用 `CODEX_HOME`，未设置时使用 `~/.codex`。如果指定目录缺少有效的 `auth.json`，不会改用其他目录的账号。纯 API Key 登录无法查询。每个窗口显示官方已用百分比、进度条、重置时间和 `US$已用 / ≈上限`。上限根据历史窗口的官方百分比和 API 等价花费估算。同步开启时，只合并账号指纹相同的设备。悬停可看区间与置信度。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
@@ -152,6 +153,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 - 实时速度、用量历史和额度估算共用本机日志索引。程序只读上表列出的本地数据源。可在「来源」页逐个关闭。会话标题仅用于本机实时显示，不写入用量索引或同步文件。KoiDial 仅读取来源已保存的标题，其中可能包含来源自动截取的首条输入。
 - 已有 Buoy 数据时，继续使用 `~/Library/Application Support/Buoy/` 或 `%LOCALAPPDATA%\Buoy\`。在「设置 → 关于 → 本地数据」可打开实际目录。
 - `usage-history.sqlite3` 保存读取位置、文件校验摘要、会话状态、请求标识的 SHA-256 摘要、时间、模型、用量和日志中的额度观测。对话正文、提示词和工具输出不会写入索引或上传。首次建立索引时会先备份现有的 `usage-history.json` 到同目录的 `usage-history.json.pre-sqlite.bak`。
+- `usage-sync-status.json` 在本机保存上次完整检查的时间和设备、共享目录的匹配值。同步状态只反映本机能看到的快照。
 - 多设备同步默认关闭。启用后只由 KoiDial 读写你选择的同步文件夹下的 `devices/device-<本机 uuid>.json`（另在数据目录保存 `device-id.txt`）。启用配额查询且识别到账号时，除每日统计计数和模型 / 来源名外，同步文件还包含用于配额估算的最近 30 天 Codex 响应时间、模型、token 计数、官方额度观测，以及当前账号 id 的 SHA-256 指纹；不含对话正文、原始日志、本机路径、文件游标、token 或账号 id 原文。「现在」页的今日用量和迷你卡片会读取共享文件夹里其他设备的每日汇总；实时速度、今日均速 / 峰值、托盘和系统小组件仍只使用本机数据；Codex 配额页只合并账号指纹相同的设备。
 - 首次索引后，普通日志从断点继续读取，文件监听配合定期检查。源日志被清理后，已保存的本机会话用量仍计入历史。改写、截断或变更的 Codex 压缩归档需要重新读取相应文件。OpenCode 只在成功读取兼容的数据库后替换旧事件。文件缺失、损坏或表结构不兼容时，保留已索引的历史并在下次刷新重试。有效空库按空快照处理。
 - 在设置「关于」页管理本机会话历史。默认永久保留，也可只保留最近 30 / 90 / 180 / 365 / 730 天。清空后按现有日志重建，已删除日志的日子无法自动恢复。原始会话日志和一次性迁移备份不受此操作影响。
@@ -169,6 +171,10 @@ dotnet run --project src/KoiDial.Desktop/KoiDial.Desktop.csproj
 `dotnet run` 起的是普通窗口：菜单栏常驻（不占 Dock）、迷你卡片都可用，但不会有 WidgetKit 扩展和对应的代码签名 —— 系统小组件只随 macOS `.app` 出现。
 
 Dock 隐藏由 `Program.cs` 里的 `MacOSPlatformOptions.ShowInDock = false` 完成：应用平时是菜单栏身份，有可见窗口时 `App.SyncActivationPolicy()` 临时切回普通应用（菜单栏才会显示 KoiDial 的菜单；切换放在窗口显示之前 / 隐藏之后，避免 macOS 重新摆放窗口），窗口全部收起后再切回去。所以 `.app` 和 `dotnet run` 表现一致。**不要**在 `Info.plist` 里加 `LSUIElement`：声明成 UIElement 后 ExtensionKit 会把小组件扩展当成 “restricted or unknown” 忽略掉，小组件库和系统小组件会整块消失。代价是打包版在启动瞬间可能闪过一下 Dock 图标，窗口起来后不占 Dock、也不进 Cmd+Tab。
+
+### 同步和历史检查
+
+运行 `dotnet run --project tests/SyncPerformance -c Release` 可以用模拟数据测量首次读取、重复同步、本机写入及历史区间查询。macOS 可运行 `scripts/check-sync-ui.sh` 在隔离目录中检查筛选、切换日期、离线回退和恢复。详见 [性能验证方法](docs/usage-sync.md#性能验证)。
 
 ## 打包
 

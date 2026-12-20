@@ -26,6 +26,10 @@ public partial class SettingsWindow : Window
     private readonly MainWindow? _mainWindow;
     private bool _loading = true;
     private string? _pendingRemoveDeviceId;
+    private bool _syncBusy;
+    private (string Id, string Name, long Updated, int Rows, string? Age)[] _displayedDevices = [];
+    private int _displayedFiles = -1;
+    private SyncCondition? _displayedCondition;
     private UpdateManifest? _availableUpdate;
     private bool _updateBusy;
 
@@ -709,7 +713,6 @@ public partial class SettingsWindow : Window
         {
             var result = clear ? await App.ClearUsageHistoryAsync() : await App.RefreshUsageHistoryAsync();
 
-            _mainWindow?.ReloadHistoryWindow();
             RefreshAboutPage();
             if (result.SourceWarning is { } warning) HistoryStoreText.Text += " · " + warning;
         }
@@ -885,9 +888,11 @@ public partial class SettingsWindow : Window
             : $"正在下载更新… {FormatSize(progress.Received)}{percentText}";
     }
 
-    internal void RefreshVisibleFilter()
+    internal void RefreshVisibleSync()
     {
-        if (IsVisible && FilterPage.IsVisible) BuildFilterList();
+        if (!IsVisible) return;
+        if (FilterPage.IsVisible) BuildFilterList();
+        if (DevicePage.IsVisible && !_syncBusy) RefreshDeviceStatus();
     }
 
     /// <summary>
@@ -1061,71 +1066,72 @@ public partial class SettingsWindow : Window
         SyncEnabledBox.IsChecked = settings.UsageSyncEnabled;
         DeviceNameBox.Text = App.LocalDeviceName;
         SyncFolderText.Text = string.IsNullOrEmpty(folder) ? "尚未选择同步文件夹" : folder;
-        OpenSyncFolderButton.IsEnabled = !string.IsNullOrEmpty(folder) && Directory.Exists(folder);
-        SyncNowButton.IsEnabled = settings.HasUsageSync;
+        OpenSyncFolderButton.IsEnabled = !string.IsNullOrEmpty(folder);
         _pendingRemoveDeviceId = null;
         RemoveSyncDevicePanel.IsVisible = false;
-
-        var state = App.UsageSyncState;
-        if (!settings.UsageSyncEnabled)
-        {
-            SyncStatusText.Text = "未启用。选择同步文件夹并开启后，本机历史会写入共享目录。";
-        }
-        else if (string.IsNullOrEmpty(folder))
-        {
-            SyncStatusText.Text = "已启用，但还没有选择同步文件夹。";
-        }
-        else if (state is null)
-        {
-            SyncStatusText.Text = "尚未同步。点「立即同步」读取设备快照。";
-        }
-        else if (!state.Enabled)
-        {
-            SyncStatusText.Text = "正在使用本机数据；点「立即同步」开始读写共享文件夹。";
-        }
-        else if (!state.Succeeded)
-        {
-            SyncStatusText.Text = $"同步失败：{state.Error} {state.LastSuccessText}。本机历史仍可正常查看。";
-        }
-        else
-        {
-            var warning = state.Warnings.Count > 0
-                ? $" · {state.Warnings.Count} 个文件无法读取 · {state.LastSuccessText}"
-                : string.Empty;
-            SyncStatusText.Text =
-                $"已同步 {state.Devices.Count} 台设备 · {state.ScannedFiles} 个快照文件 · {FormatHistoryTime(state.UpdatedAtMs)}{warning}";
-        }
-
-        ToolTip.SetTip(SyncStatusText, state?.Warnings.Count > 0 ? string.Join("\n", state.Warnings.Take(5)) : null);
-        BuildSyncDeviceList(state);
+        RefreshDeviceStatus();
     }
 
-    private void BuildSyncDeviceList(UsageSyncViewState? state)
+    // 定时刷新只更新状态和设备列表，保留正在输入的名称及尚未确认的移除操作。
+    private void RefreshDeviceStatus()
     {
-        SyncDeviceList.Children.Clear();
-        var devices = state?.OrderedDevices.ToList() ?? [];
-        if (devices.Count == 0)
+        var settings = App.Settings;
+        var state = App.UsageSyncState;
+        if (state is not null && !state.Matches(settings)) state = null;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var status = SyncStatus.Describe(settings, state, now);
+        SyncStatusText.Text = _syncBusy ? "正在检查共享文件夹…" : status.Title;
+        SyncNowButton.IsEnabled = settings.HasUsageSync && !_syncBusy;
+        SyncNowButton.Content = status.CanRetry ? "立即重试" : "立即同步";
+        SyncDot.Classes.Set("sync-ok", !_syncBusy && status.Condition == SyncCondition.Complete);
+        SyncDot.Classes.Set("sync-alert", !_syncBusy && status.Condition is SyncCondition.Partial or SyncCondition.Older);
+        SyncDot.Classes.Set("sync-error", !_syncBusy && status.Condition == SyncCondition.Failed);
+        SyncDetailText.Text = status.Detail;
+        SyncAdviceText.Text = status.Advice;
+        SyncAdviceText.IsVisible = status.Advice.Length != 0;
+        var problems = state?.Warnings ?? [];
+        SyncProblemText.IsVisible = problems.Count > 0;
+        SyncProblemText.Text = string.Join("\n", problems.Take(3));
+        ToolTip.SetTip(SyncProblemText, problems.Count == 0 ? null : new TextBlock
         {
-            SyncDeviceHintText.Text = App.Settings.HasUsageSync
-                ? "还没有读到设备快照。点「立即同步」创建本机快照。"
-                : "开启同步并选择文件夹后，这里会列出每台设备。";
-            SyncDeviceList.Children.Add(new TextBlock
-            {
-                Text = "没有设备记录",
-                FontSize = 11,
-                Foreground = Brush("AppMutedBrush"),
-                Margin = new Thickness(0, 8, 0, 4)
-            });
+            Text = string.Join("\n", problems.Take(10)), MaxWidth = 380, TextWrapping = TextWrapping.Wrap
+        });
+
+        if (_pendingRemoveDeviceId is { } id && state?.Devices.Any(device => device.DeviceId == id) != true)
+        {
+            _pendingRemoveDeviceId = null;
+            RemoveSyncDevicePanel.IsVisible = false;
+        }
+        if (!settings.HasUsageSync || state is not { Succeeded: true, Devices.Count: > 0 })
+        {
+            DeviceListGroup.IsVisible = false;
+            _displayedCondition = null;
+            _displayedDevices = [];
+            SyncDeviceList.Children.Clear();
             return;
         }
+        DeviceListGroup.IsVisible = true;
+        var devices = state.Devices.Select(d => (d.DeviceId, d.DeviceName, d.UpdatedAtMs, d.Rows.Count,
+            d.DeviceId == state.LocalDeviceId ? null : SyncStatus.AgeNote(d, now))).ToArray();
+        if (_displayedCondition == status.Condition && _displayedFiles == state.ScannedFiles
+            && _displayedDevices.SequenceEqual(devices)) return;
+        _displayedFiles = state.ScannedFiles;
+        _displayedCondition = status.Condition;
+        _displayedDevices = devices;
+        BuildSyncDeviceList(state, now);
+    }
 
-        SyncDeviceHintText.Text = !App.Settings.UsageSyncEnabled
-            ? "同步关闭时只显示本机。开启后同一文件夹里的其他设备会列在这里。"
-            : !App.Settings.HasUsageSync
-                ? "选择同步文件夹并同步后，其他设备会列在这里。"
-                : devices.Count <= 1
-                    ? "还没有发现其他设备。请在另一台电脑上选择同一个同步文件夹。"
-                    : $"共 {devices.Count} 台设备。同一设备只取最新快照；用量历史里可选「全部设备」合并统计。";
+    private void ShowSyncProblem(string message)
+    {
+        SyncAdviceText.Text = message;
+        SyncAdviceText.IsVisible = true;
+    }
+
+    private void BuildSyncDeviceList(UsageSyncViewState state, long now)
+    {
+        SyncDeviceList.Children.Clear();
+        var devices = state.OrderedDevices.ToList();
+        SyncDeviceHintText.Text = $"共 {devices.Count} 台 · 发现 {state.ScannedFiles} 个文件。下方时间是快照最后写入时间。";
 
         for (var index = 0; index < devices.Count; index++)
         {
@@ -1156,6 +1162,8 @@ public partial class SettingsWindow : Window
             title.Children.Add(new TextBlock
             {
                 Text = device.DeviceName,
+                MaxWidth = 265,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 FontSize = 12,
                 Foreground = Brush("AppTextBrush"),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1172,15 +1180,16 @@ public partial class SettingsWindow : Window
             }
 
             left.Children.Add(title);
-            var updated = device.UpdatedAtMs > 0
-                ? $"更新于 {FormatHistoryTime(device.UpdatedAtMs)}"
-                : "没有更新时间";
+            var ageNote = isLocal ? null : SyncStatus.AgeNote(device, now);
+            var updated = device.UpdatedAtMs > 0 ? SyncStatus.Time(device.UpdatedAtMs) : "时间未知";
             left.Children.Add(new TextBlock
             {
-                Text = $"{device.Rows.Count:N0} 条日汇总 · {updated}",
+                Text = $"{device.Rows.Count:N0} 条日汇总 · {updated}" + (ageNote is null ? "" : $" · {ageNote}"),
                 FontSize = 10,
-                Foreground = Brush("AppMutedBrush")
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = Brush(ageNote is null ? "AppMutedBrush" : "AppOrangeBrush")
             });
+            ToolTip.SetTip(left, device.DeviceName);
             row.Children.Add(left);
 
             if (!isLocal)
@@ -1239,7 +1248,7 @@ public partial class SettingsWindow : Window
             var path = folders[0].TryGetLocalPath();
             if (string.IsNullOrWhiteSpace(path))
             {
-                SyncStatusText.Text = "请选择本机上的文件夹。";
+                ShowSyncProblem("请选择本机上的文件夹。");
                 return;
             }
 
@@ -1249,7 +1258,7 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception)
         {
-            SyncStatusText.Text = $"选择同步文件夹失败：{exception.Message}";
+            ShowSyncProblem($"选择同步文件夹失败，{exception.Message}");
         }
         finally
         {
@@ -1262,7 +1271,7 @@ public partial class SettingsWindow : Window
         var folder = App.Settings.NormalizedUsageSyncFolder;
         if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
         {
-            SyncStatusText.Text = "同步文件夹不存在，请重新选择。";
+            ShowSyncProblem("同步文件夹不存在，请重新选择。");
             return;
         }
 
@@ -1276,55 +1285,41 @@ public partial class SettingsWindow : Window
     private async void SyncNowButton_Click(object? sender, RoutedEventArgs e)
     {
         if (_loading || !App.Settings.HasUsageSync) return;
-        await SyncAndRefreshDevicePageAsync();
+        await SyncAndRefreshDevicePageAsync(recheck: true);
     }
 
-    private async Task SyncAndRefreshDevicePageAsync()
+    private async Task SyncAndRefreshDevicePageAsync(bool recheck = false)
     {
-        SyncStatusText.Text = "正在同步…";
-        SyncNowButton.IsEnabled = false;
-        SyncEnabledBox.IsEnabled = false;
+        if (_syncBusy) return;
+        _syncBusy = true;
+        SyncEnabledBox.IsEnabled = ChooseSyncFolderButton.IsEnabled = SaveDeviceNameButton.IsEnabled = false;
+        var folder = App.Settings.NormalizedUsageSyncFolder;
+        SyncFolderText.Text = folder.Length == 0 ? "尚未选择同步文件夹" : folder;
+        OpenSyncFolderButton.IsEnabled = folder.Length > 0;
+        RefreshDeviceStatus();
+        string? error = null;
         try
         {
-            await App.RefreshUsageSyncStateAsync();
-            _mainWindow?.ReloadHistoryWindow();
-        }
-        finally
-        {
-            SyncEnabledBox.IsEnabled = true;
-            RefreshDevicePage();
-        }
-    }
-
-    /// <summary>每次进入「设备」页时读一次共享目录；冷启动时如果主窗口的首次刷新还没结束，先等它。</summary>
-    private async Task RefreshDevicePageFromDiskAsync()
-    {
-        if (!App.Settings.HasUsageSync) return;
-        try
-        {
-            if (App.UsageSyncState is null)
-            {
-                await App.RefreshUsageHistoryAsync(reloadWidget: false);
-            }
+            if (App.UsageHistory.CurrentSnapshot is null && App.Settings.HasUsageSync)
+                await App.RefreshUsageHistoryAsync(reloadWidget: false, recheckSync: recheck);
             else
-            {
-                await App.RefreshUsageSyncStateAsync();
-            }
-
-            if (DevicePage.IsVisible)
-            {
-                RefreshDevicePage();
-                _mainWindow?.ReloadHistoryWindow();
-            }
+                await App.RefreshUsageSyncStateAsync(recheck: recheck);
         }
         catch (Exception exception)
         {
-            if (DevicePage.IsVisible)
-            {
-                SyncStatusText.Text = $"同步失败：{exception.Message} 本机历史仍可正常查看。";
-            }
+            error = $"检查失败，{exception.Message}";
+        }
+        finally
+        {
+            _syncBusy = false;
+            SyncEnabledBox.IsEnabled = ChooseSyncFolderButton.IsEnabled = SaveDeviceNameButton.IsEnabled = true;
+            RefreshDeviceStatus();
+            if (error is not null) ShowSyncProblem(error);
         }
     }
+
+    private Task RefreshDevicePageFromDiskAsync() =>
+        App.Settings.HasUsageSync ? SyncAndRefreshDevicePageAsync() : Task.CompletedTask;
 
     private void RemoveSyncDeviceButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -1353,12 +1348,11 @@ public partial class SettingsWindow : Window
         try
         {
             await App.ForgetUsageSyncDeviceAsync(deviceId);
-            _mainWindow?.ReloadHistoryWindow();
-            RefreshDevicePage();
+            RefreshDeviceStatus();
         }
         catch (Exception exception)
         {
-            SyncStatusText.Text = $"移除设备失败：{exception.Message}";
+            ShowSyncProblem($"移除设备失败，{exception.Message}");
         }
     }
 

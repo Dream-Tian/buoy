@@ -163,8 +163,10 @@ public sealed class DailyUsageHistory
             force, _nowMs(), _priceTable, clear, ct).ConfigureAwait(false);
 
         // JSON 是可重建的兼容副本。事务后崩溃或导出失败时，下次刷新从 SQLite 补齐。
-        if (result.ScannedLogs || !_store.Exists || previous.UpdatedAtMs != result.Snapshot.UpdatedAtMs
-            || !previous.Rows.SequenceEqual(result.Rows) || !previous.Files.SequenceEqual(result.Snapshot.Files))
+        var changed = !ReferenceEquals(previous, result.Snapshot)
+            && (previous.UpdatedAtMs != result.Snapshot.UpdatedAtMs
+                || !previous.Rows.SequenceEqual(result.Rows) || !previous.Files.SequenceEqual(result.Snapshot.Files));
+        if (result.ScannedLogs || !_store.Exists || changed)
             await Task.Run(() => _store.Save(result.Snapshot), ct).ConfigureAwait(false);
         Volatile.Write(ref _snapshot, result.Snapshot);
         return result;

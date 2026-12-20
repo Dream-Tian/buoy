@@ -29,6 +29,27 @@ public sealed class UsageSyncTests : IDisposable
     }
 
     [Fact]
+    public void Last_complete_check_survives_restart_without_crossing_folders_or_rewriting_on_every_check()
+    {
+        var checkpoint = new UsageSyncCheckpoint(_root);
+        const long now = 1_797_652_800_000;
+        const string folder = "private/cloud/path";
+        checkpoint.Save(folder, "local", now);
+        checkpoint.Save(folder, "local", now + 10_000);
+        var file = Assert.Single(Directory.EnumerateFiles(_root));
+        Assert.DoesNotContain(folder, File.ReadAllText(file));
+        var reopened = new UsageSyncCheckpoint(_root);
+        Assert.Equal(now, reopened.Load(folder, "local", now + 10_000));
+        Assert.Equal(0, reopened.Load("another-folder", "local", now + 10_000));
+        Assert.Equal(0, reopened.Load(folder, "other-device", now + 10_000));
+        Assert.Equal(0, reopened.Load(folder, "local", now - 1));
+        checkpoint.Save(folder, "local", now + 10_000, flush: true);
+        Assert.Equal(now + 10_000, new UsageSyncCheckpoint(_root).Load(folder, "local", now + 10_000));
+        File.WriteAllText(file, "{");
+        Assert.Equal(0, new UsageSyncCheckpoint(_root).Load(folder, "local", now + 10_000));
+    }
+
+    [Fact]
     public void Device_id_is_stable_and_corrupt_identity_is_replaced()
     {
         var first = UsageSyncIdentity.LoadOrCreateDeviceId(_root);
@@ -116,6 +137,109 @@ public sealed class UsageSyncTests : IDisposable
         Assert.True(forced.Wrote);
         Assert.Equal(3, forced.Local.Revision);
         Assert.Equal(4000, forced.Local.UpdatedAtMs);
+    }
+
+    [Fact]
+    public void Cache_reuses_unmodified_snapshots_and_invalidates_only_changed_or_unreadable_files()
+    {
+        var folder = new UsageSyncFolder(_root);
+        var local = Guid.NewGuid().ToString("N");
+        var remote = Guid.NewGuid().ToString("N");
+        folder.PublishAndRead(local, "A", [Row()], 0, 1000);
+        folder.PublishAndRead(remote, "B", [Row()], 0, 1000);
+        var warm = folder.Read();
+        Assert.Equal(2, warm.ReusedFiles);
+        var path = Path.Combine(folder.DevicesPath, $"device-{remote}.json");
+        var oldTime = File.GetLastWriteTimeUtc(path);
+        var changed = warm.Devices[1] with { Revision = 2, Rows = [Row(requests: 9)] };
+        var originalLength = new FileInfo(path).Length;
+        File.WriteAllText(path, JsonSerializer.Serialize(changed));
+        File.SetLastWriteTimeUtc(path, oldTime);
+        Assert.Equal(originalLength, new FileInfo(path).Length);
+
+        var refreshed = folder.Read();
+        Assert.Equal(1, refreshed.ReusedFiles);
+        Assert.Same(warm.Devices[0], refreshed.Devices[0]);
+        Assert.Equal(9, Assert.Single(refreshed.Devices[1].Rows).Requests);
+        File.WriteAllText(path, "{");
+        var broken = folder.Read();
+        Assert.Single(broken.Warnings);
+        Assert.Equal(local, Assert.Single(broken.Devices).DeviceId);
+        File.WriteAllText(path, JsonSerializer.Serialize(changed));
+        Assert.Equal(1, folder.Read().ReusedFiles);
+        File.Delete(path);
+        var removed = folder.Read();
+        Assert.Equal(local, Assert.Single(removed.Devices).DeviceId);
+        Assert.Empty(removed.Warnings);
+        File.WriteAllText(path, JsonSerializer.Serialize(changed));
+        Assert.Equal(1, folder.Read().ReusedFiles);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public TimeSpan Elapsed { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Elapsed.Ticks;
+    }
+
+    [Fact]
+    public void Cache_is_bounded_and_explicit_or_periodic_recheck_does_not_bump_revisions()
+    {
+        var clock = new Clock();
+        var folder = new UsageSyncFolder(_root, clock);
+        var id = Guid.NewGuid().ToString("N");
+        var first = folder.PublishAndRead(id, "A", [Row()], 0, 1000);
+        Assert.Equal(1, folder.Read().ReusedFiles);
+        clock.Elapsed = TimeSpan.FromMinutes(5);
+        Assert.Equal(0, folder.Read().ReusedFiles);
+        Assert.Equal(1, folder.Read().ReusedFiles);
+        folder.InvalidateCache();
+        var manual = folder.PublishAndRead(id, "A", [Row()], 0, 2000);
+        Assert.False(manual.Wrote);
+        Assert.Equal(0, manual.Read.ReusedFiles);
+        Assert.Equal(1, manual.Local.Revision);
+
+        for (var i = 0; i < UsageSyncFolder.MaxCachedFiles + 2; i++)
+        {
+            var copy = first.Local with { Revision = i + 2 };
+            File.WriteAllText(Path.Combine(folder.DevicesPath, $"conflict-{i}.json"), JsonSerializer.Serialize(copy));
+        }
+        folder.Read();
+        var read = folder.Read();
+        Assert.Equal(UsageSyncFolder.MaxCachedFiles, read.ReusedFiles);
+        Assert.Equal(UsageSyncFolder.MaxCachedFiles + 3, Assert.Single(read.Devices).Revision);
+        Assert.Equal(read.ScannedFiles, folder.DeleteDevice(id));
+        Assert.Empty(folder.Read().Devices);
+    }
+
+    [Fact]
+    public void Published_values_are_isolated_from_mutable_inputs_and_reordered_quota_does_not_trigger_a_write()
+    {
+        var folder = new UsageSyncFolder(_root);
+        var id = Guid.NewGuid().ToString("N");
+        var rows = new[] { Row() };
+        var spend = new[]
+        {
+            new UsageSyncQuotaSpend(2, " b ", 1, 2, 3, 4, 5),
+            new UsageSyncQuotaSpend(1, "a", -1, 2, 3, 4, 5)
+        };
+        var quota = new UsageSyncQuota("Account", spend, []);
+        var first = folder.PublishAndRead(id, "A", rows, 0, 1000, quota: quota);
+        Array.Reverse(spend);
+        var again = folder.PublishAndRead(id, "A", rows, 0, 2000, quota: quota);
+        Assert.False(again.Wrote);
+        Assert.Equal("account", again.Local.Quota!.AccountKey);
+        Assert.Equal(0, again.Local.Quota.Spend[0].InputTokens);
+        Assert.Equal("b", again.Local.Quota.Spend[1].Model);
+        rows[0] = Row(requests: 5);
+        spend[0] = spend[0] with { InputTokens = 7 };
+        var persisted = Assert.Single(folder.Read().Devices);
+        Assert.Equal(1, persisted.Rows[0].Requests);
+        Assert.Equal(0, persisted.Quota!.Spend[0].InputTokens);
+        var updated = folder.PublishAndRead(id, "A", rows, 0, 3000, quota: quota);
+        Assert.Equal(first.Local.Revision + 1, updated.Local.Revision);
+        Assert.Equal(7, updated.Local.Quota!.Spend[0].InputTokens);
+        Assert.Equal(5, updated.Local.Rows[0].Requests);
     }
 
     [Fact]

@@ -56,6 +56,7 @@ public sealed record UsageSyncQuota(
 public static class UsageSyncQuotaData
 {
     public const int LookbackDays = 30;
+    public const int MaxCachedEvents = 120_000;
     public const long StaleAfterMs = 24L * 60 * 60 * 1000;
     private const long MaxTokenCount = 1_000_000_000_000L;
 
@@ -126,7 +127,7 @@ public static class UsageSyncQuotaData
                 string.IsNullOrWhiteSpace(observation.Plan) ? null : observation.Plan.Trim()));
         }
 
-        return Normalize(new UsageSyncQuota(key, spend, quotaObservations));
+        return OrderedQuota(key, spend, quotaObservations);
     }
 
     public static UsageSyncQuota? Normalize(UsageSyncQuota? quota)
@@ -135,22 +136,25 @@ public static class UsageSyncQuotaData
         var key = NormalizeAccountKey(quota.AccountKey);
         if (key is null) return null;
 
-        var spend = new List<UsageSyncQuotaSpend>();
-        foreach (var item in quota.Spend ?? Array.Empty<UsageSyncQuotaSpend>())
+        var spend = new List<UsageSyncQuotaSpend>(quota.Spend?.Count ?? 0);
+        foreach (var item in quota.Spend ?? [])
         {
             if (item is null || item.EndMs <= 0) continue;
+            var model = string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim();
+            if (model == item.Model && Valid(item.InputTokens) && Valid(item.CachedInputTokens)
+                && Valid(item.CacheWriteInputTokens) && Valid(item.OutputTokens) && Valid(item.ReasoningTokens))
+            {
+                spend.Add(item);
+                continue;
+            }
+
             spend.Add(new UsageSyncQuotaSpend(
-                item.EndMs,
-                string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim(),
-                ClampTokens(item.InputTokens),
-                ClampTokens(item.CachedInputTokens),
-                ClampTokens(item.CacheWriteInputTokens),
-                ClampTokens(item.OutputTokens),
-                ClampTokens(item.ReasoningTokens)));
+                item.EndMs, model, ClampTokens(item.InputTokens), ClampTokens(item.CachedInputTokens),
+                ClampTokens(item.CacheWriteInputTokens), ClampTokens(item.OutputTokens), ClampTokens(item.ReasoningTokens)));
         }
 
-        var observations = new List<UsageSyncQuotaObservation>();
-        foreach (var item in quota.Observations ?? Array.Empty<UsageSyncQuotaObservation>())
+        var observations = new List<UsageSyncQuotaObservation>(quota.Observations?.Count ?? 0);
+        foreach (var item in quota.Observations ?? [])
         {
             if (item is null
                 || !string.Equals(item.SourceId, LiveSources.Codex, StringComparison.OrdinalIgnoreCase)
@@ -158,35 +162,51 @@ public static class UsageSyncQuotaData
                 || !double.IsFinite(item.UsedPercent) || item.UsedPercent < 0
                 || item.ResetAtMs is not > 0
                 || item.ObservedMs <= 0)
-            {
                 continue;
-            }
 
-            observations.Add(new UsageSyncQuotaObservation(
-                LiveSources.Codex,
-                item.WindowMinutes,
-                item.UsedPercent,
-                item.ResetAtMs,
-                item.ObservedMs,
-                string.IsNullOrWhiteSpace(item.Plan) ? null : item.Plan.Trim()));
+            var plan = string.IsNullOrWhiteSpace(item.Plan) ? null : item.Plan.Trim();
+            observations.Add(item.SourceId == LiveSources.Codex && plan == item.Plan
+                ? item : item with { SourceId = LiveSources.Codex, Plan = plan });
         }
 
-        return new UsageSyncQuota(
-            key,
-            spend.OrderBy(item => item.EndMs)
-                .ThenBy(item => item.Model, StringComparer.Ordinal)
-                .ThenBy(item => item.InputTokens)
-                .ThenBy(item => item.CachedInputTokens)
-                .ThenBy(item => item.CacheWriteInputTokens)
-                .ThenBy(item => item.OutputTokens)
-                .ThenBy(item => item.ReasoningTokens)
-                .ToArray(),
-            observations.OrderBy(item => item.ObservedMs)
-                .ThenBy(item => item.WindowMinutes)
-                .ThenBy(item => item.UsedPercent)
-                .ThenBy(item => item.ResetAtMs)
-                .ThenBy(item => item.Plan, StringComparer.Ordinal)
-                .ToArray());
+        return OrderedQuota(key, spend, observations);
+
+        static bool Valid(long tokens) => tokens is >= 0 and <= MaxTokenCount;
+    }
+
+    // 本机采集与文件读取使用完全相同的顺序，已排序的快照只需线性检查。
+    private static UsageSyncQuota OrderedQuota(string key, List<UsageSyncQuotaSpend> spend,
+        List<UsageSyncQuotaObservation> observations)
+    {
+        SortIfNeeded(spend, static (a, b) =>
+        {
+            var order = a.EndMs.CompareTo(b.EndMs);
+            if (order == 0) order = string.CompareOrdinal(a.Model, b.Model);
+            if (order == 0) order = a.InputTokens.CompareTo(b.InputTokens);
+            if (order == 0) order = a.CachedInputTokens.CompareTo(b.CachedInputTokens);
+            if (order == 0) order = a.CacheWriteInputTokens.CompareTo(b.CacheWriteInputTokens);
+            if (order == 0) order = a.OutputTokens.CompareTo(b.OutputTokens);
+            return order != 0 ? order : a.ReasoningTokens.CompareTo(b.ReasoningTokens);
+        });
+        SortIfNeeded(observations, static (a, b) =>
+        {
+            var order = a.ObservedMs.CompareTo(b.ObservedMs);
+            if (order == 0) order = a.WindowMinutes.CompareTo(b.WindowMinutes);
+            if (order == 0) order = a.UsedPercent.CompareTo(b.UsedPercent);
+            if (order == 0) order = Nullable.Compare(a.ResetAtMs, b.ResetAtMs);
+            return order != 0 ? order : string.CompareOrdinal(a.Plan, b.Plan);
+        });
+        return new UsageSyncQuota(key, spend.AsReadOnly(), observations.AsReadOnly());
+
+        static void SortIfNeeded<T>(List<T> items, Comparison<T> compare)
+        {
+            for (var i = 1; i < items.Count; i++)
+            {
+                if (compare(items[i - 1], items[i]) <= 0) continue;
+                items.Sort(compare);
+                break;
+            }
+        }
     }
 
     /// <summary>把同步来的配额花费还原成估算器能接收的最小 LiveResponse（无会话 / 请求标识）。</summary>
@@ -229,7 +249,10 @@ public static class UsageSyncQuotaData
 public sealed record UsageSyncReadResult(
     IReadOnlyList<UsageSyncSnapshot> Devices,
     IReadOnlyList<string> Warnings,
-    int ScannedFiles);
+    int ScannedFiles)
+{
+    internal int ReusedFiles { get; init; }
+}
 
 /// <summary>把本机快照写进共享文件夹后再读回所有设备的结果。</summary>
 public sealed record UsageSyncFolderWriteResult(
@@ -358,6 +381,20 @@ public sealed class UsageSyncFolder
     public const int SchemaVersion = 1;
     public const string DevicesDirectoryName = "devices";
     internal const int MaxSnapshotBytes = 16 * 1024 * 1024;
+    internal const int MaxCachedFiles = 32;
+    private const long MaxCachedBytes = 2L * MaxSnapshotBytes;
+    private const int HeaderBytes = 512;
+    private static readonly TimeSpan RecheckInterval = TimeSpan.FromMinutes(5);
+
+    private readonly record struct FileStamp(long Size, DateTime Written, DateTime Created)
+    {
+        internal static FileStamp Read(FileStream file) => new(file.Length,
+            File.GetLastWriteTimeUtc(file.SafeFileHandle), File.GetCreationTimeUtc(file.SafeFileHandle));
+    }
+
+    private sealed record CachedFile(FileStamp Stamp, byte[] Header, long CheckedAt, UsageSyncSnapshot Snapshot);
+    private Dictionary<string, CachedFile> _files = new(StringComparer.Ordinal);
+    private readonly TimeProvider _clock;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -366,15 +403,26 @@ public sealed class UsageSyncFolder
 
     private readonly object _gate = new();
 
-    public UsageSyncFolder(string rootPath)
+    public UsageSyncFolder(string rootPath) : this(rootPath, TimeProvider.System)
+    {
+    }
+
+    internal UsageSyncFolder(string rootPath, TimeProvider clock)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
         RootPath = Path.GetFullPath(rootPath);
+        _clock = clock;
     }
 
     public string RootPath { get; }
 
     public string DevicesPath => Path.Combine(RootPath, DevicesDirectoryName);
+
+    /// <summary>用户主动核对目录时强制重新解析，内容相同仍然不改写快照。</summary>
+    public void InvalidateCache()
+    {
+        lock (_gate) _files.Clear();
+    }
 
     /// <summary>一写一读：先把本机快照写到自己的文件，再读回所有设备。</summary>
     /// <param name="deviceId">本机 uuid；无效值会抛 <see cref="ArgumentException"/>。</param>
@@ -394,17 +442,17 @@ public sealed class UsageSyncFolder
     {
         var normalizedId = NormalizeDeviceId(deviceId);
         var normalizedName = UsageSyncIdentity.NormalizeDeviceName(deviceName);
-        var normalizedRows = NormalizeRows(rows);
-        var normalizedQuota = UsageSyncQuotaData.Normalize(quota);
         var offset = Math.Clamp(timezoneOffsetMinutes, -14 * 60, 14 * 60);
 
         lock (_gate)
         {
             if (!Directory.Exists(RootPath))
             {
+                _files.Clear();
                 throw new DirectoryNotFoundException($"同步文件夹不存在：{RootPath}");
             }
 
+            if (forceWrite) _files.Clear();
             Directory.CreateDirectory(DevicesPath);
             var path = Path.Combine(DevicesPath, $"device-{normalizedId}.json");
             var before = ReadLocked(path, out var localFile);
@@ -423,6 +471,9 @@ public sealed class UsageSyncFolder
                 throw new InvalidDataException("本机快照中的设备 ID 不匹配，已保留原文件。");
             }
 
+            var normalizedRows = own is not null && RowsEqual(own.Rows, rows) ? own.Rows : NormalizeRows(rows);
+            var normalizedQuota = own is not null && QuotasEqual(own.Quota, quota)
+                ? own.Quota : UsageSyncQuotaData.Normalize(quota);
             var same = !needsRecovery && own is not null
                        && own.DeviceName == normalizedName
                        && own.TimezoneOffsetMinutes == offset
@@ -483,7 +534,9 @@ public sealed class UsageSyncFolder
             {
                 try
                 {
-                    var snapshot = LoadFile(path, out _);
+                    // 删除总要以当前文件为准，避免使用旧缓存删除被替换的文件。
+                    _files.Remove(path);
+                    var snapshot = LoadFile(path, null, out _, out _);
                     if (snapshot is null || snapshot.DeviceId != normalizedId) continue;
                     File.Delete(path);
                     deleted++;
@@ -504,6 +557,11 @@ public sealed class UsageSyncFolder
     private UsageSyncReadResult ReadLocked(string? localPath, out UsageSyncSnapshot? localFile)
     {
         localFile = null;
+        // 每轮只保留本次确认仍有效的文件。已经移走、无法读取和损坏的文件不会贡献旧数据。
+        var previous = _files;
+        _files = new(StringComparer.Ordinal);
+        long cachedBytes = 0;
+        var reused = 0;
         if (!Directory.Exists(DevicesPath))
         {
             return new UsageSyncReadResult(Array.Empty<UsageSyncSnapshot>(), Array.Empty<string>(), 0);
@@ -528,20 +586,34 @@ public sealed class UsageSyncFolder
         {
             try
             {
-                var snapshot = LoadFile(path, out var problem);
+                previous.TryGetValue(path, out var prior);
+                var snapshot = LoadFile(path, prior, out var entry, out var problem);
                 if (snapshot is null)
                 {
                     if (problem is not null) warnings.Add($"{Path.GetFileName(path)}：{problem}");
                     continue;
                 }
 
+                if (entry is not null && _files.Count < MaxCachedFiles && cachedBytes + entry.Stamp.Size <= MaxCachedBytes)
+                {
+                    _files[path] = entry;
+                    cachedBytes += entry.Stamp.Size;
+                }
+                if (entry is not null && ReferenceEquals(entry, prior)) reused++;
                 if (path == localPath) localFile = snapshot;
                 snapshots.Add(snapshot);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                                  or JsonException or NotSupportedException)
             {
-                warnings.Add($"{Path.GetFileName(path)}：无法读取（{exception.GetType().Name}）");
+                var reason = exception switch
+                {
+                    JsonException => "文件未下载完整或格式有误，请检查同步工具。",
+                    UnauthorizedAccessException => "没有读取权限，请检查文件权限。",
+                    IOException => "文件暂不可用，请确认已下载到本机后重试。",
+                    _ => "当前版本无法读取此文件。"
+                };
+                warnings.Add($"{Path.GetFileName(path)} · {reason}");
             }
         }
 
@@ -554,25 +626,39 @@ public sealed class UsageSyncFolder
             .OrderBy(snapshot => snapshot.DeviceName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(snapshot => snapshot.DeviceId, StringComparer.Ordinal)
             .ToArray();
-        return new UsageSyncReadResult(devices, warnings, files.Length);
+        return new UsageSyncReadResult(devices, warnings, files.Length) { ReusedFiles = reused };
     }
 
-    private static UsageSyncSnapshot? LoadFile(string path, out string? problem)
+    private UsageSyncSnapshot? LoadFile(string path, CachedFile? prior, out CachedFile? entry, out string? problem)
     {
         problem = null;
-        using var stream = File.OpenRead(path);
-        if (stream.Length > MaxSnapshotBytes)
+        entry = null;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+            bufferSize: 1);
+        var stamp = FileStamp.Read(stream);
+        if (stamp.Size > MaxSnapshotBytes)
         {
             problem = "文件超过 16 MiB";
             return null;
         }
 
-        if (stream.Length == 0)
+        if (stamp.Size == 0)
         {
-            problem = "文件为空";
+            problem = "文件为空，请确认已下载到本机。";
             return null;
         }
 
+        // 云盘替换可能保留时间和大小。核对包括设备、revision 和更新时间的文件头；
+        // 访问权限变化也会在打开文件时立即暴露。即使元数据完全相同也会定期完整核对。
+        Span<byte> header = stackalloc byte[(int)Math.Min(HeaderBytes, stamp.Size)];
+        stream.ReadExactly(header);
+        if (prior is not null && prior.Stamp == stamp && header.SequenceEqual(prior.Header)
+            && _clock.GetElapsedTime(prior.CheckedAt) < RecheckInterval)
+        {
+            entry = prior;
+            return prior.Snapshot;
+        }
+        stream.Position = 0;
         var snapshot = JsonSerializer.Deserialize<UsageSyncSnapshot>(stream, JsonOptions);
         if (snapshot is null)
         {
@@ -598,7 +684,7 @@ public sealed class UsageSyncFolder
             return null;
         }
 
-        return new UsageSyncSnapshot(
+        var result = new UsageSyncSnapshot(
             SchemaVersion,
             parsedId.ToString("N"),
             UsageSyncIdentity.NormalizeDeviceName(snapshot.DeviceName),
@@ -607,6 +693,13 @@ public sealed class UsageSyncFolder
             Math.Clamp(snapshot.TimezoneOffsetMinutes, -14 * 60, 14 * 60),
             NormalizeRows(snapshot.Rows),
             UsageSyncQuotaData.Normalize(snapshot.Quota));
+        if (FileStamp.Read(stream) != stamp)
+        {
+            problem = "文件正在更新，请稍后重试";
+            return null;
+        }
+        entry = new CachedFile(stamp, header.ToArray(), _clock.GetTimestamp(), result);
+        return result;
     }
 
     private static long ReadOversizedRevision(string path, string deviceId)
@@ -652,7 +745,7 @@ public sealed class UsageSyncFolder
         }
     }
 
-    private static bool TryWriteSnapshot(UsageSyncSnapshot snapshot, string path)
+    private bool TryWriteSnapshot(UsageSyncSnapshot snapshot, string path)
     {
         using var buffer = new SnapshotBuffer();
         JsonSerializer.Serialize(buffer, snapshot, JsonOptions);
@@ -667,7 +760,12 @@ public sealed class UsageSyncFolder
                 stream.Flush(flushToDisk: true);
             }
 
+            FileStamp stamp;
+            using (var completed = File.OpenRead(temp)) stamp = FileStamp.Read(completed);
             File.Move(temp, path, overwrite: true);
+            // 写出的对象已清洗、排序。再次枚举冲突副本时仍按新文件的实际签名核对。
+            var header = buffer.GetBuffer().AsSpan(0, (int)Math.Min(HeaderBytes, stamp.Size));
+            _files[path] = new CachedFile(stamp, header.ToArray(), _clock.GetTimestamp(), snapshot);
             return true;
         }
         catch
@@ -708,21 +806,21 @@ public sealed class UsageSyncFolder
                 NonNegative(row.UnpricedRequests)));
         }
 
-        return cleaned
+        return Array.AsReadOnly(cleaned
             .OrderBy(row => row.Day, StringComparer.Ordinal)
             .ThenBy(row => row.SourceId, StringComparer.Ordinal)
             .ThenBy(row => row.Model, StringComparer.Ordinal)
-            .ToArray();
+            .ToArray());
     }
 
     private static bool RowsEqual(IReadOnlyList<DailyUsageRow> left, IReadOnlyList<DailyUsageRow> right) =>
-        left.Count == right.Count && left.SequenceEqual(right);
+        ReferenceEquals(left, right) || left.Count == right.Count && left.SequenceEqual(right);
 
     private static bool QuotasEqual(UsageSyncQuota? left, UsageSyncQuota? right)
     {
         if (ReferenceEquals(left, right)) return true;
         if (left is null || right is null) return false;
-        return left.AccountKey == right.AccountKey
+        return right.Spend is not null && right.Observations is not null && left.AccountKey == right.AccountKey
                && left.Spend.SequenceEqual(right.Spend)
                && left.Observations.SequenceEqual(right.Observations);
     }

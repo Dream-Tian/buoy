@@ -5,6 +5,40 @@ namespace KoiDial.Core.Tests;
 public sealed class HistoryReaderTests
 {
     [Fact]
+    public async Task Quota_history_reuses_results_only_until_a_response_or_observation_enters_or_leaves_the_window()
+    {
+        using var home = new LiveTestHome();
+        var t = home.T0;
+        const long window = 30L * 86_400_000;
+        var path = home.WriteCodex("sessions/quota.jsonl", [
+            LiveTestHome.CodexMeta(t, "quota"),
+            LiveTestHome.CodexModernUsage(t + 1000, "one", "quota", "m", 100, 20),
+            QuotaTokenCount(t + 2000, Slot(10, 300, (t + 1_000_000) / 1000))
+        ]);
+        using var reader = new HistoryLogReader(home.CodexHome, home.DshHome);
+        var initial = await reader.ReadCodexQuotaHistoryAsync(t);
+        Assert.Empty(initial.Responses);
+        Assert.Same(initial, await reader.ReadCodexQuotaHistoryAsync(t + 999));
+        var one = await reader.ReadCodexQuotaHistoryAsync(t + 1000);
+        Assert.Single(one.Responses);
+        Assert.Empty(one.QuotaObservations);
+        var both = await reader.ReadCodexQuotaHistoryAsync(t + 2000);
+        Assert.Single(both.QuotaObservations);
+        Assert.Same(both, await reader.ReadCodexQuotaHistoryAsync(t + 1000 + window));
+        var expired = await reader.ReadCodexQuotaHistoryAsync(t + 1001 + window);
+        Assert.Empty(expired.Responses);
+        Assert.Single(expired.QuotaObservations);
+        Assert.Empty((await reader.ReadCodexQuotaHistoryAsync(t + 2001 + window)).QuotaObservations);
+        Assert.Single((await reader.ReadCodexQuotaHistoryAsync(t + 3000)).Responses);
+        File.AppendAllText(path, "\n" + LiveTestHome.CodexModernUsage(t + 3000, "two", "quota", "m", 100, 30) + "\n");
+        Assert.Equal(2, (await reader.ReadCodexQuotaHistoryAsync(t + 4000)).Responses.Count);
+        File.Delete(path);
+        var removed = await reader.ReadCodexQuotaHistoryAsync(t + 4001);
+        Assert.Empty(removed.Responses);
+        Assert.Empty(removed.QuotaObservations);
+    }
+
+    [Fact]
     public async Task Reads_codex_history_beyond_the_live_recent_window_and_filters_by_end_time()
     {
         using var home = new LiveTestHome();

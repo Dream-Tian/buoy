@@ -9,6 +9,31 @@ namespace KoiDial.Core.Tests;
 public sealed class DailyUsageHistoryTests
 {
     [Fact]
+    public void Cached_summary_is_invalidated_by_other_connections_clear_and_rollback()
+    {
+        using var home = new LiveTestHome();
+        var store = new DailyUsageStore(Path.Combine(home.Root, "history.json"));
+        using var index = new SessionIndex(store);
+        using var other = new SessionIndex(store);
+        DailyUsageSnapshot? committed = null;
+        index.Write(() =>
+        {
+            committed = index.Summarize([], 0, 0, PriceTable.Bundled, 0, home.Now, true, default).Snapshot;
+        }, default);
+        index.Write(() => Assert.Same(committed, index.Snapshot), default);
+        Assert.Throws<InvalidOperationException>(() => index.Write(() =>
+        {
+            index.Summarize([], 0, 0, PriceTable.Bundled, 0, home.Now + 1, true, default);
+            throw new InvalidOperationException();
+        }, default));
+        index.Write(() => Assert.Equal(home.Now, index.Snapshot.UpdatedAtMs), default);
+        other.Write(() => other.Summarize([], 0, 0, PriceTable.Bundled, 0, home.Now + 2, true, default), default);
+        index.Write(() => Assert.Equal(home.Now + 2, index.Snapshot.UpdatedAtMs), default);
+        index.Write(index.ClearHistory, default);
+        index.Write(() => Assert.Equal(0, index.Snapshot.UpdatedAtMs), default);
+    }
+
+    [Fact]
     public void Aggregator_groups_by_local_day_source_and_model_and_matches_the_window_metrics()
     {
         var day1 = new DateOnly(2026, 12, 17);

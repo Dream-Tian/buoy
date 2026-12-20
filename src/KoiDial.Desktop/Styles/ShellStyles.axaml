@@ -244,6 +244,19 @@
     <Setter Property="Background" Value="{DynamicResource AppSegmentBrush}" />
   </Style>
 
+  <Style Selector="Ellipse.sync-dot">
+    <Setter Property="Fill" Value="{DynamicResource AppMutedBrush}" />
+  </Style>
+  <Style Selector="Ellipse.sync-ok">
+    <Setter Property="Fill" Value="{DynamicResource AppLiveStartBrush}" />
+  </Style>
+  <Style Selector="Ellipse.sync-alert">
+    <Setter Property="Fill" Value="{DynamicResource AppOrangeBrush}" />
+  </Style>
+  <Style Selector="Ellipse.sync-error">
+    <Setter Property="Fill" Value="{DynamicResource AppRedBrush}" />
+  </Style>
+
   <Style Selector="Button.primary">
     <Setter Property="Height" Value="28" />
     <Setter Property="Padding" Value="14,0" />

@@ -19,6 +19,8 @@ public sealed class HistoryLogReader : IDisposable
     private SessionIndex? _index;
     private bool _disposed;
     private LiveCache? _live;
+    private QuotaCache? _quota;
+    private sealed record QuotaCache(LogCheckpoint[] States, long AsOf, long Expires, HistoryReadResult History);
     private readonly LiveSessionTitles _titles;
     private readonly string _openCodeDbPath;
     private string? _openCodeSignature;
@@ -131,6 +133,7 @@ public sealed class HistoryLogReader : IDisposable
             _index?.Dispose();
             _index = null;
             _live = null;
+            _quota = null;
             _openCodeSignature = null;
             _zcodeSignature = null;
             _zcodeFiles = [];
@@ -387,13 +390,44 @@ public sealed class HistoryLogReader : IDisposable
         CancellationToken ct = default) => Run(() =>
     {
         if (toMs <= fromMs) return new HistoryReadResult([], [], 0, 0, []);
-        var batch = Update(SelectSources(enabledSources), ct);
+        return ReadHistory(Update(SelectSources(enabledSources), ct), fromMs, toMs);
+    }, ct);
+
+    /// <summary>
+    /// 文件夹同步和额度估算共用最近 30 天的 Codex 记录。只缓存本机原始查询结果，不缓存账号归属或远端数据。
+    /// </summary>
+    public Task<HistoryReadResult> ReadCodexQuotaHistoryAsync(long nowMs, CancellationToken ct = default) => Run(() =>
+    {
+        const long window = UsageSyncQuotaData.LookbackDays * 86_400_000L;
+        var batch = Update([LiveSources.Codex], ct);
+        // 追加、覆写、文件消失、重新建立索引或其它连接提交都会更换断点对象。
+        if (_quota is { } cached && nowMs >= cached.AsOf && nowMs < cached.Expires
+            && batch.Candidates == batch.States.Length
+            && batch.States.SequenceEqual(cached.States, ReferenceEqualityComparer.Instance))
+            return cached.History;
+
+        _quota = null;
+        var history = ReadHistory(batch, nowMs - window, nowMs + 1);
+        if (batch.Candidates != batch.States.Length
+            || history.Responses.Count + history.QuotaObservations.Count > UsageSyncQuotaData.MaxCachedEvents)
+            return history;
+
+        // 时间窗口两端都可能移动：已索引的未来时间戳进入，或最老的一条刚满 30 天后移出。
+        var next = Math.Min(Index.NextEventAfter(0, nowMs), Index.NextEventAfter(1, nowMs));
+        if (history.Responses.Count > 0) next = Math.Min(next, history.Responses[0].EndMs + window + 1);
+        if (history.QuotaObservations.Count > 0) next = Math.Min(next, history.QuotaObservations[0].ObservedMs + window + 1);
+        _quota = new QuotaCache(batch.States, nowMs, next, history);
+        return history;
+    }, ct);
+
+    private HistoryReadResult ReadHistory(Batch batch, long fromMs, long toMs)
+    {
         var responses = Responses(batch, fromMs, toMs);
         var observations = Index.Read<LiveQuotaObservation>(1, fromMs, toMs, batch.Files)
             .OrderBy(o => o.ObservedMs).ThenBy(o => o.SourceId, StringComparer.Ordinal)
             .ThenBy(o => o.WindowMinutes).ThenBy(o => o.UsedPercent).ToArray();
         return new HistoryReadResult(responses, observations, batch.Candidates, batch.Malformed, batch.Files);
-    }, ct);
+    }
 
     private LiveResponse[] Responses(Batch batch, long from, long to) =>
         Index.Read<LiveResponse>(0, from, to, batch.Files)
@@ -503,6 +537,7 @@ public sealed class HistoryLogReader : IDisposable
         {
             if (clear) Index.ClearHistory();
             var pruning = Index.ApplyRetention(retention, now);
+            if (clear || pruning || force) _quota = null;
             if (clear || pruning || force) _openCodeSignature = null;
             if (clear || pruning || force) _zcodeSignature = null;
             var batch = Sync(sources, true, ct, rebuild: force);
@@ -518,6 +553,7 @@ public sealed class HistoryLogReader : IDisposable
     internal Task ClearHistoryAsync(CancellationToken ct) => Run(() =>
     {
         _live = null;
+        _quota = null;
         _openCodeSignature = null;
         _zcodeSignature = null;
         _zcodeFiles = [];

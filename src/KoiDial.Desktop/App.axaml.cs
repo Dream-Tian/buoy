@@ -31,7 +31,11 @@ public partial class App : Application
     private static readonly string LocalDeviceIdValue =
         UsageSyncIdentity.LoadOrCreateDeviceId(SettingsStore.DataFolder);
     private static readonly SemaphoreSlim UsageSyncGate = new(1, 1);
+    private static readonly UsageSyncCheckpoint SyncCheckpoint = new(SettingsStore.DataFolder);
     private static UsageSyncViewState? _usageSyncState;
+    // 仅在 UsageSyncGate 内使用，切换共享路径或关闭同步就释放旧目录的缓存。
+    private static UsageSyncFolder? _syncFolder;
+    private static (WeakReference<HistoryReadResult> History, UsageSyncQuota Quota)? _capturedQuota;
 
     public static string LocalDeviceId => LocalDeviceIdValue;
 
@@ -95,6 +99,8 @@ public partial class App : Application
             HistoryReader.LogsChanged += ScheduleLogUpdate;
             desktop.Exit += (_, _) =>
             {
+                if (UsageSyncState is { Enabled: true } state)
+                    SyncCheckpoint.Save(state.FolderPath, state.LocalDeviceId, state.LastSuccessfulAtMs, flush: true);
                 HistoryReader.LogsChanged -= ScheduleLogUpdate;
                 HistoryReader.Dispose();
             };
@@ -200,11 +206,9 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 主窗口第一次打开后启动一次后台回填：先把现有的本机会话日志写成每日汇总，
-    /// 之后每 10 分钟看看文件游标有没有变化。窗口隐藏 / 只驻留菜单栏时也会跑，这样日志被
-    /// 工具清理之前历史已经落盘。只在主窗口第一次 Opened 时调用一次。
+    /// 首屏刷新后每 10 分钟再检查一次日志，窗口隐藏时也会运行。
     /// </summary>
-    public static void StartUsageHistoryBackfill()
+    public static void StartUsageHistoryBackfill(bool retry = false)
     {
         if (Interlocked.Exchange(ref _usageHistoryBackfillStarted, 1) != 0)
         {
@@ -214,7 +218,8 @@ public partial class App : Application
         _usageHistoryTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
         _usageHistoryTimer.Tick += async (_, _) => await RefreshUsageHistoryQuietlyAsync();
         _usageHistoryTimer.Start();
-        _ = RefreshUsageHistoryQuietlyAsync();
+        // 首屏已执行完整刷新。仅在首次读取失败时立即补一次，避免启动时连续扫描两轮。
+        if (retry) _ = RefreshUsageHistoryQuietlyAsync();
     }
 
     /// <summary>
@@ -263,7 +268,8 @@ public partial class App : Application
     }
 
     /// <summary>刷新每日汇总并落盘；失败向上抛，由调用方决定提示还是忽略。</summary>
-    public static async Task<DailyUsageRefreshResult> RefreshUsageHistoryAsync(bool force = false, bool reloadWidget = true)
+    public static async Task<DailyUsageRefreshResult> RefreshUsageHistoryAsync(
+        bool force = false, bool reloadWidget = true, bool recheckSync = false)
     {
         var settings = Settings;
         var result = await UsageHistory.RefreshAsync(
@@ -271,7 +277,8 @@ public partial class App : Application
             settings.NormalizedHistoryRetentionDays,
             force);
         SyncHistorySummary(result, reloadWidget);
-        await RefreshUsageSyncStateAsync(result.Snapshot).ConfigureAwait(false);
+        await RefreshUsageSyncStateAsync(result.Snapshot, recheck: recheckSync, sourceWarning: result.SourceWarning)
+            .ConfigureAwait(false);
         return result;
     }
 
@@ -305,7 +312,7 @@ public partial class App : Application
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays);
         SyncHistorySummary(result, true);
-        await RefreshUsageSyncStateAsync(result.Snapshot).ConfigureAwait(false);
+        await RefreshUsageSyncStateAsync(result.Snapshot, sourceWarning: result.SourceWarning).ConfigureAwait(false);
         return result;
     }
 
@@ -315,6 +322,9 @@ public partial class App : Application
     /// </summary>
     private static void SetUsageSyncState(UsageSyncViewState state)
     {
+        if (state.Enabled)
+            SyncCheckpoint.Save(state.FolderPath, state.LocalDeviceId, state.LastSuccessfulAtMs,
+                flush: !state.Succeeded || state.Warnings.Count > 0);
         Volatile.Write(ref _usageSyncState, state);
         if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main })
         {
@@ -322,7 +332,7 @@ public partial class App : Application
             void RefreshViews()
             {
                 main.RefreshSyncedUsage();
-                _settingsWindow?.RefreshVisibleFilter();
+                _settingsWindow?.RefreshVisibleSync();
             }
             if (Dispatcher.UIThread.CheckAccess()) RefreshViews();
             else Dispatcher.UIThread.Post(RefreshViews);
@@ -331,8 +341,9 @@ public partial class App : Application
 
     public static async Task<UsageSyncViewState> RefreshUsageSyncStateAsync(
         DailyUsageSnapshot? localSnapshot = null,
-        bool forceWrite = false)
+        bool forceWrite = false, bool recheck = false, string? sourceWarning = null)
     {
+        var syncOnly = localSnapshot is null;
         localSnapshot ??= UsageHistory.CurrentSnapshot ?? await UsageHistory.LoadAsync().ConfigureAwait(false);
 
         await UsageSyncGate.WaitAsync().ConfigureAwait(false);
@@ -354,27 +365,36 @@ public partial class App : Application
                 offset,
                 localSnapshot.Rows);
             var folder = settings.NormalizedUsageSyncFolder;
+            var prior = UsageSyncState;
+            if (syncOnly) sourceWarning = prior?.SourceWarning;
             if (!settings.HasUsageSync)
             {
+                _syncFolder = null;
+                _capturedQuota = null;
                 var localOnly = new UsageSyncViewState(
                     false, folder, localId, localName, new[] { localView }, true, null,
-                    Array.Empty<string>(), 0, 0);
+                    Array.Empty<string>(), 0, 0) { SourceWarning = sourceWarning };
                 SetUsageSyncState(localOnly);
                 return localOnly;
             }
 
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var prior = UsageSyncState;
-            var lastSuccess = prior?.FolderPath == folder ? prior.LastSuccessfulAtMs : 0;
+            long LastSuccess() => prior is { Enabled: true } && prior.FolderPath == folder && prior.LastSuccessfulAtMs <= nowMs
+                ? prior.LastSuccessfulAtMs : SyncCheckpoint.Load(folder, localId, nowMs);
             try
             {
                 var snapshot = localSnapshot;
-                var syncFolder = new UsageSyncFolder(folder);
-                var quota = settings.ChatGptQuotaEnabled && settings.CodexLiveEnabled
-                    ? await CaptureUsageSyncQuotaAsync(nowMs).ConfigureAwait(false)
-                    : null;
-                var result = await Task.Run(() => syncFolder.PublishAndRead(
-                    localId, localName, snapshot.Rows, offset, nowMs, forceWrite, quota)).ConfigureAwait(false);
+                var syncFolder = GetSyncFolder(folder);
+                UsageSyncQuota? quota = null;
+                if (settings.ChatGptQuotaEnabled && settings.CodexLiveEnabled)
+                    quota = await CaptureUsageSyncQuotaAsync(nowMs).ConfigureAwait(false);
+                else _capturedQuota = null;
+
+                var result = await Task.Run(() =>
+                {
+                    if (recheck) syncFolder.InvalidateCache();
+                    return syncFolder.PublishAndRead(localId, localName, snapshot.Rows, offset, nowMs, forceWrite, quota);
+                }).ConfigureAwait(false);
                 if (result.PublishError is { } error) throw new InvalidDataException(error);
                 var devices = result.Read.Devices.ToList();
                 if (!devices.Any(device => device.DeviceId == localId))
@@ -382,6 +402,7 @@ public partial class App : Application
                     devices.Add(result.Local);
                 }
 
+                var completed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var state = new UsageSyncViewState(
                     true,
                     folder,
@@ -391,10 +412,12 @@ public partial class App : Application
                     true,
                     null,
                     result.Read.Warnings,
-                    nowMs,
+                    completed,
                     result.Read.ScannedFiles)
                 {
-                    LastSuccessfulAtMs = result.Read.Warnings.Count == 0 ? nowMs : lastSuccess
+                    WroteLocal = result.Wrote,
+                    SourceWarning = sourceWarning,
+                    LastSuccessfulAtMs = result.Read.Warnings.Count == 0 ? completed : LastSuccess()
                 };
                 SetUsageSyncState(state);
                 return state;
@@ -408,10 +431,15 @@ public partial class App : Application
                     localName,
                     new[] { localView },
                     false,
-                    exception.Message,
+                    exception switch
+                    {
+                        DirectoryNotFoundException => "共享文件夹不可用，请检查同步工具或重新选择文件夹。",
+                        UnauthorizedAccessException => "没有访问共享文件夹的权限，请检查读写权限后重试。",
+                        _ => exception.Message
+                    },
                     Array.Empty<string>(),
-                    nowMs,
-                    0) { LastSuccessfulAtMs = lastSuccess };
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    0) { LastSuccessfulAtMs = LastSuccess(), SourceWarning = sourceWarning };
                 SetUsageSyncState(failed);
                 Trace.WriteLine($"KoiDial usage sync failed: {exception.GetType().Name}: {exception.Message}");
                 return failed;
@@ -423,6 +451,13 @@ public partial class App : Application
         }
     }
 
+    private static UsageSyncFolder GetSyncFolder(string folder)
+    {
+        if (_syncFolder is not null && _syncFolder.RootPath == Path.GetFullPath(folder)) return _syncFolder;
+        _capturedQuota = null;
+        return _syncFolder = new UsageSyncFolder(folder);
+    }
+
     /// <summary>
     /// 读取本机最近 30 天的 Codex 响应用量 / 额度观测，生成与当前账号绑定的同步配额数据。
     /// 读不到或账号未登录时返回 null，不影响每日用量同步；不会上传账号 id 或 token。
@@ -430,14 +465,25 @@ public partial class App : Application
     private static async Task<UsageSyncQuota?> CaptureUsageSyncQuotaAsync(long nowMs)
     {
         var accountKey = ChatGptQuotaClient.CurrentAccountKey;
-        if (accountKey is null) return null;
+        if (accountKey is null)
+        {
+            _capturedQuota = null;
+            return null;
+        }
         try
         {
-            var fromMs = nowMs - UsageSyncQuotaData.LookbackDays * 24L * 60 * 60 * 1000;
-            var history = await HistoryReader.ReadAsync(
-                fromMs, nowMs + 1, new[] { LiveSources.Codex }).ConfigureAwait(false);
-            if (!Settings.ChatGptQuotaEnabled || ChatGptQuotaClient.CurrentAccountKey != accountKey) return null;
-            return UsageSyncQuotaData.Capture(accountKey, history.Responses, history.QuotaObservations);
+            var history = await HistoryReader.ReadCodexQuotaHistoryAsync(nowMs).ConfigureAwait(false);
+            if (!Settings.ChatGptQuotaEnabled || !Settings.CodexLiveEnabled
+                || ChatGptQuotaClient.CurrentAccountKey != accountKey) return null;
+            if (_capturedQuota is { } cached && cached.Quota.AccountKey == accountKey
+                && cached.History.TryGetTarget(out var prior) && ReferenceEquals(prior, history))
+                return cached.Quota;
+
+            var quota = UsageSyncQuotaData.Capture(accountKey, history.Responses, history.QuotaObservations);
+            _capturedQuota = quota is not null
+                && history.Responses.Count + history.QuotaObservations.Count <= UsageSyncQuotaData.MaxCachedEvents
+                ? (new WeakReference<HistoryReadResult>(history), quota) : null;
+            return quota;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -810,7 +856,7 @@ public partial class App : Application
             var settings = Settings;
             if (!settings.HasUsageSync) return 0;
             var folder = settings.NormalizedUsageSyncFolder;
-            deleted = await Task.Run(() => new UsageSyncFolder(folder).DeleteDevice(deviceId)).ConfigureAwait(false);
+            deleted = await Task.Run(() => GetSyncFolder(folder).DeleteDevice(deviceId)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -893,14 +939,18 @@ public partial class App : Application
         }
 
         var main = desktop.MainWindow as MainWindow;
+        var sources = Settings.EnabledLiveSources;
         var window = new SettingsWindow(main);
+        var openedWith = Settings;
         _settingsWindow = window;
         if (tab is not null) window.ShowTab(tab);
         window.Closed += async (_, _) =>
         {
             _settingsWindow = null;
             SyncActivationPolicySoon();
-            if (main is not null)
+            // 只查看同步详情后返回，无需再扫描本机日志或重新联网查询配额。
+            if (main is not null && (!ReferenceEquals(openedWith, Settings)
+                || !sources.SequenceEqual(Settings.EnabledLiveSources)))
             {
                 await main.RefreshAfterSettingsAsync();
             }

@@ -9,6 +9,44 @@ public sealed class DailyUsageReportTests
     private static readonly DateOnly CsvTo = new(2026, 12, 4);
 
     [Fact]
+    public void Indexed_history_matches_reports_previous_periods_rankings_and_csv_with_unsorted_devices()
+    {
+        var today = new DateOnly(2026, 12, 19);
+        DailyUsageRow[] rows =
+        [
+            Row("2026-12-19", "codex", "model", output: 12, measuredOutput: 11, measuredMs: 500),
+            Row("2026-12-13", "claude", "a", output: 7, unpriced: 1),
+            Row("2026-12-06", "codex", "old", input: 40),
+            Row("2026-12-19", "claude", "b", output: 11, costMicroUsd: 5),
+            Row("2026-12-13", "codex", "c", output: 8),
+            Row("not-a-day"), Row("2024-01-01", requests: 0)
+        ];
+        var index = new DailyUsageIndex(rows);
+        Assert.Equal(new DateOnly(2026, 12, 6), index.FirstDay);
+        Assert.Null(new DailyUsageIndex([]).FirstDay);
+        foreach (var source in new[] { "all", "codex", "claude", "unknown" })
+        {
+            void Compare(DateOnly from, DateOnly through)
+            {
+                var expected = DailyUsageReports.Build(rows, from, through, source);
+                var report = index.Report(from, through, source);
+                Assert.Equal(expected.Totals, report.Totals);
+                Assert.Equal(expected.ActiveDays, report.ActiveDays);
+                Assert.Equal(expected.TopOutputDay, report.TopOutputDay);
+                Assert.Equal(DailyUsageCsv.Build(expected), DailyUsageCsv.Build(report));
+            }
+            foreach (var period in new[] { "today", "yesterday", "7d", "30d", "90d", "year", "all" })
+            {
+                var range = DailyUsageRanges.Resolve(period, today);
+                Compare(period == "all" ? index.FirstDay ?? range.End : range.Start, range.End);
+                if (range.PrevStart is { } start && range.PrevEnd is { } end) Compare(start, end);
+            }
+            Compare(today, today.AddDays(-1));
+            Assert.Equal(DailyUsageReports.TopOutputModels(rows, today, source), index.TopOutputModels(today, source));
+        }
+    }
+
+    [Fact]
     public void Top_output_models_merge_sources_and_include_the_rest_in_the_denominator()
     {
         DailyUsageRow[] rows =

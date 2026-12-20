@@ -27,6 +27,9 @@ jobs:
         run: dotnet test tests/KoiDial.Core.Tests/KoiDial.Core.Tests.csproj -c Release --nologo
       - name: Build desktop app
         run: dotnet build src/KoiDial.Desktop/KoiDial.Desktop.csproj -c Release --nologo
+      - name: Check device sync and history navigation with an isolated profile
+        if: runner.os == 'macOS'
+        run: scripts/check-sync-ui.sh
 
   widget:
     name: macOS widget checks

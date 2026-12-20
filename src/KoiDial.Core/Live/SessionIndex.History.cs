@@ -6,8 +6,10 @@ namespace KoiDial.Live;
 
 internal sealed partial class SessionIndex
 {
+    // 同一连接已提交的日报不需要每次刷新都从 SQLite 反序列化。外部写入、回滚和清空会重新载入元数据。
+    private DailyUsageSnapshot? _snapshot;
     internal DailyUsageSnapshot Snapshot =>
-        JsonSerializer.Deserialize<DailyUsageSnapshot>(Get("snapshot")!)!;
+        _snapshot ??= JsonSerializer.Deserialize<DailyUsageSnapshot>(Get("snapshot")!)!;
 
     internal void ClearHistory()
     {
@@ -93,6 +95,7 @@ internal sealed partial class SessionIndex
             .SelectMany(json => JsonSerializer.Deserialize<DailyUsageRow[]>(json)!).ToArray();
         var snapshot = new DailyUsageSnapshot(DailyUsageStore.SchemaVersion, now, retention, rows, files);
         Set("snapshot", JsonSerializer.Serialize(snapshot));
+        _snapshot = snapshot;
         return new DailyUsageRefreshResult(true, candidates, malformed, snapshot);
     }
 

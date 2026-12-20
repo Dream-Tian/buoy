@@ -40,10 +40,12 @@ public partial class HistoryWindow : Window
     private DateOnly _rangeEndDate = DateOnly.FromDateTime(DateTime.Today);
     private bool _hasPrevious;
 
-    private IReadOnlyList<DailyUsageRow> _allRows = [];
+    private DailyUsageIndex _index = new([]);
+    private UsageSyncViewState? _state;
+    private bool _buildingDeviceBox;
+    private DateOnly _reportDate;
     private IReadOnlyList<UsageSyncSnapshot> _deviceSnapshots = [];
     private bool _usageSyncEnabled;
-    private string? _syncNote;
     private DailyUsageReport? _report;
     private DailyUsageReport? _previousReport;
     private IReadOnlyList<DailyUsageDay> _days = [];
@@ -92,6 +94,7 @@ public partial class HistoryWindow : Window
         {
             ApplyShellStyle();
             UpdateButtonStates();
+            if (App.UsageSyncState is { } state && state.Matches(App.Settings)) RefreshSyncedUsage(state);
             await LoadAsync();
         };
         SizeChanged += (_, _) => DrawChart();
@@ -99,6 +102,7 @@ public partial class HistoryWindow : Window
         HistoryChartCanvas.PointerExited += HistoryChartCanvas_PointerExited;
         Closed += (_, _) =>
         {
+            _loadVersion++;
             App.ThemeApplied -= ApplySourcePopupMaterial;
             App.SyncActivationPolicySoon();
         };
@@ -113,14 +117,8 @@ public partial class HistoryWindow : Window
 
     private void CloseButton_Click(object? sender, RoutedEventArgs e) => Close();
 
-    /// <summary>设置页清空历史或改保留期限后，让已经打开的历史窗口用最新日报表重画。</summary>
-    public async Task ReloadAsync()
-    {
-        if (IsVisible)
-        {
-            await LoadAsync();
-        }
-    }
+    private async void RefreshHistoryButton_Click(object? sender, RoutedEventArgs e) =>
+        await LoadAsync(recheck: true);
 
     private void UpdateButtonStates()
     {
@@ -232,7 +230,7 @@ public partial class HistoryWindow : Window
 
     private void DeviceBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_loading || DeviceBox.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _deviceKey)
+        if (_buildingDeviceBox || DeviceBox.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _deviceKey)
         {
             return;
         }
@@ -243,11 +241,11 @@ public partial class HistoryWindow : Window
             return;
         }
 
-        ApplyRowsAndReport(ResolveRange());
-        RenderAll();
+        RebuildIndex();
+        UpdateReport();
     }
 
-    private async void SourceBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    private void SourceBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (SourceBox.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _sourceKey)
         {
@@ -255,10 +253,10 @@ public partial class HistoryWindow : Window
         }
 
         _sourceKey = tag;
-        await LoadAsync();
+        UpdateReport();
     }
 
-    private async void RangeButton_Click(object? sender, RoutedEventArgs e)
+    private void RangeButton_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string tag } || tag == _rangeKey)
         {
@@ -267,7 +265,7 @@ public partial class HistoryWindow : Window
 
         _rangeKey = tag;
         UpdateButtonStates();
-        await LoadAsync();
+        UpdateReport();
     }
 
     private void ChartMetricButton_Click(object? sender, RoutedEventArgs e)
@@ -282,142 +280,103 @@ public partial class HistoryWindow : Window
         DrawChart();
     }
 
-    /// <summary>当前选择的本地日期区间（含端点）与上一段等长区间。</summary>
-    private DailyUsageRange ResolveRange() =>
-        DailyUsageRanges.Resolve(_rangeKey, DateOnly.FromDateTime(DateTime.Now));
-
     private string? SourceFilter => _sourceKey == "all" ? null : _sourceKey;
 
-    private async Task LoadAsync()
+    // 只在打开和明确刷新时检查磁盘。刷新中仍可使用上次的快照，完成时按当时的选择重新绘制。
+    private async Task LoadAsync(bool recheck = false)
     {
+        if (_loading) return;
         var version = ++_loadVersion;
         _loading = true;
         _loadError = null;
-        _refreshNote = null;
-        ExportButton.IsEnabled = false;
-        ChartEmptyText.IsVisible = true;
-        ChartEmptyText.Text = "正在统计…";
-        DrawChart();
+        RefreshHistoryButton.IsEnabled = false;
+        RefreshHistoryButton.Content = "刷新中…";
+        ExportButton.IsEnabled = _report is not null;
+        if (_report is null)
+        {
+            ChartEmptyText.IsVisible = true;
+            ChartEmptyText.Text = "正在统计…";
+        }
 
         try
         {
-            var range = ResolveRange();
-
-            // 先把已保存的日报表读回来（通常瞬间完成）；再按文件游标决定要不要扫日志。
             var loaded = await App.UsageHistory.LoadAsync();
-            if (version != _loadVersion)
-            {
-                return;
-            }
-
-            DailyUsageSnapshot snapshot;
-            var refreshed = true;
+            if (version != _loadVersion) return;
+            UsageSyncViewState? state;
             try
             {
-                var result = await App.RefreshUsageHistoryAsync(reloadWidget: false);
-                snapshot = result.Snapshot;
-                _refreshNote = result.SourceWarning;
+                await App.RefreshUsageHistoryAsync(reloadWidget: false, recheckSync: recheck);
+                state = App.UsageSyncState;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                // 日志读取失败时，已落盘的历史仍然能看。
-                snapshot = loaded;
-                _refreshNote = $"日志更新失败：{exception.Message}";
-                refreshed = false;
+                state = await App.RefreshUsageSyncStateAsync(loaded, recheck: recheck,
+                    sourceWarning: $"日志更新失败，{exception.Message}");
             }
-
-            var syncState = refreshed
-                ? App.UsageSyncState
-                : await App.RefreshUsageSyncStateAsync(snapshot);
-            syncState ??= await App.RefreshUsageSyncStateAsync(snapshot);
-            if (version != _loadVersion)
-            {
-                return;
-            }
-
-            ApplySnapshot(syncState, range);
+            if (version == _loadVersion && state is not null) ApplySnapshot(state);
         }
         catch (Exception exception)
         {
-            if (version != _loadVersion)
-            {
-                return;
-            }
-
-            _loadError = exception.Message;
-            _allRows = [];
-            _report = null;
-            _previousReport = null;
-            _days = [];
-            _deviceSnapshots = [];
-            _usageSyncEnabled = false;
-            DeviceBox.IsVisible = false;
-            DeviceBox.ItemsSource = null;
+            if (version != _loadVersion) return;
+            if (_report is null) _loadError = exception.Message;
+            else _refreshNote = $"刷新失败，仍显示上次数据。{exception.Message}";
+            RenderAll();
         }
         finally
         {
             if (version == _loadVersion)
             {
                 _loading = false;
-                ExportButton.IsEnabled = true;
+                RefreshHistoryButton.IsEnabled = true;
+                RefreshHistoryButton.Content = "刷新";
+                ExportButton.IsEnabled = _report is not null;
             }
         }
-
-        if (version != _loadVersion)
-        {
-            return;
-        }
-
-        RenderAll();
     }
 
-    private void ApplySnapshot(UsageSyncViewState state, DailyUsageRange range)
+    internal void RefreshSyncedUsage(UsageSyncViewState state)
     {
+        if (!_loading && state.Matches(App.Settings)) ApplySnapshot(state);
+    }
+
+    private void ApplySnapshot(UsageSyncViewState state)
+    {
+        if (!state.Matches(App.Settings)) return;
+        var unchanged = state.SameHistory(_state);
+        var sameNote = _refreshNote == state.SourceWarning;
+        _state = state;
         _deviceSnapshots = state.Devices;
-        _syncNote = !state.Succeeded
-            ? $"设备同步失败：{state.Error} · {state.LastSuccessText}"
-            : state.Warnings.Count > 0
-                ? $"设备同步：{state.Warnings.Count} 个文件无法读取 · {state.LastSuccessText}"
-                : null;
-        BuildDeviceBox(state);
-        ApplyRowsAndReport(range);
+        _loadError = null;
+        _refreshNote = state.SourceWarning;
+        DeviceStatusButton.ShowStatus(SyncStatus.Describe(App.Settings, state, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        if (!unchanged)
+        {
+            _buildingDeviceBox = true;
+            try { BuildDeviceBox(state); }
+            finally { _buildingDeviceBox = false; }
+            RebuildIndex();
+        }
+        if (!unchanged || _report is null || _reportDate != DateOnly.FromDateTime(DateTime.Today))
+            UpdateReport();
+        else if (!sameNote) RenderAll();
+        ExportButton.IsEnabled = _report is not null;
     }
 
-    private void ApplyRowsAndReport(DailyUsageRange range)
+    private void RebuildIndex() =>
+        _index = new DailyUsageIndex(UsageSyncRows.Select(_deviceSnapshots, _deviceKey));
+
+    private void UpdateReport()
     {
+        if (_state is null) return;
+        _reportDate = DateOnly.FromDateTime(DateTime.Today);
+        var range = DailyUsageRanges.Resolve(_rangeKey, _reportDate);
         _hasPrevious = range.PrevStart is not null && range.PrevEnd is not null;
-        _allRows = UsageSyncRows.Select(_deviceSnapshots, _deviceKey);
-        var start = range.Start;
-        if (_rangeKey == "all")
-        {
-            start = EarliestRowDay(_allRows) ?? range.End;
-        }
-
-        _rangeStartDate = start;
+        _rangeStartDate = _rangeKey == "all" ? _index.FirstDay ?? range.End : range.Start;
         _rangeEndDate = range.End;
-
-        var filter = SourceFilter;
-        _report = DailyUsageReports.Build(_allRows, _rangeStartDate, _rangeEndDate, filter);
-        _previousReport = _hasPrevious && range.PrevStart is { } prevStart && range.PrevEnd is { } prevEnd
-            ? DailyUsageReports.Build(_allRows, prevStart, prevEnd, filter)
-            : null;
-        _days = _report.Days;
-    }
-
-    private static DateOnly? EarliestRowDay(IReadOnlyList<DailyUsageRow> rows)
-    {
-        DateOnly? earliest = null;
-        foreach (var row in rows)
-        {
-            if (row.Requests > 0
-                && DailyUsageTime.TryParseDay(row.Day, out var day)
-                && (earliest is null || day < earliest))
-            {
-                earliest = day;
-            }
-        }
-
-        return earliest;
+        _report = _index.Report(_rangeStartDate, _rangeEndDate, SourceFilter);
+        _previousReport = range.PrevStart is { } start && range.PrevEnd is { } end
+            ? _index.Report(start, end, SourceFilter) : null;
+        RenderAll();
     }
 
     private void RenderAll()
@@ -435,8 +394,7 @@ public partial class HistoryWindow : Window
         }
 
         UpdateRangeText();
-        var report = _report ?? DailyUsageReports.Build(
-            _allRows, _rangeStartDate, _rangeEndDate, SourceFilter);
+        var report = _report ?? _index.Report(_rangeStartDate, _rangeEndDate, SourceFilter);
         _days = report.Days;
         ScopeNoteText.Text = $"{ScopeNoteText.Text} · {report.Totals.Requests:N0} 条响应";
         var previous = _hasPrevious ? _previousReport?.Totals : null;
@@ -449,13 +407,6 @@ public partial class HistoryWindow : Window
             UnpricedNoteText.Text = string.IsNullOrEmpty(UnpricedNoteText.Text)
                 ? _refreshNote
                 : $"{UnpricedNoteText.Text} · {_refreshNote}";
-        }
-
-        if (_syncNote is not null)
-        {
-            UnpricedNoteText.Text = string.IsNullOrEmpty(UnpricedNoteText.Text)
-                ? _syncNote
-                : $"{UnpricedNoteText.Text} · {_syncNote}";
         }
 
         DrawChart();
@@ -474,7 +425,8 @@ public partial class HistoryWindow : Window
     private string DeviceScopeLabel()
     {
         if (!_usageSyncEnabled) return "本机会话";
-        if (_deviceKey == UsageSyncRows.AllDevices) return "全部设备";
+        if (_deviceKey == UsageSyncRows.AllDevices)
+            return _deviceSnapshots.Count > 1 ? $"全部 {_deviceSnapshots.Count} 台" : "仅本机";
         var device = _deviceSnapshots.FirstOrDefault(item => item.DeviceId == _deviceKey);
         if (device is null) return "全部设备";
         return device.DeviceId == App.LocalDeviceId ? "本机" : device.DeviceName;
@@ -690,7 +642,7 @@ public partial class HistoryWindow : Window
             return;
         }
 
-        if (_loading)
+        if (_loading && _report is null && _loadError is null)
         {
             ChartEmptyText.Text = "正在统计…";
             ChartEmptyText.IsVisible = true;
@@ -994,7 +946,7 @@ public partial class HistoryWindow : Window
 
             if (_chartMetric == "output" && day.Totals.OutputTokens > 0)
             {
-                var models = DailyUsageReports.TopOutputModels(_allRows, day.Day, SourceFilter);
+                var models = _index.TopOutputModels(day.Day, SourceFilter);
                 AddSection(models.Count == 3 ? "模型输出占比 · 前三" : "模型输出占比");
                 foreach (var (model, tokens, share) in models)
                 {

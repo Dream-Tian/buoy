@@ -100,6 +100,7 @@ internal sealed partial class SessionIndex : IDisposable
 
     private void ReloadMetadata()
     {
+        _snapshot = null;
         _checkpoints = null;
         _cutoff = Get("cutoff") ?? "";
         _oldFiles = (JsonSerializer.Deserialize<HistoryFileCursor[]>(Get("legacy_files") ?? "[]") ?? [])
@@ -313,6 +314,11 @@ internal sealed partial class SessionIndex : IDisposable
             return day;
         }
     }
+
+    // 由 by_time 索引查找。其它来源的未来事件最多让配额缓存提前失效，不参与实际查询。
+    internal long NextEventAfter(int kind, long now) =>
+        Scalar("SELECT ts FROM events WHERE kind=$0 AND ts>$1 ORDER BY ts LIMIT 1", kind, now) is long ts
+            ? ts : long.MaxValue;
 
     // 返回指定路径集合的投影。没有启用的来源和已删除的文件不会出现在实时页。
     internal IReadOnlyList<T> Read<T>(int kind, long from, long to, IReadOnlyList<HistoryFileCursor> files)

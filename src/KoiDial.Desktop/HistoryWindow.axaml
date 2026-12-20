@@ -63,6 +63,9 @@
           <TextBlock x:Name="RangeText" Classes="muted" Text="—" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <controls:SyncStatusButton x:Name="DeviceStatusButton" VerticalAlignment="Center" />
+          <Button x:Name="RefreshHistoryButton" Classes="action" Content="刷新" Click="RefreshHistoryButton_Click"
+                  ToolTip.Tip="重新检查本机日志和共享文件夹" />
           <Button x:Name="ExportButton" Classes="action" Content="导出 CSV" Click="ExportButton_Click" />
           <Button Classes="icon" Click="CloseButton_Click" ToolTip.Tip="关闭">
             <Path Data="M2,2 L10,10 M10,2 L2,10" Stroke="{DynamicResource AppMutedBrush}"
