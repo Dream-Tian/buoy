@@ -10,9 +10,9 @@ public sealed class PricingTests
     {
         var table = PriceTable.Bundled;
         Assert.Equal(2, table.Schema);
-        Assert.Equal(16, table.Version);
-        Assert.Equal("2026-12-17", table.Updated);
-        Assert.Equal(215, table.Models.Count);
+        Assert.Equal(17, table.Version);
+        Assert.Equal("2026-12-21", table.Updated);
+        Assert.Equal(216, table.Models.Count);
         Assert.True(table.Models.Count > 200);
         Assert.True(table.Tests.Count > 100);
     }
@@ -104,6 +104,34 @@ public sealed class PricingTests
             new PriceTokenCounts(100_001, Output: 0));
         Assert.Equal(10_000, below);   // 100k * $0.10/M = $0.01
         Assert.Equal(50_001, above);   // tier at >100k: 100001 * $0.50/M, rounded to micro-USD
+    }
+
+    [Fact]
+    public void Codex_auto_review_uses_its_short_and_long_context_prices()
+    {
+        var table = PriceTable.Bundled;
+        var highContext = table.Entry("codex-auto-review", "openai");
+        Assert.NotNull(highContext);
+        Assert.Equal("Codex Auto Review", highContext.Name);
+
+        // 短上下文（输入 ≤272K）：100k 输入中 80k 缓存读、10k 缓存写、500 输出。
+        // 10,000×$0.20 + 80,000×$0.02 + 10,000×$0.25 + 500×$1.20 = $0.0067。
+        var shortCost = table.CostMicroUsd("codex-auto-review", "openai",
+            new PriceTokenCounts(100_000, CachedInput: 80_000, CacheWriteInput: 10_000, Output: 500));
+        Assert.Equal(6_700, shortCost);
+
+        // 长上下文（输入 >272K）整条响应改用高档价：
+        // 90,000×$0.40 + 200,000×$0.04 + 10,000×$0.50 + 500×$1.80 = $0.0499。
+        var longCost = table.CostMicroUsd("codex-auto-review", "openai",
+            new PriceTokenCounts(300_000, CachedInput: 200_000, CacheWriteInput: 10_000, Output: 500));
+        Assert.Equal(49_900, longCost);
+
+        var boundary = table.CostMicroUsd("codex-auto-review", "openai",
+            new PriceTokenCounts(272_000));
+        var overBoundary = table.CostMicroUsd("codex-auto-review", "openai",
+            new PriceTokenCounts(272_001));
+        Assert.Equal(54_400, boundary);
+        Assert.Equal(108_800, overBoundary);
     }
 
     [Fact]

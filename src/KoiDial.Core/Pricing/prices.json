@@ -1,8 +1,8 @@
 {
-  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py --write-legacy, then python3 spec/tools/prices.py. Apps sync this file from main daily; builds before schema 2 sync prices.json, generated from it (spec/NETWORK.md 3). KoiDial local supplement (version 16, 2026-12-17): models and alias corrections from model-api-prices-2026-12-17.csv; see docs/pricing-2026-12-17-update.md.",
+  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py --write-legacy, then python3 spec/tools/prices.py. Apps sync this file from main daily; builds before schema 2 sync prices.json, generated from it (spec/NETWORK.md 3). KoiDial local supplement (version 17, 2026-12-21): add codex-auto-review short/long context prices; see docs/pricing-2026-12-21-update.md.",
   "schema": 2,
-  "version": 16,
-  "updated": "2026-12-17",
+  "version": 17,
+  "updated": "2026-12-21",
   "currency": "USD",
   "unit": "perMillionTokens",
   "providers": {
@@ -674,6 +674,30 @@
       "source": "https://www.anthropic.com/news/claude-3-family",
       "checked": "2026-10-22",
       "note": "Cache prices derived from the standard multipliers."
+    },
+    {
+      "id": "codex-auto-review",
+      "provider": "openai",
+      "name": "Codex Auto Review",
+      "status": "current",
+      "prices": {
+        "input": 0.20,
+        "cachedInput": 0.02,
+        "cacheWrite": 0.25,
+        "output": 1.20
+      },
+      "tiers": [
+        {
+          "above": 272000,
+          "input": 0.40,
+          "cachedInput": 0.04,
+          "cacheWrite": 0.50,
+          "output": 1.80
+        }
+      ],
+      "source": "user-provided",
+      "checked": "2026-12-21",
+      "note": "Codex 自动审批审查代理的内部计费名。用户 2026-12-21 提供：短上下文（输入 ≤272K）input/cachedInput/cacheWrite/output = $0.20/$0.02/$0.25/$1.20，长上下文（输入 >272K）=$0.40/$0.04/$0.50/$1.80（USD per million tokens）。"
     },
     {
       "id": "gpt-6.3-astra",
@@ -4890,11 +4914,6 @@
     },
     {
       "match": "exact",
-      "value": "codex-auto-review",
-      "reason": "Codex's hidden automatic-approval reviewer for ChatGPT sign-in; not an API model, no public price."
-    },
-    {
-      "match": "exact",
       "value": "gemini-3.1-flash",
       "reason": "Antigravity label with no official model or price."
     },
@@ -5174,7 +5193,7 @@
     },
     {
       "model": "codex-auto-review",
-      "expect": "unknown"
+      "expect": "codex-auto-review"
     },
     {
       "model": "Claude-opus-4-8-off",

@@ -47,6 +47,7 @@ def main() -> int:
             "1.10.1": "配额页新增 Z.ai Start Plan 额度：当 ZCode 最近查询过额度时，显示 GLM 模型的一次性 Token 额度、已用百分比、剩余量和到期时间。数据只读自本机 ZCode 日志，不参与多设备同步。",
             "1.11.0": "新增菜单栏用量快捷面板和轻量模式；修复轻量模式下系统小组件不随用量更新、与面板数据不一致的问题。",
             "1.11.1": "托盘用量面板和系统小组件改为合计所有已同步设备；同步关闭或读取失败时仍只显示本机，模型筛选同样作用于多设备合计。",
+            "1.11.2": "为 Codex 自动审查代理 codex-auto-review 补充短上下文（输入 ≤272K）与长上下文（输入 >272K）两档价格；已有未定价日汇总需在对应设备清空并回填后才会按新价格重算。",
         }.get(args.version, f"KoiDial {args.version}")
     if args.notes_file:
         notes = Path(args.notes_file).read_text(encoding="utf-8").strip()

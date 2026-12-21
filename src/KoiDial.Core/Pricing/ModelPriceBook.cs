@@ -26,7 +26,7 @@ public sealed record ResolvedModel(
 }
 
 /// <summary>
-/// KoiDial 的 API 等价价格簿（Agent Speed MIT；价格表 schema 2、version 16、2026-12-17）。
+/// KoiDial 的 API 等价价格簿（Agent Speed MIT；价格表 schema 2、version 17、2026-12-21）。
 /// 这是 UI / History / QuotaEstimate 的便捷入口：解析模型、判免费/未知、算一条响应的整数 micro-USD 费用。
 /// 内部复用 <see cref="PriceTable"/> 与完整的模型规范化；<see cref="Default"/> 从嵌入的 Pricing/prices.json 读取，
 /// 资源缺失或 JSON/校验失败会直接抛异常（启动即暴露，不静默当 unknown）。

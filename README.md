@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
-[![Version](https://img.shields.io/badge/version-1.11.1-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
+[![Version](https://img.shields.io/badge/version-1.11.2-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/Dream-Tian/koidial?style=flat)](https://github.com/Dream-Tian/koidial/stargazers)
 
@@ -48,7 +48,7 @@ KoiDial 支持 Codex、Claude Code、Gemini CLI 等 16 种本地会话来源。�
 - **用量历史**默认显示最近 7 天。可选今天、昨天、7 / 30 / 90 天、今年或全部，并按来源和设备筛选。切换条件会复用当前快照。点「刷新」可重新检查日志和共享目录。摘要卡显示输出、输入含缓存、请求、平均速度和 API 等价费用。主图显示每日输出或费用、平均速度和模型输出前三名。支持上一段对比及 CSV 导出。详情见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **多设备同步**在「设备」页设置。各台电脑选择同一云盘文件夹后，用量历史、「现在」页的今日用量、迷你卡片、托盘用量面板和系统小组件会合并可用的日报。同一 ChatGPT 账号还能合并 Codex 配额估算所需的计数。实时速度、今日均速与峰值和托盘提示仍只使用本机数据。单台快照上限为 16 MiB，超限时保留上一份可用文件。
 - **同步状态**显示在主窗和历史窗顶部，点击可查看最近检查时间、各台设备的写入时间、异常文件和重试入口。个别文件不可读时会跳过并提示，目录不可用时退回本机。超过 24 小时未改写的远端快照会有提醒，已有记录仍计入。详情见 [多设备用量同步](docs/usage-sync.md)。
-- **API 等价价目表**：内嵌 Agent Speed 价格表（v15），并用 2026-12-17 的用户 CSV 补充到 v16（215 个模型、152 条解析用例）：新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md)。
+- **API 等价价目表**：内嵌 Agent Speed 价格表（v15），用 2026-12-17 的用户 CSV 补充到 v16（新增 Qwen4-Max / Qwen3.8 Plus / Qwen4-35B-A3B、GLM-5.4、Doubao Seed 2.1 三档、MiniMax M4，并给 DeepSeek V4.1 Flash 1214 补上别名），2026-12-21 又为 `codex-auto-review` 补上短 / 长上下文两档价格到 v17（216 个模型、152 条解析用例）。没有价格的模型仍按「未定价」计数，不按 0 计。见 [价格表更新记录](docs/pricing-2026-12-17-update.md) 和 [2026-12-21 补充](docs/pricing-2026-12-21-update.md)。
 - **模型筛选**支持单选、多选和清空。列表汇总本机与已同步设备今日用过的模型，并标明仅在其他设备出现的模型。迷你卡片按选中的模型合计，筛选时显示漏斗图标。托盘提示在本机记录中筛选；用量面板和用量小组件在合并已同步设备后的记录中筛选。「现在」的今日用量始终包含全部模型。清空筛选可自动计入之后出现的新模型。
 - **ChatGPT 配额与 5h / 7d 金额估算**默认在检测到 Codex 的 ChatGPT 官方登录时查询。会话日志、标题和登录文件共用 `CODEX_HOME`，未设置时使用 `~/.codex`。如果指定目录缺少有效的 `auth.json`，不会改用其他目录的账号。纯 API Key 登录无法查询。每个窗口显示官方已用百分比、进度条、重置时间和 `US$已用 / ≈上限`。上限根据历史窗口的官方百分比和 API 等价花费估算。同步开启时，只合并账号指纹相同的设备。悬停可看区间与置信度。详见 [用量历史与配额估算](docs/usage-history-and-quota-estimate.md)。
 - **Z.ai Start Plan 配额**：启用 ZCode 来源且 ZCode 最近查询过额度时，配额页显示 GLM 模型的一次性 Token 额度、已用百分比、剩余量和到期时间。数据只读自 ZCode 写在本机 `~/.zcode/v2/logs` 的最近一次额度响应，不读取 ZCode 登录凭据，不参与多设备同步；更新依赖 ZCode 自己再次查询。Start Plan 和 GLM Coding Plan 的 5 小时 / 周额度是两套接口，后者尚未支持。
