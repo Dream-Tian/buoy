@@ -312,6 +312,7 @@ public partial class HistoryWindow : Window
             {
                 state = await App.RefreshUsageSyncStateAsync(loaded, recheck: recheck,
                     sourceWarning: $"日志更新失败，{exception.Message}");
+                App.RefreshWidgetSnapshot();
             }
             if (version == _loadVersion && state is not null) ApplySnapshot(state);
         }

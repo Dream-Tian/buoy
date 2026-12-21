@@ -354,6 +354,12 @@ public sealed class UsageSyncTests : IDisposable
         Assert.Equal(100, DailyUsageReports.Build(offline, day, day).Totals.TotalTokens);
         Assert.Empty(DailyUsageReports.FilterByModels(offline, [remoteOnly]));
         Assert.Empty(UsageSyncRows.ForDay(day.AddDays(1), [a], "local", [local, remote]));
+        var threeDays = UsageSyncRows.ForRange(day.AddDays(-1), day, [a, yesterday], "local", [local, remote]);
+        Assert.Equal(4, threeDays.Count);
+        Assert.Equal(2, threeDays.Count(row => row.Model == "yesterday"));
+        Assert.Contains(threeDays, row => row.Model == a.Model && row.InputTokens == a.InputTokens);
+        Assert.DoesNotContain(threeDays, row => row.Model == a.Model && row.InputTokens != a.InputTokens);
+        Assert.Empty(UsageSyncRows.ForRange(day, day.AddDays(-1), [a], "local", [local, remote]));
     }
 
     [Fact]

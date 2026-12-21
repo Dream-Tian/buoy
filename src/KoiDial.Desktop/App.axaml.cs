@@ -43,6 +43,49 @@ public partial class App : Application
 
     public static UsageSyncViewState? UsageSyncState => Volatile.Read(ref _usageSyncState);
 
+    /// <summary>
+    /// 当前可用于汇总的设备快照。只有同步开启、目录匹配且本轮读取成功时才合并其他设备；
+    /// 关闭同步或同步失败时返回 null，调用方回退到本机日报。
+    /// </summary>
+    public static IReadOnlyList<UsageSyncSnapshot>? CurrentUsageSyncDevices()
+    {
+        var settings = Settings;
+        var state = UsageSyncState;
+        return settings.HasUsageSync && state is { Enabled: true, Succeeded: true }
+               && state.FolderPath == settings.NormalizedUsageSyncFolder
+            ? state.Devices
+            : null;
+    }
+
+    /// <summary>同步状态、筛选或小组件范围改变后，立即重发包含全部设备的用量快照。</summary>
+    public static void RefreshWidgetSnapshot(bool force = false)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => RefreshWidgetSnapshot(force));
+            return;
+        }
+
+        var snapshot = UsageHistory.CurrentSnapshot;
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow main })
+        {
+            main.RefreshWidgetSnapshot(force);
+            return;
+        }
+
+        PublishUsageWidgetStandalone(snapshot, force, UsageSyncState?.SourceWarning);
+    }
+
     private static int _logUpdateScheduled;
 
     private static async void ScheduleLogUpdate()
@@ -289,13 +332,12 @@ public partial class App : Application
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays,
             force);
+        await RefreshUsageSyncStateAsync(result.Snapshot, recheck: recheckSync, sourceWarning: result.SourceWarning);
         if (!SyncHistorySummary(result.Snapshot, reloadWidget, result.SourceWarning))
         {
             PublishUsageWidgetStandalone(result.Snapshot, reloadWidget, result.SourceWarning);
         }
 
-        await RefreshUsageSyncStateAsync(result.Snapshot, recheck: recheckSync, sourceWarning: result.SourceWarning)
-            .ConfigureAwait(false);
         return result;
     }
 
@@ -333,6 +375,8 @@ public partial class App : Application
         var widget = WidgetSnapshotBuilder.BuildSnapshot(
             snapshot.Rows,
             Settings,
+            CurrentUsageSyncDevices(),
+            LocalDeviceId,
             now,
             lastGood,
             sourceWarning is not null,
@@ -360,12 +404,12 @@ public partial class App : Application
         var result = await UsageHistory.ClearAndRefreshAsync(
             settings.EnabledLiveSources,
             settings.NormalizedHistoryRetentionDays);
+        await RefreshUsageSyncStateAsync(result.Snapshot, sourceWarning: result.SourceWarning);
         if (!SyncHistorySummary(result.Snapshot, true, result.SourceWarning))
         {
             PublishUsageWidgetStandalone(result.Snapshot, true, result.SourceWarning);
         }
 
-        await RefreshUsageSyncStateAsync(result.Snapshot, sourceWarning: result.SourceWarning).ConfigureAwait(false);
         return result;
     }
 
@@ -922,6 +966,7 @@ public partial class App : Application
         }
 
         await RefreshUsageSyncStateAsync().ConfigureAwait(false);
+        RefreshWidgetSnapshot();
         return deleted;
     }
 

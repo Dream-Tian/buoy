@@ -546,7 +546,7 @@ public partial class SettingsWindow : Window
         }
 
         Save(App.Settings with { WidgetRange = key });
-        _mainWindow?.RefreshWidgetRange();
+        App.RefreshWidgetSnapshot(force: true);
     }
 
     private void LaunchAtLoginBox_Click(object? sender, RoutedEventArgs e)
@@ -1030,6 +1030,7 @@ public partial class SettingsWindow : Window
             .ToArray();
         Save(App.Settings with { ModelFilter = models });
         _mainWindow?.ApplyModelFilterAndRender();
+        if (_mainWindow is null) App.RefreshWidgetSnapshot(force: true);
         UpdateFilterSummary();
     }
 
@@ -1304,6 +1305,7 @@ public partial class SettingsWindow : Window
                 await App.RefreshUsageHistoryAsync(reloadWidget: false, recheckSync: recheck);
             else
                 await App.RefreshUsageSyncStateAsync(recheck: recheck);
+            App.RefreshWidgetSnapshot(force: true);
         }
         catch (Exception exception)
         {

@@ -62,7 +62,6 @@ public partial class MainWindow : Window
     private IReadOnlyList<DailyUsageRow> _historyRows = [];
     private string[] _appliedModels = [];
     private DateOnly _trayDay;
-    private WidgetUsageSummary? _widgetSummary;
     private bool _hasHistorySnapshot;
     private TodayUsage? _todayUsage;
     private TodayUsage? _renderedToday;
@@ -630,7 +629,6 @@ public partial class MainWindow : Window
     {
         _appliedModels = App.Settings.SelectedModels.ToArray();
         _historyRows = DailyUsageReports.FilterByModels(_allHistoryRows, _appliedModels);
-        _widgetSummary = null;
     }
 
     private string DescribeHistory()
@@ -1615,6 +1613,9 @@ public partial class MainWindow : Window
     /// </summary>
     public void RefreshWidgetRange() => PublishWidgetSnapshot(force: true);
 
+    /// <summary>同步状态或设置变化后重新发布小组件快照（保留最近一次配额和错误状态）。</summary>
+    public void RefreshWidgetSnapshot(bool force = false) => PublishWidgetSnapshot(force: force);
+
     // 历史窗口、后台回填和设置里的「立即更新」也能改变日报表。
     public void ApplyUpdatedHistory(DailyUsageSnapshot snapshot, bool forceWidgetReload, string? sourceWarning = null)
     {
@@ -1648,11 +1649,15 @@ public partial class MainWindow : Window
         if (!OperatingSystem.IsMacOS()) return;
 
         var now = DateTimeOffset.Now;
-        var range = WidgetSnapshotBuilder.ResolveRange(App.Settings.WidgetRange, DateOnly.FromDateTime(now.DateTime));
-        // 更新配额和用量时共享聚合结果，时间、速率与异常状态仍按本次刷新计算。
-        if (_widgetSummary?.Range != range) _widgetSummary = WidgetSnapshotBuilder.BuildSummary(_historyRows, range);
-        var snapshot = WidgetSnapshotBuilder.BuildSnapshot(_widgetSummary, App.Settings, now,
-            _lastSuccessfulRefreshUtc, _lastRefreshHadError, _widgetChatGpt);
+        var snapshot = WidgetSnapshotBuilder.BuildSnapshot(
+            _allHistoryRows,
+            App.Settings,
+            App.CurrentUsageSyncDevices(),
+            App.LocalDeviceId,
+            now,
+            _lastSuccessfulRefreshUtc,
+            _lastRefreshHadError,
+            _widgetChatGpt);
         MacWidgetSnapshotPublisher.Publish(snapshot, kind, force);
     }
 

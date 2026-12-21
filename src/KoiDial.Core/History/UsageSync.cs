@@ -274,16 +274,44 @@ public static class UsageSyncRows
         DateOnly day,
         IReadOnlyList<DailyUsageRow> localRows,
         string localDeviceId,
+        IReadOnlyList<UsageSyncSnapshot>? devices) =>
+        ForRange(day, day, localRows, localDeviceId, devices);
+
+    /// <summary>
+    /// 多天合并：本机始终取最新的本地日报，其他设备只补充共享快照里的记录。
+    /// 托盘用量面板和系统小组件与「现在」页共用同一份合并规则，不会把本机重复加一次。
+    /// </summary>
+    public static IReadOnlyList<DailyUsageRow> ForRange(
+        DateOnly from,
+        DateOnly to,
+        IReadOnlyList<DailyUsageRow> localRows,
+        string localDeviceId,
         IReadOnlyList<UsageSyncSnapshot>? devices)
     {
-        var key = DailyUsageTime.FormatDay(day);
-        var rows = localRows.Where(row => row.Day == key).ToList();
+        if (to < from) return Array.Empty<DailyUsageRow>();
+        var rows = RowsInRange(localRows, from, to);
         if (devices is null) return rows;
         foreach (var device in devices)
         {
             if (string.Equals(device.DeviceId, localDeviceId, StringComparison.OrdinalIgnoreCase)) continue;
-            rows.AddRange(device.Rows.Where(row => row.Day == key));
+            rows.AddRange(RowsInRange(device.Rows, from, to));
         }
+
+        return rows;
+    }
+
+    private static List<DailyUsageRow> RowsInRange(
+        IReadOnlyList<DailyUsageRow> source, DateOnly from, DateOnly to)
+    {
+        var rows = new List<DailyUsageRow>();
+        foreach (var row in source)
+        {
+            if (DailyUsageTime.TryParseDay(row.Day, out var day) && day >= from && day <= to)
+            {
+                rows.Add(row);
+            }
+        }
+
         return rows;
     }
 

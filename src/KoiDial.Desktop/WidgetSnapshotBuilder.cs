@@ -5,16 +5,9 @@ namespace KoiDial;
 
 internal readonly record struct WidgetRange(DateOnly Start, DateOnly End, string Label);
 
-internal sealed record WidgetUsageSummary(
-    WidgetRange Range,
-    DailyUsageTotals Totals,
-    WidgetModelUsage[] TopModels,
-    double[]? TrendTokens,
-    bool HasAnyRows);
-
 /// <summary>
-/// 小组件快照的统一计算入口。主窗口和轻量模式下没有主窗口时的托盘刷新共用这套口径，
-/// 避免一边算筛选后的行、另一边算全量，或轻量模式干脆不更新小组件。
+/// 小组件快照的统一计算入口。主窗口和轻量模式下没有主窗口时的托盘刷新共用这套口径：
+/// 把本机日报与同步文件夹里其他设备的日报相加，再应用模型筛选并按小组件范围汇总。
 /// </summary>
 internal static class WidgetSnapshotBuilder
 {
@@ -31,8 +24,23 @@ internal static class WidgetSnapshotBuilder
         };
     }
 
-    public static WidgetUsageSummary BuildSummary(IReadOnlyList<DailyUsageRow> rows, WidgetRange range)
+    public static WidgetUsageSnapshot BuildSnapshot(
+        IReadOnlyList<DailyUsageRow> localRows,
+        CrossAppSettings settings,
+        IReadOnlyList<UsageSyncSnapshot>? syncDevices,
+        string localDeviceId,
+        DateTimeOffset now,
+        DateTimeOffset? lastSuccessfulRefreshUtc,
+        bool hasError,
+        WidgetChatGptQuotaSnapshot? chatGptQuota)
     {
+        var range = ResolveRange(settings.WidgetRange, DateOnly.FromDateTime(now.DateTime));
+        var merged = UsageSyncRows.ForRange(
+            range.Start, range.End, localRows, localDeviceId, syncDevices);
+        // 先合并全部设备再筛选；否则其他设备的行会绕过模型筛选。
+        var rows = settings.HasModelFilter
+            ? DailyUsageReports.FilterByModels(merged, settings.SelectedModels)
+            : merged;
         var report = DailyUsageReports.Build(rows, range.Start, range.End);
         var totals = report.Totals;
         var topModels = DailyUsageReports.ModelsFor(rows, range.Start, range.End)
@@ -49,19 +57,13 @@ internal static class WidgetSnapshotBuilder
         var trend = report.Days.Count > 1
             ? report.Days.Select(day => (double)day.Totals.TotalTokens).ToArray()
             : null;
-        return new WidgetUsageSummary(range, totals, topModels, trend, rows.Count > 0);
-    }
-
-    public static WidgetUsageSnapshot BuildSnapshot(
-        WidgetUsageSummary summary,
-        CrossAppSettings settings,
-        DateTimeOffset now,
-        DateTimeOffset? lastSuccessfulRefreshUtc,
-        bool hasError,
-        WidgetChatGptQuotaSnapshot? chatGptQuota)
-    {
-        var range = summary.Range;
-        var totals = summary.Totals;
+        var allRows = syncDevices is null
+            ? localRows
+            : UsageSyncRows.ForRange(new DateOnly(2000, 1, 1), DateOnly.MaxValue,
+                localRows, localDeviceId, syncDevices);
+        var hasAnyRows = (settings.HasModelFilter
+            ? DailyUsageReports.FilterByModels(allRows, settings.SelectedModels)
+            : allRows).Count > 0;
         var elapsedMinutes = Math.Max(1d,
             (now - new DateTimeOffset(range.Start.ToDateTime(TimeOnly.MinValue))).TotalMinutes);
         return new WidgetUsageSnapshot(
@@ -70,31 +72,16 @@ internal static class WidgetSnapshotBuilder
             totals.Requests / elapsedMinutes,
             totals.TotalTokens / elapsedMinutes,
             lastSuccessfulRefreshUtc?.ToUnixTimeSeconds() ?? 0,
-            settings.HasEnabledLiveSource || summary.HasAnyRows,
+            settings.HasEnabledLiveSource || hasAnyRows,
             hasError,
-            summary.TopModels,
+            topModels,
             totals.CostMicroUsd / 1_000_000d,
             range.Label,
             chatGptQuota,
-            summary.TrendTokens,
+            trend,
             totals.InputTokens,
             totals.OutputTokens,
             totals.UnpricedRequests,
             settings.HasModelFilter);
-    }
-
-    /// <summary>没有主窗口时（例如轻量模式）直接从日报表发布，筛选、范围和 Top 模型口径和主窗口一致。</summary>
-    public static WidgetUsageSnapshot BuildSnapshot(
-        IReadOnlyList<DailyUsageRow> allRows,
-        CrossAppSettings settings,
-        DateTimeOffset now,
-        DateTimeOffset? lastSuccessfulRefreshUtc,
-        bool hasError,
-        WidgetChatGptQuotaSnapshot? chatGptQuota)
-    {
-        var rows = DailyUsageReports.FilterByModels(allRows, settings.SelectedModels);
-        var range = ResolveRange(settings.WidgetRange, DateOnly.FromDateTime(now.DateTime));
-        return BuildSnapshot(BuildSummary(rows, range), settings, now, lastSuccessfulRefreshUtc, hasError,
-            chatGptQuota);
     }
 }

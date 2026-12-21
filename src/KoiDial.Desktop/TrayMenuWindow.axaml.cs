@@ -33,6 +33,7 @@ public partial class TrayMenuWindow : Window
     private DailyUsageReport? _report;
     private IReadOnlyList<TrendBucket>? _hourly;
     private DateOnly _hourlyDay;
+    private bool _hourlyAllDevices;
     private int _loadVersion;
     private bool _hourlyLoading;
     private bool _syncingSwitch;
@@ -270,6 +271,7 @@ public partial class TrayMenuWindow : Window
         {
             _hourly = null;
             _hourlyDay = default;
+            _hourlyAllDevices = false;
         }
 
         Render();
@@ -313,15 +315,28 @@ public partial class TrayMenuWindow : Window
     /// </summary>
     private async Task LoadHourlyAsync(int version, DailyUsageSnapshot snapshot)
     {
-        if (_hourly is not null && _hourlyDay == DateOnly.FromDateTime(DateTime.Now))
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (HasRemoteTodayUsage(App.CurrentUsageSyncDevices(), today))
+        {
+            // 同步快照只有每日汇总，没有其他设备的逐小时时间。多设备时用一根「今天」柱
+            // 展示全部设备合计，而不是把本机的小时曲线误当成总共的走势。
+            _hourlyLoading = false;
+            _hourlyAllDevices = true;
+            _hourlyDay = today;
+            _hourly = BuildTodayTotalBucket(snapshot.Rows, today, "当天合计（全部设备）");
+            UpdateChart();
+            return;
+        }
+
+        if (_hourly is not null && _hourlyDay == today && !_hourlyAllDevices)
         {
             UpdateChart();
             return;
         }
 
+        _hourlyAllDevices = false;
         _hourlyLoading = true;
         UpdateChart();
-        var today = DateOnly.FromDateTime(DateTime.Now);
         try
         {
             var start = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue));
@@ -340,10 +355,7 @@ public partial class TrayMenuWindow : Window
             {
                 // 只有日报而没有逐条索引时，不伪造逐小时数据：退回一根「今天」的柱子，
                 // 数值仍与摘要一致。
-                var totals = BuildReport(snapshot.Rows, today).Totals;
-                buckets = totals.Requests > 0
-                    ? new[] { new TrendBucket("今天", "当天合计", totals.Requests, totals.TotalTokens, totals.CostMicroUsd) }
-                    : Array.Empty<TrendBucket>();
+                buckets = BuildTodayTotalBucket(snapshot.Rows, today, "当天合计");
             }
 
             _hourly = buckets;
@@ -354,10 +366,7 @@ public partial class TrayMenuWindow : Window
             Trace.WriteLine($"KoiDial tray hourly trend failed: {exception.GetType().Name}: {exception.Message}");
             if (!IsStale(version))
             {
-                var totals = BuildReport(snapshot.Rows, today).Totals;
-                _hourly = totals.Requests > 0
-                    ? new[] { new TrendBucket("今天", "当天合计", totals.Requests, totals.TotalTokens, totals.CostMicroUsd) }
-                    : Array.Empty<TrendBucket>();
+                _hourly = BuildTodayTotalBucket(snapshot.Rows, today, "当天合计");
                 _hourlyDay = today;
             }
         }
@@ -369,6 +378,29 @@ public partial class TrayMenuWindow : Window
                 UpdateChart();
             }
         }
+    }
+
+    private IReadOnlyList<TrendBucket> BuildTodayTotalBucket(
+        IReadOnlyList<DailyUsageRow> rows, DateOnly today, string tooltipLabel)
+    {
+        var totals = BuildReport(rows, today).Totals;
+        return totals.Requests > 0
+            ? new[] { new TrendBucket("今天", tooltipLabel, totals.Requests, totals.TotalTokens, totals.CostMicroUsd) }
+            : Array.Empty<TrendBucket>();
+    }
+
+    private static bool HasRemoteTodayUsage(
+        IReadOnlyList<UsageSyncSnapshot>? devices, DateOnly today)
+    {
+        if (devices is null)
+        {
+            return false;
+        }
+
+        var key = DailyUsageTime.FormatDay(today);
+        return devices.Any(device =>
+            !string.Equals(device.DeviceId, App.LocalDeviceId, StringComparison.OrdinalIgnoreCase)
+            && device.Rows.Any(row => row.Day == key && row.Requests > 0));
     }
 
     private static IReadOnlyList<TrendBucket> BuildHourlyBuckets(
@@ -500,12 +532,13 @@ public partial class TrayMenuWindow : Window
 
     private DailyUsageReport BuildReport(IReadOnlyList<DailyUsageRow> rows, DateOnly today)
     {
-        if (App.Settings.HasModelFilter)
-        {
-            rows = DailyUsageReports.FilterByModels(rows, App.Settings.SelectedModels);
-        }
-
         var range = DailyUsageRanges.Resolve(_rangeKey, today);
+        var merged = UsageSyncRows.ForRange(
+            range.Start, range.End, rows, App.LocalDeviceId, App.CurrentUsageSyncDevices());
+        // 模型筛选在设备合并之后应用，其他设备的行也要遵守同一个筛选条件。
+        rows = App.Settings.HasModelFilter
+            ? DailyUsageReports.FilterByModels(merged, App.Settings.SelectedModels)
+            : merged;
         if (_rangeKey == "all")
         {
             var first = rows
@@ -632,7 +665,7 @@ public partial class TrayMenuWindow : Window
         if (_snapshot is not null)
         {
             Render();
-            if (key == "today" && (_hourly is null || _hourlyDay != DateOnly.FromDateTime(DateTime.Now)))
+            if (key == "today")
             {
                 _ = LoadHourlyAsync(_loadVersion, _snapshot);
             }
