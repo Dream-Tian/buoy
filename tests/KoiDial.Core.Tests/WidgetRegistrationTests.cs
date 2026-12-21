@@ -14,7 +14,7 @@ public sealed class WidgetRegistrationTests
         try
         {
         var ghost = "/Volumes/OldKoiDial/KoiDial.app";
-        var build = "/Users/tian/Desktop/token/buoy/artifacts/KoiDial.app";
+        var build = "/Users/example/Desktop/token/buoy/artifacts/KoiDial.app";
         var otherInstall = Path.Combine(home, "Applications", "KoiDial.app");
         var otherInstallEx = Path.Combine(otherInstall, "Contents", "PlugIns", "KoiDialWidget.appex");
         Directory.CreateDirectory(otherInstallEx);
@@ -37,7 +37,7 @@ public sealed class WidgetRegistrationTests
             "identifier:                 app.buoy.desktop.widget",
             "path:                       /Applications/Unrelated.app (0x4f23)",
             "identifier:                 com.example.unrelated",
-            "path:                       /Users/tian/Desktop/token/buoy/artifacts/KoiDial.app (0x4f24)"
+            "path:                       /Users/example/Desktop/token/buoy/artifacts/KoiDial.app (0x4f24)"
         });
         var stale = MacWidgetRegistration.FindStaleRegistrations(dump, App, AppEx, home);
 
@@ -62,10 +62,10 @@ public sealed class WidgetRegistrationTests
     [Fact]
     public void Only_an_app_inside_an_Applications_folder_is_installed()
     {
-        Assert.True(MacWidgetRegistration.IsInstalledBundle("/Applications/KoiDial.app", "/Users/tian"));
-        Assert.True(MacWidgetRegistration.IsInstalledBundle("/Users/tian/Applications/KoiDial.app", "/Users/tian"));
-        Assert.False(MacWidgetRegistration.IsInstalledBundle("/Users/tian/Desktop/token/buoy/artifacts/KoiDial.app", "/Users/tian"));
-        Assert.False(MacWidgetRegistration.IsInstalledBundle("/Volumes/KoiDial/KoiDial.app", "/Users/tian"));
+        Assert.True(MacWidgetRegistration.IsInstalledBundle("/Applications/KoiDial.app", "/Users/example"));
+        Assert.True(MacWidgetRegistration.IsInstalledBundle("/Users/example/Applications/KoiDial.app", "/Users/example"));
+        Assert.False(MacWidgetRegistration.IsInstalledBundle("/Users/example/Desktop/token/buoy/artifacts/KoiDial.app", "/Users/example"));
+        Assert.False(MacWidgetRegistration.IsInstalledBundle("/Volumes/KoiDial/KoiDial.app", "/Users/example"));
     }
 
     [Fact]
@@ -78,11 +78,11 @@ public sealed class WidgetRegistrationTests
             "path:                       /Applications/Other.app (0x2a)",
             "identifier:                 com.example.other",
             "    identifier:             app.buoy.desktop",
-            "path:                       /Users/tian/artifacts/KoiDial.app (0x2b)",
+            "path:                       /Users/example/artifacts/KoiDial.app (0x2b)",
             "identifier:                 app.buoy.desktop.widget"
         });
-        var stale = MacWidgetRegistration.FindStaleRegistrations(dump, App, AppEx, "/Users/tian");
+        var stale = MacWidgetRegistration.FindStaleRegistrations(dump, App, AppEx, "/Users/example");
         Assert.Single(stale);
-        Assert.Equal(Path.GetFullPath("/Users/tian/artifacts/KoiDial.app"), stale[0]);
+        Assert.Equal(Path.GetFullPath("/Users/example/artifacts/KoiDial.app"), stale[0]);
     }
 }

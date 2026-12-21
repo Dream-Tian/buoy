@@ -33,10 +33,10 @@ public sealed class OutboundNetworkTests
 
     [Theory]
     [InlineData("", "")]
-    [InlineData("https://s8kx24.fast1.fly", "https://s8kx24.fast1.fly")]
-    [InlineData("https://s8kx24.fast1.fly/", "https://s8kx24.fast1.fly")]
-    [InlineData("https://s8kx24.fast1.fly/backend-api/codex", "https://s8kx24.fast1.fly")]
-    [InlineData("s8kx24.fast1.fly", "https://s8kx24.fast1.fly")]
+    [InlineData("https://chatgpt.com", "https://chatgpt.com")]
+    [InlineData("https://chatgpt.com/", "https://chatgpt.com")]
+    [InlineData("https://chatgpt.com/backend-api/codex", "https://chatgpt.com")]
+    [InlineData("chatgpt.com", "https://chatgpt.com")]
     public void ChatGpt_base_url_keeps_only_the_origin(string input, string expected)
     {
         Assert.True(OutboundNetwork.TryNormalizeChatGptBaseUrl(input, out var value, out var error), error);
@@ -44,7 +44,7 @@ public sealed class OutboundNetworkTests
     }
 
     [Theory]
-    [InlineData("ftp://s8kx24.fast1.fly")]
+    [InlineData("ftp://chatgpt.com")]
     [InlineData("http://example.invalid")]
     [InlineData("https://example.invalid:0")]
     [InlineData("https://name:password@example.invalid")]
@@ -73,8 +73,8 @@ public sealed class OutboundNetworkTests
     {
         Assert.Equal("https://chatgpt.com/backend-api/wham/usage", OutboundNetwork.BuildUsageUrl(null));
         Assert.Equal("https://chatgpt.com/backend-api/wham/usage", OutboundNetwork.BuildUsageUrl("  "));
-        Assert.Equal("https://s8kx24.fast1.fly/backend-api/wham/usage",
-            OutboundNetwork.BuildUsageUrl("https://s8kx24.fast1.fly/"));
+        Assert.Equal("https://example.invalid/backend-api/wham/usage",
+            OutboundNetwork.BuildUsageUrl("https://example.invalid/"));
     }
 
     [Fact]
@@ -103,13 +103,13 @@ public sealed class OutboundNetworkTests
         {
             LocalProxyEnabled = true,
             LocalProxyAddress = " 127.0.0.1:7890 ",
-            ChatGptBaseUrl = " https://s8kx24.fast1.fly "
+            ChatGptBaseUrl = " https://chatgpt.com "
         });
         var saved = store.Load();
         Assert.True(saved.LocalProxyEnabled);
         Assert.Equal("127.0.0.1:7890", saved.LocalProxyAddress);
         Assert.Equal("127.0.0.1:7890", saved.EffectiveProxyAddress);
-        Assert.Equal("https://s8kx24.fast1.fly", saved.ChatGptBaseUrl);
+        Assert.Equal("https://chatgpt.com", saved.ChatGptBaseUrl);
 
         Assert.Empty(saved.ApprovedChatGptOrigin);
         store.Save(saved with
@@ -117,7 +117,7 @@ public sealed class OutboundNetworkTests
             LocalProxyEnabled = false, ChatGptQuotaEnabled = false, ApprovedChatGptOrigin = saved.ChatGptBaseUrl
         });
         Assert.Equal(string.Empty, store.Load().EffectiveProxyAddress);
-        Assert.Equal("https://s8kx24.fast1.fly", store.Load().ChatGptBaseUrl);
+        Assert.Equal("https://chatgpt.com", store.Load().ChatGptBaseUrl);
         Assert.Equal(saved.ChatGptBaseUrl, store.Load().ApprovedChatGptOrigin);
         Assert.False(store.Load().ChatGptQuotaEnabled);
     }
