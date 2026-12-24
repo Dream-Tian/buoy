@@ -2,7 +2,7 @@
 
 价格表来自 Agent Speed 的 `spec/assets/prices-schema-2.json`，本地副本为 `Pricing/prices.json`
 （schema 2、version 15、updated 2026-12-11，MIT；2026-12-17 本地补充到
-version 16，2026-12-21 补充到 version 17、updated 2026-12-21），
+version 16，2026-12-21 补充到 version 17，2026-12-24 补充到 version 18、updated 2026-12-24），
 解析口径参考其 `METRICS.md` §9 / `ModelResolver.cs`。本目录随 Core 编译成嵌入资源
 `KoiDial.Pricing.prices.json`，不联网、不写用户目录。
 
@@ -20,7 +20,7 @@ version 16，2026-12-21 补充到 version 17、updated 2026-12-21），
   CNY 折算值记在 note；CSV 与官方现价有出入的 GLM-5.3 Flash、Mistral Large 4
   保留表内现有官方价（详见更新记录）。
 
-当前表：207 → **215 个模型**，自带解析用例 143 → **152 条**；`PriceTable.Tests`
+当时表：207 → **215 个模型**，自带解析用例 143 → **153 条**；`PriceTable.Tests`
 会逐条验证。新增模型的费用另由 `PricingTests` 手算断言覆盖。
 
 ## 2026-12-21 补充（v17）
@@ -28,8 +28,16 @@ version 16，2026-12-21 补充到 version 17、updated 2026-12-21），
 按用户提供的价格给 `codex-auto-review` 增加短 / 长上下文两档价（USD / 百万 tokens：
 输入 0.20 / 0.40，输出 1.20 / 1.80，缓存读 0.02 / 0.04，缓存写 0.25 / 0.50），
 长上下文档为输入超过 272,000 tokens 的整条响应，并移除了原来的 `unknown` 规则。
-当前表为 **216 个模型**、152 条解析用例；手算断言见 `PricingTests`，
+该版本为 **216 个模型**、153 条解析用例；手算断言见 `PricingTests`，
 详细记录见 [更新说明](../../../docs/pricing-2026-12-21-update.md)。
+
+## 2026-12-24 补充（v18）
+
+按用户提供的价格新增 `kimi-k3.2-flash`（Kimi Code 别名 `k3.2-flash`）。全上下文统一价，
+USD / 百万 tokens：输入 0.30、输出 1.20、缓存命中输入 0.006（输入价的 2%）、
+5 分钟缓存写入 0.30、1 小时缓存写入 0.60（对应 ¥2 / ¥8 / ¥0.04 / ¥2 / ¥4）。
+当前表为 **217 个模型**、155 条解析用例；手算断言见 `PricingTests`，
+详细记录见 [更新说明](../../../docs/pricing-2026-12-24-update.md)。
 
 ## 公共 API：`ModelPriceBook.Default`
 
@@ -99,8 +107,8 @@ rewrite → `-fast` / `-ultrafast` → 日期后缀 → modifier 后缀 → dot-
 
 ## 测试
 
-`tests/KoiDial.Core.Tests/PricingTests.cs`：内置表加载、152 条 resolver 用例、`ModelPriceBook` 手算
+`tests/KoiDial.Core.Tests/PricingTests.cs`：内置表加载、155 条 resolver 用例、`ModelPriceBook` 手算
 gpt-6.2-sol（200k 基础档 $0.22 / 300k 跨 272k tier $0.885）、272k 边界、gpt-6.2-astra $0.232、
 free=0 / unknown=null、大小写/route/-fast/-ultrafast/alias、缺省 cachedInput/cacheWrite、100M clamp、
 off-peak、`LiveResponse` 重载、v16 新增模型与 1214 别名，以及 v17 的 `codex-auto-review`
-短 / 长上下文价格。
+短 / 长上下文价格，以及 v18 的 `kimi-k3.2-flash` 五类价格和两种缓存写入 TTL。

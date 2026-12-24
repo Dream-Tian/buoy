@@ -6,8 +6,8 @@ namespace KoiDial.Pricing;
 
 /// <summary>
 /// KoiDial 的 API 等价价格表：基于 Agent Speed（MIT）的 prices-schema-2.json（v15），
-/// 并经 2026-12-17 的本地补充、别名修正与 2026-12-21 的 Codex Auto Review 定价；
-/// schema 2、version 17、updated 2026-12-21。
+/// 并经 2026-12-17 的本地补充、别名修正、2026-12-21 的 Codex Auto Review 定价与
+/// 2026-12-24 的 Kimi K3.2 Flash 定价；schema 2、version 18、updated 2026-12-24。
 /// 口径见其 METRICS 9。
 /// 价格用整数 micro-USD / 百万 token 保存，避免浮点误差。
 /// </summary>
@@ -39,7 +39,7 @@ public sealed class PriceTable
         Resolver = new ModelResolver(normalize, models, unknown);
     }
 
-    /// <summary>随程序内置的价格表（schema 2、version 17、updated 2026-12-21）。</summary>
+    /// <summary>随程序内置的价格表（schema 2、version 18、updated 2026-12-24）。</summary>
     public static PriceTable Bundled => BundledLazy.Value;
 
     public int Schema { get; }

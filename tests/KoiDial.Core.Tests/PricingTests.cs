@@ -10,9 +10,9 @@ public sealed class PricingTests
     {
         var table = PriceTable.Bundled;
         Assert.Equal(2, table.Schema);
-        Assert.Equal(17, table.Version);
-        Assert.Equal("2026-12-21", table.Updated);
-        Assert.Equal(216, table.Models.Count);
+        Assert.Equal(18, table.Version);
+        Assert.Equal("2026-12-24", table.Updated);
+        Assert.Equal(217, table.Models.Count);
         Assert.True(table.Models.Count > 200);
         Assert.True(table.Tests.Count > 100);
     }
@@ -132,6 +132,31 @@ public sealed class PricingTests
             new PriceTokenCounts(272_001));
         Assert.Equal(54_400, boundary);
         Assert.Equal(108_800, overBoundary);
+    }
+
+    [Fact]
+    public void Kimi_k3_2_flash_uses_flat_prices_and_both_cache_write_ttls()
+    {
+        var table = PriceTable.Bundled;
+        var model = table.Entry("kimi-k3.2-flash", "moonshot");
+        Assert.NotNull(model);
+        Assert.Equal("Kimi K3.2 Flash", model.Name);
+        Assert.Equal("kimi-k3.2-flash", ModelPriceBook.Default.ResolveModelId("k3.2-flash"));
+
+        var prices = model.Pricing!.Base.Prices;
+        Assert.Equal(300_000, prices.Input);          // $0.30 / M
+        Assert.Equal(6_000, prices.CachedInput);      // $0.006 / M，输入价的 2%
+        Assert.Equal(300_000, prices.CacheWrite);     // 5 分钟缓存写：$0.30 / M
+        Assert.Equal(600_000, prices.CacheWrite1h);   // 1 小时缓存写：$0.60 / M
+        Assert.Equal(1_200_000, prices.Output);       // $1.20 / M
+        Assert.Empty(model.Pricing.Base.Tiers);
+
+        // 五类混用：700k 未缓存输入 + 200k 缓存读 + 60k 5 分钟缓存写 + 40k 1 小时缓存写 + 100k 输出。
+        // 700,000×$0.30 + 200,000×$0.006 + 60,000×$0.30 + 40,000×$0.60 + 100,000×$1.20 = $0.3732。
+        var cost = table.CostMicroUsd("kimi-k3.2-flash", "moonshot",
+            new PriceTokenCounts(1_000_000, CachedInput: 200_000, CacheWriteInput: 100_000,
+                CacheWrite1hInput: 40_000, Output: 100_000));
+        Assert.Equal(373_200, cost);
     }
 
     [Fact]

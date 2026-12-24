@@ -1,8 +1,8 @@
 {
-  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py --write-legacy, then python3 spec/tools/prices.py. Apps sync this file from main daily; builds before schema 2 sync prices.json, generated from it (spec/NETWORK.md 3). KoiDial local supplement (version 17, 2026-12-21): add codex-auto-review short/long context prices; see docs/pricing-2026-12-21-update.md.",
+  "_comment": "API list prices for API-equivalent costs (METRICS 9). USD per million tokens. Edit by hand: raise version by one, set updated and each changed entry's checked date, add tests for new id forms, run python3 spec/tools/prices.py --write-legacy, then python3 spec/tools/prices.py. Apps sync this file from main daily; builds before schema 2 sync prices.json, generated from it (spec/NETWORK.md 3). KoiDial local supplement (version 18, 2026-12-24): add kimi-k3.2-flash prices; see docs/pricing-2026-12-24-update.md.",
   "schema": 2,
-  "version": 17,
-  "updated": "2026-12-21",
+  "version": 18,
+  "updated": "2026-12-24",
   "currency": "USD",
   "unit": "perMillionTokens",
   "providers": {
@@ -3597,6 +3597,25 @@
       "checked": "2026-10-22"
     },
     {
+      "id": "kimi-k3.2-flash",
+      "provider": "moonshot",
+      "name": "Kimi K3.2 Flash",
+      "status": "current",
+      "prices": {
+        "input": 0.30,
+        "cachedInput": 0.006,
+        "cacheWrite": 0.30,
+        "cacheWrite1h": 0.60,
+        "output": 1.20
+      },
+      "aliases": [
+        "k3.2-flash"
+      ],
+      "source": "https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart",
+      "checked": "2026-12-24",
+      "note": "用户 2026-12-24 提供：全上下文统一价，input/cachedInput/cacheWrite(5m)/cacheWrite1h/output = $0.30/$0.006/$0.30/$0.60/$1.20（USD per million tokens；对应 ¥2/¥0.04/¥2/¥4/¥8）。缓存命中为输入价的 2%。Kimi Code calls it k3.2-flash (https://www.kimi.com/code/docs/en/kimi-code/models.html)."
+    },
+    {
       "id": "kimi-k3.1-pro",
       "provider": "moonshot",
       "name": "Kimi K3.1 Pro",
@@ -5637,6 +5656,14 @@
     {
       "model": "minimax-m4",
       "expect": "minimax-m4"
+    },
+    {
+      "model": "kimi-k3.2-flash",
+      "expect": "kimi-k3.2-flash"
+    },
+    {
+      "model": "k3.2-flash",
+      "expect": "kimi-k3.2-flash"
     }
   ]
 }

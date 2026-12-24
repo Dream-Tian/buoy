@@ -1,5 +1,5 @@
 #ifndef AppVersion
-#define AppVersion "1.11.2"
+#define AppVersion "1.11.3"
 #endif
 
 #ifndef AppBuildDir

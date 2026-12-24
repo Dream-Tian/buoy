@@ -68,12 +68,13 @@ API 等价金额和上限估算。参考仓库的完整算法在
 - 目前没有单日按来源或模型切换的独立明细页，也没有网络流量统计和自定义日期。
 - 价格表来自 Agent Speed 的 MIT 数据（schema 2、基于 v15），2026-12-17 用
   [model-api-prices-2026-12-17.csv](pricing/model-api-prices-2026-12-17.csv) 本地补充到 v16，
-  2026-12-21 又为 `codex-auto-review` 补上短 / 长上下文两档价，达到
-  **v17（216 个模型，152 条自带解析用例全部通过）**。支持 tiers / periods / offPeak /
+  2026-12-21 又为 `codex-auto-review` 补上短 / 长上下文两档价；2026-12-24 为
+  `kimi-k3.2-flash` 补上全上下文统一价，达到
+  **v18（217 个模型，155 条自带解析用例全部通过）**。支持 tiers / periods / offPeak /
   fast / ultrafast / free / unknown。`LiveResponse` 没有 provider、`fast` 与
   1h cache-write 字段，所以 `CostMicroUsd(LiveResponse)` 使用 provider=null、
-  fast=false、1h=0。增补细节见 [价格表更新记录](pricing-2026-12-17-update.md) 和
-  [2026-12-21 补充](pricing-2026-12-21-update.md)。
+  fast=false、1h=0。增补细节见 [价格表更新记录](pricing-2026-12-17-update.md)、
+  [2026-12-21 补充](pricing-2026-12-21-update.md) 和 [2026-12-24 补充](pricing-2026-12-24-update.md)。
 - 2026-12-14 的 DSH 模型 `deepseek-v4.1-flash-1214` 在 v16 中已加入 `deepseek-flash`
   的别名（同一档价格），不再按「未定价」处理；此前它不是别名，这也是当时费用卡片
   里大量请求显示未定价的原因。
@@ -161,7 +162,7 @@ OpenCode 与 ZCode 的 SQLite 来源按数据库快照（含 WAL 签名）在变
   账号时旧账号的历史响应不能拆分（日志没有逐响应账号标识）；不同账号设备、旧版快照或
   同步不可用时会回退到明示的“仅本机”估算。远端配额快照超过 24 小时未更新时会保留其
   历史窗口数据，并在备注提示最近花费可能未计入。没有 Claude 的美元估算。
-- 价格表基础是 2026-12-11 的 v15，2026-12-17 本地增补为 v16，2026-12-21 为 v17；后续新模型要继续同步。
+- 价格表基础是 2026-12-11 的 v15，2026-12-17 本地增补为 v16，2026-12-21 为 v17，2026-12-24 为 v18；后续新模型要继续同步。
   价目表本身仍是内置静态表，没有自动同步。
 
 ## 4. 截图

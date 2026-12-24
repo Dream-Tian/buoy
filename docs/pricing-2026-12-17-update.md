@@ -4,7 +4,7 @@
 （sha256 `dd55d6be88fae150e57c3661db5dab5bb348a09a70ea675ca54d13679dbbf711`）。
 
 内嵌价目表从 Agent Speed v15（2026-12-11，207 个模型，143 条解析用例）更新到
-**schema 2 / version 16 / updated 2026-12-17**：215 个模型，152 条解析用例。
+**schema 2 / version 16 / updated 2026-12-17**：215 个模型，153 条解析用例。
 所有数字仍按“美元 / 百万 token”的原表口径记录；没有把 CNY 列直接当作 USD。
 
 ## 新增模型
@@ -55,4 +55,4 @@ dotnet test tests/KoiDial.Core.Tests/KoiDial.Core.Tests.csproj --no-restore -p:N
 ```
 
 `PricingTests` 新增了对 8 个新模型、`deepseek-v4.1-flash-1214` 别名和
-DeepSeek 峰/谷时段价格的断言；内置的 152 条价格表解析用例逐条通过。
+DeepSeek 峰/谷时段价格的断言；内置的 153 条价格表解析用例逐条通过。

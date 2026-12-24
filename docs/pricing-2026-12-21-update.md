@@ -2,7 +2,7 @@
 
 用户提供了 `codex-auto-review` 的价格。内嵌价目表从
 **schema 2 / version 16 / updated 2026-12-17** 更新到
-**schema 2 / version 17 / updated 2026-12-21**：216 个模型，152 条解析用例不变。
+**schema 2 / version 17 / updated 2026-12-21**：216 个模型，153 条解析用例不变。
 
 ## `codex-auto-review`
 
