@@ -146,7 +146,7 @@ if [ "$skip_checks" = 0 ]; then
     elif [ -x "$HOME/.dotnet/dotnet" ]; then
       dotnet_bin="$HOME/.dotnet/dotnet"
     else
-      fail "dotnet not found; install .NET 8 or set DOTNET=/path/to/dotnet"
+      fail "dotnet not found; install .NET 10 or set DOTNET=/path/to/dotnet"
     fi
   fi
   echo "==> Core tests"

@@ -99,7 +99,7 @@ ZCode 从本机 SQLite 的 `model_usage` 读取用量，输入已包含缓存，
 | --- | --- |
 | macOS | 12 或更高，发布包适用于 Apple 芯片，系统小组件需要 14 或更高 |
 | Windows | 10 / 11，x64 |
-| 从源码构建 | .NET 8 SDK |
+| 从源码构建 | .NET 10 SDK |
 
 ## 安装
 
@@ -220,7 +220,7 @@ CODESIGN_IDENTITY="Apple Development: 你的邮箱 (TEAMID)" scripts/package-mac
 
 ## 从源码运行
 
-需要 .NET 8 SDK。
+需要 .NET 10 SDK。
 
 ```sh
 dotnet run --project src/KoiDial.Desktop/KoiDial.Desktop.csproj
@@ -242,7 +242,7 @@ Windows：
 scripts\package-windows.ps1
 ```
 
-需要 Windows 上已安装 .NET 8 SDK、[Inno Setup 6](https://jrsoftware.org/isinfo.php) 和 Python 3（用于生成清单）。脚本产出
+需要 Windows 上已安装 .NET 10 SDK、[Inno Setup 6](https://jrsoftware.org/isinfo.php) 和 Python 3（用于生成清单）。脚本产出
 `artifacts/KoiDial-Setup-<version>.exe`；默认按用户安装到 `%LOCALAPPDATA%\Programs\KoiDial`，不需要管理员权限。
 
 macOS（在 macOS 上执行）：

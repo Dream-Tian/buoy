@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-dll = Path("tests/SyncDesktop/bin/Release/net8.0/SyncDesktop.dll").resolve()
+dll = Path("tests/SyncDesktop/bin/Release/net10.0/SyncDesktop.dll").resolve()
 dotnet = Path(shutil.which("dotnet")).resolve()
 with tempfile.TemporaryDirectory(prefix="koidial-sync-ui-") as temp:
     home = Path(temp).resolve()

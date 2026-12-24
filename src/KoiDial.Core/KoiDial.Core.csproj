@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- ZstdSharp 的帧边界查询只有指针入口（ZSTD_findFrameCompressedSize）。 -->
@@ -12,7 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="KoiDial.Core.Tests" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <!-- DSH 会话文件是逐帧追加的 zstd 流；Codex 归档是 .jsonl.zst。 -->
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
   </ItemGroup>
