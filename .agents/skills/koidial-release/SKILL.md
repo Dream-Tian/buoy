@@ -35,3 +35,24 @@ and the tag, and prints the GitHub Actions run link.
 6. Use `--dry-run` to preview without changing files. Use `--skip-checks` only
    when the user explicitly asks to skip verification; use `--no-push` only
    for a local trial. Do not commit, push or tag unless the user asked.
+
+## Local sandbox environment
+
+In this macOS workspace the default dotnet telemetry / NuGet paths under
+`$HOME` are not writable, and `dotnet` is not on PATH. Export these before
+running the script:
+
+```sh
+AVALONIA_TELEMETRY_OPTOUT=1 \
+DOTNET_ROOT="$HOME/.dotnet" \
+DOTNET_CLI_HOME="$PWD/.dotnet-home" \
+NUGET_PACKAGES="$PWD/.nuget/packages" \
+NUGET_HTTP_CACHE_PATH="$PWD/.nuget/http-cache" \
+scripts/release.sh ...
+```
+
+Without `AVALONIA_TELEMETRY_OPTOUT=1`, the desktop Release build fails with
+MSB4018 (`AvaloniaStatsTask` cannot write
+`~/Library/Application Support/AvaloniaUI/BuildServices/buildtasks.log`). The
+script aborts during checks before bumping versions or creating a commit/tag;
+verify `git status` is unchanged, then retry with the variable set.
