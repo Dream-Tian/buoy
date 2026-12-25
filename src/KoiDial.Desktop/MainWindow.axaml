@@ -252,7 +252,5 @@
     </Grid>
   </Border>
 
-  <!-- Windows 的无边框窗口需要自行标记边缘命中区，才能用鼠标拖动缩放。 -->
-  <controls:WindowResizeZones x:Name="WindowsResizeZones" />
   </Grid>
 </Window>

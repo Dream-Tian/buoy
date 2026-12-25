@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/KoiDial.Desktop/WindowResizeHitTest.cs" Link="WindowResizeHitTest.cs" />
     <Compile Include="../../src/KoiDial.Desktop/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../../src/KoiDial.Desktop/UsageSyncViewState.cs" Link="UsageSyncViewState.cs" />
     <Compile Include="../../src/KoiDial.Desktop/MacWidgetRegistration.cs" Link="MacWidgetRegistration.cs" />

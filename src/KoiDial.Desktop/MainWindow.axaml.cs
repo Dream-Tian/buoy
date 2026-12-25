@@ -85,6 +85,7 @@ public partial class MainWindow : Window
         };
         FullScale.ScaleChanged += (_, _) => RefreshVibrancy();
         MacWindowResize.Attach(this, () => CurrentMode() == ShellMode.Full && CanResize);
+        WindowsWindowResize.Attach(this, () => CurrentMode() == ShellMode.Full && CanResize);
         // 窗口激活时菜单栏显示这套菜单，否则 macOS 那边左边是空的。
         NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         PositionChanged += (_, _) =>
@@ -206,7 +207,6 @@ public partial class MainWindow : Window
 
         FullScale.IsVisible = FullShell.IsVisible = mode == ShellMode.Full;
         MiniShell.IsVisible = mode == ShellMode.Mini;
-        WindowsResizeZones.IsVisible = OperatingSystem.IsWindows() && mode == ShellMode.Full;
         Topmost = App.Settings.KeepWindowOnTop;
         RefreshVibrancy();
 

@@ -194,6 +194,5 @@
       </Grid>
     </Grid>
   </Border>
-  <controls:WindowResizeZones />
   </Grid>
 </Window>

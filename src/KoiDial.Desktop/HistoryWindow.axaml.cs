@@ -72,6 +72,7 @@ public partial class HistoryWindow : Window
         InitializeComponent();
         NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         MacWindowResize.Attach(this);
+        WindowsWindowResize.Attach(this);
         if (LiveSources.IsKnown(initialSource))
         {
             _sourceKey = initialSource!;
