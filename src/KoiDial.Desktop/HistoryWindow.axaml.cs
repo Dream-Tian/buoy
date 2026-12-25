@@ -52,6 +52,12 @@ public partial class HistoryWindow : Window
     private DailyUsageReport? _report;
     private DailyUsageReport? _previousReport;
     private IReadOnlyList<DailyUsageDay> _days = [];
+    private IReadOnlyList<UsageBreakdownRow> _providerBreakdown = [];
+    private IReadOnlyList<UsageBreakdownRow> _modelBreakdown = [];
+    private UsageBreakdownDimension _breakdownDimension = UsageBreakdownDimension.Provider;
+    private UsageBreakdownSortColumn _breakdownSortColumn = UsageBreakdownSortColumn.Requests;
+    private bool _breakdownSortDescending = true;
+    private const string BreakdownColumnDefinitions = "2.4*,1*,1.1*,1*,1.1*,1*,1*,0.8*";
     private string? _loadError;
     private string? _refreshNote;
     private double _chartWidth;
@@ -225,6 +231,11 @@ public partial class HistoryWindow : Window
         SourceBox.Resources["ComboBoxDropDownBorderBrush"] = Brush("AppBorderBrush");
         DeviceBox.Resources["ComboBoxDropDownBackground"] = Brush("AppPanelBrush");
         DeviceBox.Resources["ComboBoxDropDownBorderBrush"] = Brush("AppBorderBrush");
+        if (_state is not null)
+        {
+            // 明细行由代码创建，画刷是创建时的资源快照；主题切换后重建以沿用新配色。
+            RenderBreakdownTable();
+        }
     }
 
     private void BuildDeviceBox(UsageSyncViewState state)
@@ -437,6 +448,9 @@ public partial class HistoryWindow : Window
             ChartLegend.Children.Clear();
             HistoryChartCanvas.Children.Clear();
             UnpricedNoteText.Text = string.Empty;
+            _providerBreakdown = [];
+            _modelBreakdown = [];
+            RenderBreakdownTable();
             return;
         }
 
@@ -445,8 +459,12 @@ public partial class HistoryWindow : Window
         _days = report.Days;
         ScopeNoteText.Text = $"{ScopeNoteText.Text} · {report.Totals.Requests:N0} 条响应";
         var previous = _hasPrevious ? _previousReport?.Totals : null;
-
         UpdateSummary(report, previous);
+        _providerBreakdown = _index.Breakdown(_rangeStartDate, _rangeEndDate, SourceFilter,
+            UsageBreakdownDimension.Provider);
+        _modelBreakdown = _index.Breakdown(_rangeStartDate, _rangeEndDate, SourceFilter,
+            UsageBreakdownDimension.Model);
+        RenderBreakdownTable();
         UpdateLegend();
         UpdateFooter(report);
         if (_refreshNote is not null)
@@ -516,7 +534,7 @@ public partial class HistoryWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // 摘要卡片
+    // 统计卡片（保留数字与对比说明，不再绘制迷你趋势线）
     // ------------------------------------------------------------------
 
     private void UpdateSummary(DailyUsageReport report, DailyUsageTotals? previous)
@@ -552,23 +570,6 @@ public partial class HistoryWindow : Window
             CostValueText.Text = "—";
             CostSubText.Text = "—";
         }
-
-        var outputValues = _days.Select(day => (double)day.Totals.OutputTokens).ToArray();
-        var inputValues = _days.Select(day => (double)day.Totals.InputTokens).ToArray();
-        var requestValues = _days.Select(day => (double)day.Totals.Requests).ToArray();
-        var speedValues = _days.Select(day => day.Totals.AverageSpeed ?? 0).ToArray();
-        var costValues = _days.Select(day => day.Totals.CostMicroUsd / 1_000_000d).ToArray();
-        SetSpark(OutputSparkline, outputValues);
-        SetSpark(InputSparkline, inputValues);
-        SetSpark(RequestsSparkline, requestValues);
-        SetSpark(SpeedSparkline, speedValues);
-        SetSpark(CostSparkline, costValues);
-    }
-
-    private static void SetSpark(Controls.LiveSparkline sparkline, double[] values)
-    {
-        sparkline.Estimated = Array.Empty<double>();
-        sparkline.Measured = values;
     }
 
     private void SetDelta(TextBlock target, long current, long? previous)
@@ -597,6 +598,181 @@ public partial class HistoryWindow : Window
         var percent = (value - prev) * 100d / prev;
         target.Text = $"比前一段 {(percent >= 0 ? "+" : "")}{percent:0}%";
         target.Foreground = Brush(percent >= 0 ? "AppAccentBrush" : "AppOrangeBrush");
+    }
+
+    // ------------------------------------------------------------------
+    // 供应商 / 模型明细表
+    // ------------------------------------------------------------------
+
+    private void BreakdownTab_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag })
+        {
+            return;
+        }
+
+        var dimension = tag == "model" ? UsageBreakdownDimension.Model : UsageBreakdownDimension.Provider;
+        if (dimension == _breakdownDimension)
+        {
+            return;
+        }
+
+        _breakdownDimension = dimension;
+        RenderBreakdownTable();
+    }
+
+    private void BreakdownSort_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag }
+            || !Enum.TryParse<UsageBreakdownSortColumn>(tag, out var column)
+            || !Enum.IsDefined(column))
+        {
+            return;
+        }
+
+        if (_breakdownSortColumn == column)
+        {
+            _breakdownSortDescending = !_breakdownSortDescending;
+        }
+        else
+        {
+            _breakdownSortColumn = column;
+            _breakdownSortDescending = true;
+        }
+
+        RenderBreakdownTable();
+    }
+
+    private void RenderBreakdownTable()
+    {
+        var providers = _breakdownDimension == UsageBreakdownDimension.Provider;
+        ProviderTableCountText.Text = _providerBreakdown.Count.ToString();
+        ModelTableCountText.Text = _modelBreakdown.Count.ToString();
+        ProviderTableTab.Classes.Set("active", providers);
+        ModelTableTab.Classes.Set("active", !providers);
+        ProviderTabIndicator.IsVisible = providers;
+        ModelTabIndicator.IsVisible = !providers;
+        BreakdownNameHeader.Text = providers ? "供应商" : "模型";
+        UpdateBreakdownSortHeaders();
+
+        BreakdownRowsPanel.Children.Clear();
+        var source = providers ? _providerBreakdown : _modelBreakdown;
+        var rows = UsageBreakdowns.Sort(source, _breakdownSortColumn, _breakdownSortDescending);
+        BreakdownEmptyText.IsVisible = rows.Count == 0;
+        BreakdownScroll.MinHeight = rows.Count == 0 ? 60 : 0;
+        if (rows.Count == 0)
+        {
+            BreakdownEmptyText.Text = _loadError is not null
+                ? $"读取失败：{_loadError}"
+                : _loading && _report is null ? "正在统计…" : "所选范围内暂无数据";
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            BreakdownRowsPanel.Children.Add(BuildBreakdownRow(row, providers));
+        }
+    }
+
+    private void UpdateBreakdownSortHeaders()
+    {
+        SetSortHeader(SortRequestsButton, SortRequestsArrow, UsageBreakdownSortColumn.Requests);
+        SetSortHeader(SortCostButton, SortCostArrow, UsageBreakdownSortColumn.Cost);
+        SetSortHeader(SortTokensButton, SortTokensArrow, UsageBreakdownSortColumn.Tokens);
+        SetSortHeader(SortCacheButton, SortCacheArrow, UsageBreakdownSortColumn.CacheHitRate);
+        SetSortHeader(SortSpeedButton, SortSpeedArrow, UsageBreakdownSortColumn.Speed);
+    }
+
+    private void SetSortHeader(Button button, TextBlock arrow, UsageBreakdownSortColumn column)
+    {
+        var active = column == _breakdownSortColumn;
+        button.Classes.Set("sorted", active);
+        arrow.IsVisible = active;
+        if (active)
+        {
+            arrow.Text = _breakdownSortDescending ? "↓" : "↑";
+        }
+    }
+
+    private Border BuildBreakdownRow(UsageBreakdownRow row, bool showSourceColor)
+    {
+        var grid = new Grid
+        {
+            Height = 38,
+            Margin = new Thickness(20, 0, 12, 0),
+            ColumnDefinitions = new ColumnDefinitions(BreakdownColumnDefinitions)
+        };
+        var label = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (showSourceColor)
+        {
+            label.Children.Add(new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = Brush(LiveSources.BrushKey(row.Key)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        var name = new TextBlock
+        {
+            Text = row.Name,
+            FontSize = 12,
+            Foreground = Brush("AppTextBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ToolTip.SetTip(name, row.Name);
+        label.Children.Add(name);
+        grid.Children.Add(label);
+
+        var totals = row.Totals;
+        AddBreakdownValue(grid, 1, totals.Requests.ToString("N0"));
+        AddBreakdownValue(grid, 2,
+            FormatCost(totals.CostMicroUsd, totals.PricedRequests, totals.UnpricedRequests),
+            muted: totals.Requests > 0 && totals.PricedRequests == 0 && totals.UnpricedRequests > 0);
+        AddBreakdownValue(grid, 3, FormatCount(row.TotalTokens));
+        AddBreakdownValue(grid, 4, FormatHitRate(row.CacheHitRate), muted: row.CacheHitRate is null);
+        AddBreakdownValue(grid, 5, "—", muted: true);
+        AddBreakdownValue(grid, 6, row.AverageSpeed is { } speed ? $"{FormatRate(speed)} tok/s" : "—",
+            muted: row.AverageSpeed is null);
+        AddBreakdownValue(grid, 7, "—", muted: true);
+
+        return new Border
+        {
+            BorderBrush = Brush("AppBorderBrush"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = grid
+        };
+    }
+
+    private void AddBreakdownValue(Grid grid, int column, string text, bool muted = false)
+    {
+        var value = new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            Foreground = Brush(muted ? "AppMutedBrush" : "AppTextBrush"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(value, column);
+        grid.Children.Add(value);
+    }
+
+    private static string FormatHitRate(double? rate)
+    {
+        if (rate is not { } value)
+        {
+            return "—";
+        }
+
+        return value >= 99.95 ? "100%" : $"{value:0.0}%";
     }
 
     private void UpdateFooter(DailyUsageReport report)

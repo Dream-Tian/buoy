@@ -10,7 +10,7 @@
         Width="960"
         Height="700"
         MinWidth="860"
-        MinHeight="580"
+        MinHeight="680"
         CanResize="True"
         WindowStartupLocation="CenterScreen">
   <Window.Styles>
@@ -36,6 +36,72 @@
       <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
+    <Style Selector="Button.tableTab">
+      <Setter Property="Theme" Value="{x:Null}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Height" Value="42" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter Content="{TemplateBinding Content}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                Foreground="{TemplateBinding Foreground}" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style Selector="Button.tableTab:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.tableTab.active">
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.tableTab:pressed">
+      <Setter Property="Opacity" Value="0.68" />
+    </Style>
+    <Style Selector="Button.tableHeader">
+      <Setter Property="Theme" Value="{x:Null}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMutedBrush}" />
+      <Setter Property="HorizontalContentAlignment" Value="Right" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter Content="{TemplateBinding Content}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                Foreground="{TemplateBinding Foreground}" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style Selector="Button.tableHeader:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.tableHeader.sorted">
+      <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}" />
+    </Style>
+    <Style Selector="Button.tableHeader:pressed">
+      <Setter Property="Opacity" Value="0.68" />
+    </Style>
     <Style Selector="Border.chart-card">
       <Setter Property="Background" Value="{DynamicResource AppGroupBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
@@ -55,7 +121,7 @@
 
   <Grid>
   <Border x:Name="ShellBorder" Classes="shell" Padding="20,16">
-    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel Spacing="2">
           <TextBlock Text="用量历史" FontSize="22" FontWeight="Normal"
@@ -107,52 +173,37 @@
 
       <Grid Grid.Row="2" Margin="0,12,0,0" ColumnDefinitions="*,*,*,*,*">
         <Border Grid.Column="0" Classes="stat" Margin="0,0,3,0">
-          <StackPanel Spacing="2">
+          <StackPanel Spacing="3">
             <TextBlock Classes="stat-title" Text="输出 token" />
             <TextBlock x:Name="OutputValueText" Classes="stat-value" Text="--" />
-            <controls:LiveSparkline x:Name="OutputSparkline" Height="24" LineThickness="1.3"
-                                    GridBrush="Transparent"
-                                    LineBrush="{DynamicResource AppLiveStartBrush}" />
             <TextBlock x:Name="OutputSubText" Classes="stat-sub" Text=" " />
           </StackPanel>
         </Border>
         <Border Grid.Column="1" Classes="stat" Margin="3,0">
-          <StackPanel Spacing="2">
+          <StackPanel Spacing="3">
             <TextBlock Classes="stat-title" Text="输入 token（含缓存）" />
             <TextBlock x:Name="InputValueText" Classes="stat-value" Text="--" />
-            <controls:LiveSparkline x:Name="InputSparkline" Height="24" LineThickness="1.3"
-                                    GridBrush="Transparent"
-                                    LineBrush="{DynamicResource AppBlueBrush}" />
             <TextBlock x:Name="InputSubText" Classes="stat-sub" Text=" " />
           </StackPanel>
         </Border>
         <Border Grid.Column="2" Classes="stat" Margin="3,0">
-          <StackPanel Spacing="2">
+          <StackPanel Spacing="3">
             <TextBlock Classes="stat-title" Text="请求" />
             <TextBlock x:Name="RequestsValueText" Classes="stat-value" Text="--" />
-            <controls:LiveSparkline x:Name="RequestsSparkline" Height="24" LineThickness="1.3"
-                                    GridBrush="Transparent"
-                                    LineBrush="{DynamicResource AppAccentBrush}" />
             <TextBlock x:Name="RequestsSubText" Classes="stat-sub" Text=" " />
           </StackPanel>
         </Border>
         <Border Grid.Column="3" Classes="stat" Margin="3,0">
-          <StackPanel Spacing="2">
+          <StackPanel Spacing="3">
             <TextBlock Classes="stat-title" Text="平均速度" />
             <TextBlock x:Name="SpeedValueText" Classes="stat-value" Text="--" />
-            <controls:LiveSparkline x:Name="SpeedSparkline" Height="24" LineThickness="1.3"
-                                    GridBrush="Transparent"
-                                    LineBrush="{DynamicResource AppVioletBrush}" />
             <TextBlock x:Name="SpeedSubText" Classes="stat-sub" Text=" " />
           </StackPanel>
         </Border>
         <Border Grid.Column="4" Classes="stat" Margin="3,0,0,0">
-          <StackPanel Spacing="2">
+          <StackPanel Spacing="3">
             <TextBlock Classes="stat-title" Text="费用（API 等值）" />
             <TextBlock x:Name="CostValueText" Classes="stat-value" Text="--" />
-            <controls:LiveSparkline x:Name="CostSparkline" Height="24" LineThickness="1.3"
-                                    GridBrush="Transparent"
-                                    LineBrush="{DynamicResource AppOrangeBrush}" />
             <TextBlock x:Name="CostSubText" Classes="stat-sub" Text=" " />
           </StackPanel>
         </Border>
@@ -186,7 +237,135 @@
         </Grid>
       </Border>
 
-      <Grid Grid.Row="4" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
+      <!-- 用量明细：按供应商或模型汇总。列宽与代码中 BreakdownColumnDefinitions 保持一致。 -->
+      <Border Grid.Row="4" Margin="0,12,0,0" ClipToBounds="True"
+              Background="{DynamicResource AppGroupBrush}"
+              BorderBrush="{DynamicResource AppBorderBrush}"
+              BorderThickness="1" CornerRadius="12">
+        <Grid RowDefinitions="42,34,Auto">
+          <Border Grid.Row="0" Padding="14,0,10,0"
+                  BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+              <Button x:Name="ProviderTableTab" Classes="tableTab active" Tag="provider"
+                      Click="BreakdownTab_Click" AutomationProperties.Name="按供应商查看">
+                <Grid Height="42" RowDefinitions="*,2">
+                  <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <TextBlock Text="供应商" FontSize="13" FontWeight="SemiBold" />
+                    <Border Background="{DynamicResource AppSegmentBrush}" CornerRadius="4"
+                            Padding="6,1" VerticalAlignment="Center">
+                      <TextBlock x:Name="ProviderTableCountText" Text="0" FontSize="10"
+                                 Foreground="{DynamicResource AppMutedBrush}" />
+                    </Border>
+                  </StackPanel>
+                  <Border x:Name="ProviderTabIndicator" Grid.Row="1"
+                          Background="{DynamicResource AppTextBrush}" CornerRadius="1" />
+                </Grid>
+              </Button>
+              <Button x:Name="ModelTableTab" Grid.Column="1" Classes="tableTab" Tag="model"
+                      Margin="22,0,0,0" Click="BreakdownTab_Click" AutomationProperties.Name="按模型查看">
+                <Grid Height="42" RowDefinitions="*,2">
+                  <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <TextBlock Text="模型" FontSize="13" FontWeight="SemiBold" />
+                    <Border Background="{DynamicResource AppSegmentBrush}" CornerRadius="4"
+                            Padding="6,1" VerticalAlignment="Center">
+                      <TextBlock x:Name="ModelTableCountText" Text="0" FontSize="10"
+                                 Foreground="{DynamicResource AppMutedBrush}" />
+                    </Border>
+                  </StackPanel>
+                  <Border x:Name="ModelTabIndicator" Grid.Row="1"
+                          Background="{DynamicResource AppTextBrush}" CornerRadius="1" IsVisible="False" />
+                </Grid>
+              </Button>
+              <TextBlock Grid.Column="3" Text="按当前筛选统计 · 点击表头排序"
+                         FontSize="10" Foreground="{DynamicResource AppMutedBrush}"
+                         HorizontalAlignment="Right" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <Grid Grid.Row="1" Margin="20,0,12,0"
+                ColumnDefinitions="2.4*,1*,1.1*,1*,1.1*,1*,1*,0.8*">
+            <TextBlock x:Name="BreakdownNameHeader" Text="供应商" FontSize="11"
+                       Foreground="{DynamicResource AppMutedBrush}" VerticalAlignment="Center" />
+            <Button x:Name="SortRequestsButton" Grid.Column="1" Classes="tableHeader sorted"
+                    Tag="Requests" Click="BreakdownSort_Click" ToolTip.Tip="按请求数排序"
+                    AutomationProperties.Name="按请求数排序">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="请求数" FontSize="11" />
+                <TextBlock x:Name="SortRequestsArrow" Text="↓" FontSize="10" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="SortCostButton" Grid.Column="2" Classes="tableHeader"
+                    Tag="Cost" Click="BreakdownSort_Click" ToolTip.Tip="按 API 等价费用排序"
+                    AutomationProperties.Name="按成本排序">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="成本" FontSize="11" />
+                <TextBlock x:Name="SortCostArrow" Text="↓" FontSize="10" IsVisible="False" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="SortTokensButton" Grid.Column="3" Classes="tableHeader"
+                    Tag="Tokens" Click="BreakdownSort_Click" ToolTip.Tip="按输入与输出总 Token 排序"
+                    AutomationProperties.Name="按 Tokens 排序">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="Tokens" FontSize="11" />
+                <TextBlock x:Name="SortTokensArrow" Text="↓" FontSize="10" IsVisible="False" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="SortCacheButton" Grid.Column="4" Classes="tableHeader"
+                    Tag="CacheHitRate" Click="BreakdownSort_Click"
+                    AutomationProperties.Name="按缓存命中率排序"
+                    ToolTip.Tip="缓存命中率 = 缓存读取输入 ÷ 全部输入（含缓存读写）">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="命中率" FontSize="11" />
+                <Border Width="12" Height="12" CornerRadius="6" VerticalAlignment="Center"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="?" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Foreground="{DynamicResource AppMutedBrush}" />
+                </Border>
+                <TextBlock x:Name="SortCacheArrow" Text="↓" FontSize="10" IsVisible="False" />
+              </StackPanel>
+            </Button>
+            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4"
+                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                        ToolTip.Tip="每日汇总尚未记录失败请求次数，暂无法计算成功率。">
+              <TextBlock Text="成功率" FontSize="11" Foreground="{DynamicResource AppMutedBrush}" />
+            </StackPanel>
+            <Button x:Name="SortSpeedButton" Grid.Column="6" Classes="tableHeader"
+                    Tag="Speed" Click="BreakdownSort_Click"
+                    AutomationProperties.Name="按速度排序"
+                    ToolTip.Tip="有效请求的生成均速 = 实测输出 Token ÷ 实测耗时（tok/s）">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="速度" FontSize="11" />
+                <Border Width="12" Height="12" CornerRadius="6" VerticalAlignment="Center"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="?" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Foreground="{DynamicResource AppMutedBrush}" />
+                </Border>
+                <TextBlock x:Name="SortSpeedArrow" Text="↓" FontSize="10" IsVisible="False" />
+              </StackPanel>
+            </Button>
+            <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="4"
+                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                        ToolTip.Tip="首字耗时尚未写入每日汇总，因此显示为 —。">
+              <TextBlock Text="首字" FontSize="11" Foreground="{DynamicResource AppMutedBrush}" />
+              <Border Width="12" Height="12" CornerRadius="6" VerticalAlignment="Center"
+                      BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                <TextBlock Text="?" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{DynamicResource AppMutedBrush}" />
+              </Border>
+            </StackPanel>
+          </Grid>
+
+          <ScrollViewer x:Name="BreakdownScroll" Grid.Row="2" MaxHeight="160" MinHeight="60"
+                        HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="BreakdownRowsPanel" />
+          </ScrollViewer>
+          <TextBlock x:Name="BreakdownEmptyText" Grid.Row="2" Text="正在统计…"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12"
+                     Foreground="{DynamicResource AppMutedBrush}" />
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
         <TextBlock x:Name="UnpricedNoteText" Classes="muted" FontSize="10" Text=""
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Classes="muted" FontSize="10"

@@ -20,6 +20,10 @@ public sealed class DailyUsageIndex
     public IReadOnlyList<(string Model, long OutputTokens, double Share)> TopOutputModels(DateOnly day, string? source) =>
         DailyUsageReports.TopOutputModels(Rows(day, day), day, source);
 
+    public IReadOnlyList<UsageBreakdownRow> Breakdown(DateOnly from, DateOnly through, string? source,
+        UsageBreakdownDimension dimension) =>
+        UsageBreakdowns.Build(Rows(from, through), from, through, source, dimension);
+
     private ArraySegment<DailyUsageRow> Rows(DateOnly from, DateOnly through)
     {
         if (through < from) return ArraySegment<DailyUsageRow>.Empty;

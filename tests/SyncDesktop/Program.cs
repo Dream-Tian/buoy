@@ -79,6 +79,8 @@ internal static class Program
         Check(Text(history, "OutputValueText") == "40", "今天");
         Select(history, "SourceBox", "codex");
         Check(Text(history, "OutputValueText") == "20", "来源");
+        Check(Text(history, "ProviderTableCountText") == "1" && Text(history, "ModelTableCountText") == "1",
+            "供应商和模型明细表跟随来源筛选");
         Select(history, "DeviceBox", remoteId);
         Click(history, "RangeYesterdayButton");
         Check(Text(history, "OutputValueText") == "42", "昨天");
