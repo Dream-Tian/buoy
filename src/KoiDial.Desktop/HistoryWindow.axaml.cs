@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using KoiDial.History;
 using KoiDial.Live;
@@ -64,6 +65,10 @@ public partial class HistoryWindow : Window
     private List<string> _chartSourceIds = [];
     private Point? _chartPointer;
     private int _hoveredDayIndex = -1;
+    private readonly DispatcherTimer _refreshFeedbackTimer = new();
+    private readonly DispatcherTimer _exportFeedbackTimer = new();
+    private static readonly TimeSpan SuccessFeedbackDuration = TimeSpan.FromSeconds(1.8);
+    private static readonly TimeSpan ErrorFeedbackDuration = TimeSpan.FromSeconds(2.8);
 
     public HistoryWindow() : this(null)
     {
@@ -72,6 +77,8 @@ public partial class HistoryWindow : Window
     public HistoryWindow(string? initialSource)
     {
         InitializeComponent();
+        _refreshFeedbackTimer.Tick += (_, _) => ResetRefreshButtonFeedback();
+        _exportFeedbackTimer.Tick += (_, _) => ResetExportButtonFeedback();
         NativeMenu.SetMenu(this, App.BuildWindowMenu(this));
         MacWindowResize.Attach(this);
         WindowsWindowResize.Attach(this);
@@ -106,6 +113,8 @@ public partial class HistoryWindow : Window
         Closed += (_, _) =>
         {
             _loadVersion++;
+            _refreshFeedbackTimer.Stop();
+            _exportFeedbackTimer.Stop();
             App.ThemeApplied -= ApplySourcePopupMaterial;
             App.SyncActivationPolicySoon();
         };
@@ -120,8 +129,42 @@ public partial class HistoryWindow : Window
 
     private void CloseButton_Click(object? sender, RoutedEventArgs e) => Close();
 
-    private async void RefreshHistoryButton_Click(object? sender, RoutedEventArgs e) =>
+    private async void RefreshHistoryButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _refreshFeedbackTimer.Stop();
+        RefreshHistoryButton.Classes.Set("feedback-success", false);
+        RefreshHistoryButton.Classes.Set("feedback-error", false);
+        RefreshHistoryButton.Classes.Set("feedback-busy", true);
         await LoadAsync(recheck: true);
+        RefreshHistoryButton.Classes.Set("feedback-busy", false);
+        if (!IsVisible) return;
+
+        var failed = _loadError is not null || _refreshNote is not null;
+        RefreshHistoryButton.Classes.Set("feedback-error", failed);
+        RefreshHistoryButton.Classes.Set("feedback-success", !failed);
+        RefreshHistoryButton.Content = failed ? "刷新失败" : "已刷新 ✓";
+        _refreshFeedbackTimer.Interval = failed ? ErrorFeedbackDuration : SuccessFeedbackDuration;
+        _refreshFeedbackTimer.Start();
+    }
+
+    private void ResetRefreshButtonFeedback()
+    {
+        _refreshFeedbackTimer.Stop();
+        RefreshHistoryButton.Classes.Set("feedback-success", false);
+        RefreshHistoryButton.Classes.Set("feedback-error", false);
+        RefreshHistoryButton.Classes.Set("feedback-busy", false);
+        RefreshHistoryButton.Content = "刷新";
+    }
+
+    private void ResetExportButtonFeedback()
+    {
+        _exportFeedbackTimer.Stop();
+        ExportButton.Classes.Set("feedback-success", false);
+        ExportButton.Classes.Set("feedback-error", false);
+        ExportButton.Classes.Set("feedback-busy", false);
+        ExportButton.Content = "导出 CSV";
+    }
 
     private void UpdateButtonStates()
     {
@@ -1236,6 +1279,7 @@ public partial class HistoryWindow : Window
 
     private async void ExportButton_Click(object? sender, RoutedEventArgs e)
     {
+        ResetExportButtonFeedback();
         try
         {
             var report = _report;
@@ -1259,11 +1303,17 @@ public partial class HistoryWindow : Window
                 return;
             }
 
+            ExportButton.IsEnabled = false;
+            ExportButton.Classes.Set("feedback-busy", true);
+            ExportButton.Content = "导出中…";
+
             // CSV 与界面卡片共用同一个 DailyUsageReport，避免两处口径不一致。
             var csv = DailyUsageCsv.Build(report);
-            await using var stream = await file.OpenWriteAsync();
-            await using var writer = new StreamWriter(stream, new UTF8Encoding(true));
-            await writer.WriteAsync(csv);
+            await using (var stream = await file.OpenWriteAsync())
+            await using (var writer = new StreamWriter(stream, new UTF8Encoding(true)))
+            {
+                await writer.WriteAsync(csv);
+            }
 
             var rowCount = 0;
             foreach (var day in report.Days)
@@ -1272,10 +1322,28 @@ public partial class HistoryWindow : Window
             }
 
             UnpricedNoteText.Text = $"已导出 {rowCount} 行 CSV";
+            ExportButton.Classes.Set("feedback-busy", false);
+            ExportButton.Classes.Set("feedback-success", true);
+            ExportButton.Content = "已导出 ✓";
+            _exportFeedbackTimer.Interval = SuccessFeedbackDuration;
+            _exportFeedbackTimer.Start();
         }
         catch (Exception exception)
         {
             UnpricedNoteText.Text = $"导出失败：{exception.Message}";
+            ExportButton.Classes.Set("feedback-busy", false);
+            ExportButton.Classes.Set("feedback-success", false);
+            ExportButton.Classes.Set("feedback-error", true);
+            ExportButton.Content = "导出失败";
+            _exportFeedbackTimer.Interval = ErrorFeedbackDuration;
+            _exportFeedbackTimer.Start();
+        }
+        finally
+        {
+            if (_report is not null)
+            {
+                ExportButton.IsEnabled = true;
+            }
         }
     }
 

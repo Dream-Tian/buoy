@@ -304,6 +304,40 @@
     <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
   </Style>
 
+  <!-- 所有自绘按钮共用的按下与禁用反馈，避免点击后看起来毫无反应。 -->
+  <Style Selector="Button.plain:pressed, Button.icon:pressed, Button.segment:pressed, Button.action:pressed, Button.primary:pressed, Button.secondary:pressed, Button.tray:pressed">
+    <Setter Property="Opacity" Value="0.68" />
+  </Style>
+
+  <Style Selector="Button:disabled">
+    <Setter Property="Opacity" Value="0.46" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+
+  <!-- 执行中、成功和失败三种临时状态；由代码在操作完成后挂上并自动清除。 -->
+  <Style Selector="Button.feedback-busy">
+    <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.feedback-busy:disabled">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+
+  <Style Selector="Button.feedback-success">
+    <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.feedback-error">
+    <Setter Property="Background" Value="{DynamicResource AppSegmentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AppRedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AppRedBrush}" />
+  </Style>
+
   <Style Selector="ToolTip">
     <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}" />
     <Setter Property="FontSize" Value="11" />

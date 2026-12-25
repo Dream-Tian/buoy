@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
@@ -34,6 +35,10 @@ public partial class MainWindow : Window
     private WidgetChatGptQuotaSnapshot? _widgetChatGpt;
     private readonly DispatcherTimer _refreshTimer = new();
     private readonly DispatcherTimer _liveTimer = new();
+    private readonly DispatcherTimer _refreshSpinTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer _refreshFeedbackTimer = new();
+    private double _refreshSpinAngle;
+    private string _statusText = string.Empty;
     private readonly LiveSpeedEngine _liveEngine = new();
     private LiveSpeedFrame? _liveFrame;
     private LiveReadResult? _liveRead;
@@ -72,16 +77,33 @@ public partial class MainWindow : Window
 
     // 窗口收起来以后没人看，数据继续刷（托盘提示和小组件要用），但没必要按 10 秒的节奏打接口。
     private static readonly TimeSpan HiddenRefreshInterval = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RefreshSuccessFeedbackDuration = TimeSpan.FromSeconds(1.8);
+    private static readonly TimeSpan RefreshErrorFeedbackDuration = TimeSpan.FromSeconds(2.8);
     private DateTimeOffset _lastRefreshUtc = DateTimeOffset.MinValue;
 
     public MainWindow()
     {
         InitializeComponent();
         ApplyLiveColumns();
+        _refreshSpinTimer.Tick += (_, _) =>
+        {
+            _refreshSpinAngle = (_refreshSpinAngle + 15) % 360;
+            if (RefreshGlyph.RenderTransform is RotateTransform rotation)
+            {
+                rotation.Angle = _refreshSpinAngle;
+            }
+        };
+        _refreshFeedbackTimer.Tick += (_, _) =>
+        {
+            _refreshFeedbackTimer.Stop();
+            SetRefreshFeedbackState(RefreshFeedbackState.Idle);
+        };
         App.ThemeApplied += RenderNow;
         Closed += (_, _) =>
         {
             App.ThemeApplied -= RenderNow;
+            _refreshSpinTimer.Stop();
+            _refreshFeedbackTimer.Stop();
             _quotaNetworkSettings.Cancel();
             _quotaNetworkSettings.Dispose();
         };
@@ -520,7 +542,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RefreshButton_Click(object? sender, RoutedEventArgs e) => await RefreshAsync(forceWidgetReload: true);
+    private async void RefreshButton_Click(object? sender, RoutedEventArgs e)
+    {
+        // 刷新期间按钮会禁用；这里再挡一次来自键盘或自动化调用的重复点击。
+        if (_refreshesInProgress > 0) return;
+        await RefreshAsync(forceWidgetReload: true);
+    }
 
     // 冷启动由 Opened 负责。已驻留菜单栏时，点小组件可主动重新读数。
     public Task RefreshFromWidgetAsync() =>
@@ -531,14 +558,107 @@ public partial class MainWindow : Window
     private async Task RefreshAsync(bool forceWidgetReload = false)
     {
         _refreshesInProgress++;
+        var started = Stopwatch.StartNew();
+        if (_refreshesInProgress == 1)
+        {
+            _refreshFeedbackTimer.Stop();
+            SetRefreshFeedbackState(RefreshFeedbackState.Busy);
+            SetStatus("正在刷新…");
+        }
+
+        Exception? failure = null;
         try
         {
             await RefreshUsageAsync(forceWidgetReload);
             await ReadQuotaAsync(forceWidgetReload);
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            failure = exception;
+            _lastRefreshHadError = true;
+            SetStatus(exception.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
         finally
         {
             _refreshesInProgress--;
+            if (_refreshesInProgress == 0)
+            {
+                started.Stop();
+                App.LastRefreshDuration = started.Elapsed;
+                ShowRefreshCompleted(failure);
+            }
+        }
+    }
+
+    private void ShowRefreshCompleted(Exception? failure)
+    {
+        var detail = _statusText;
+        if (failure is not null || _lastRefreshHadError)
+        {
+            detail = failure?.Message ?? detail;
+            ToolTip.SetTip(RefreshButton, string.IsNullOrWhiteSpace(detail)
+                ? "刷新失败，请稍后重试。"
+                : $"刷新失败 · {detail}");
+            SetRefreshFeedbackState(RefreshFeedbackState.Error);
+            return;
+        }
+
+        var seconds = App.LastRefreshDuration?.TotalSeconds ?? 0;
+        var summary = $"刷新成功 · {seconds:0.0} 秒";
+        ToolTip.SetTip(RefreshButton, string.IsNullOrWhiteSpace(detail)
+            ? summary
+            : $"{summary}\n{detail}");
+        SetRefreshFeedbackState(RefreshFeedbackState.Success);
+    }
+
+    private void SetRefreshFeedbackState(RefreshFeedbackState state)
+    {
+        var busy = state == RefreshFeedbackState.Busy;
+        RefreshButton.Classes.Set("feedback-busy", busy);
+        RefreshButton.Classes.Set("feedback-success", state == RefreshFeedbackState.Success);
+        RefreshButton.Classes.Set("feedback-error", state == RefreshFeedbackState.Error);
+        RefreshButton.IsEnabled = !busy;
+        RefreshGlyph.IsVisible = state is RefreshFeedbackState.Idle or RefreshFeedbackState.Busy;
+        RefreshSuccessGlyph.IsVisible = state == RefreshFeedbackState.Success;
+        RefreshErrorGlyph.IsVisible = state == RefreshFeedbackState.Error;
+
+        if (busy)
+        {
+            _refreshFeedbackTimer.Stop();
+            _refreshSpinTimer.Start();
+        }
+        else
+        {
+            _refreshSpinTimer.Stop();
+            _refreshSpinAngle = 0;
+            if (RefreshGlyph.RenderTransform is RotateTransform rotation)
+            {
+                rotation.Angle = 0;
+            }
+        }
+
+        AutomationProperties.SetName(RefreshButton, state switch
+        {
+            RefreshFeedbackState.Busy => "正在刷新",
+            RefreshFeedbackState.Success => "刷新成功",
+            RefreshFeedbackState.Error => "刷新失败",
+            _ => "刷新"
+        });
+
+        if (state is RefreshFeedbackState.Success or RefreshFeedbackState.Error)
+        {
+            _refreshFeedbackTimer.Stop();
+            _refreshFeedbackTimer.Interval = state == RefreshFeedbackState.Success
+                ? RefreshSuccessFeedbackDuration
+                : RefreshErrorFeedbackDuration;
+            _refreshFeedbackTimer.Start();
+        }
+        else if (state == RefreshFeedbackState.Idle)
+        {
+            _refreshFeedbackTimer.Stop();
         }
     }
 
@@ -1677,6 +1797,7 @@ public partial class MainWindow : Window
     private void SetStatus(string text)
     {
         // 底部状态行已移除；刷新结果留作「刷新」按钮的提示，不占版面。
+        _statusText = text;
         ToolTip.SetTip(RefreshButton, text);
     }
 
@@ -1700,6 +1821,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>窗口的两种形态：标准窗口、迷你卡片。</summary>
+    private enum RefreshFeedbackState
+    {
+        Idle,
+        Busy,
+        Success,
+        Error
+    }
+
     private enum ShellMode
     {
         Full,

@@ -50,10 +50,24 @@
         <controls:SyncStatusButton x:Name="DeviceStatusButton" Grid.Column="1"
                                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" />
         <Button x:Name="RefreshButton" Grid.Column="2" Classes="icon" Width="30" Height="30"
-                Margin="0,0,6,0" Click="RefreshButton_Click" ToolTip.Tip="刷新">
+                Margin="0,0,6,0" Click="RefreshButton_Click" ToolTip.Tip="刷新"
+                AutomationProperties.Name="刷新">
           <Grid Width="18" Height="18">
-            <Path Data="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"
+            <Path x:Name="RefreshGlyph" RenderTransformOrigin="50%,50%"
+                  Data="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"
                   Stroke="{DynamicResource AppTextBrush}" StrokeThickness="1.7"
+                  StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform">
+              <Path.RenderTransform>
+                <RotateTransform />
+              </Path.RenderTransform>
+            </Path>
+            <Path x:Name="RefreshSuccessGlyph" IsVisible="False"
+                  Data="M2.5 9.5 L7 14 L15.5 4.5"
+                  Stroke="{DynamicResource AppLiveStartBrush}" StrokeThickness="2.1"
+                  StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" />
+            <Path x:Name="RefreshErrorGlyph" IsVisible="False"
+                  Data="M9 2.8 V10.2 M9 13.5 V13.9"
+                  Stroke="{DynamicResource AppRedBrush}" StrokeThickness="2.1"
                   StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" />
           </Grid>
         </Button>
