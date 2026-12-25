@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using KoiDial.Controls;
 using KoiDial.History;
 using KoiDial.Live;
+using KoiDial.Platform.MacOS;
 using KoiDial.Pricing;
 
 namespace KoiDial;

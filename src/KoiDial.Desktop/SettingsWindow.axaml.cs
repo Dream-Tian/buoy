@@ -16,6 +16,8 @@ using Avalonia.VisualTree;
 using KoiDial.History;
 using KoiDial.Live;
 using KoiDial.Platform;
+using KoiDial.Platform.MacOS;
+using KoiDial.Platform.Windows;
 using KoiDial.Settings;
 using KoiDial.Updates;
 

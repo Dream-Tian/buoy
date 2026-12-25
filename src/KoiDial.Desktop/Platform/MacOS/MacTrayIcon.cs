@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
 
-namespace KoiDial;
+namespace KoiDial.Platform.MacOS;
 
 /// <summary>
 /// macOS 菜单栏图标。Avalonia 11.3 的 TrayIcon 在 macOS 上不触发 Clicked，

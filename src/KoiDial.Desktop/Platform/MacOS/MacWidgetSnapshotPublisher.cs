@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
-namespace KoiDial;
+namespace KoiDial.Platform.MacOS;
 
 /// <summary>
 /// 把最新用量同时发布给原生 WidgetKit 扩展：本机 HTTP 接口提供数据，
@@ -272,42 +272,3 @@ internal sealed class WidgetReloadPolicy
         return true;
     }
 }
-
-internal sealed record WidgetModelUsage(
-    string Model,
-    long Tokens,
-    long Requests,
-    double Share,
-    double CostUsd,
-    long UnpricedRequests);
-
-internal sealed record WidgetChatGptWindow(
-    double? UsedPercent,
-    long? WindowSeconds,
-    long? ResetAtUnixSeconds);
-
-internal sealed record WidgetChatGptQuotaSnapshot(
-    string Message,
-    string? PlanName,
-    WidgetChatGptWindow? PrimaryWindow,
-    WidgetChatGptWindow? SecondaryWindow,
-    long UpdatedAtUnixSeconds);
-
-internal sealed record WidgetUsageSnapshot(
-    long TotalTokens,
-    long RequestCount,
-    double AverageRpm,
-    double AverageTpm,
-    long UpdatedAtUnixSeconds,
-    bool IsConfigured,
-    bool HasError,
-    IReadOnlyList<WidgetModelUsage> TopModels,
-    double CostUsd,
-    string RangeLabel,
-    [property: System.Text.Json.Serialization.JsonPropertyName("chatgptQuota")]
-    WidgetChatGptQuotaSnapshot? ChatGptQuota,
-    IReadOnlyList<double>? TrendTokens,
-    long InputTokens,
-    long OutputTokens,
-    long UnpricedRequests,
-    bool IsFiltered);

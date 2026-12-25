@@ -10,6 +10,8 @@ using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using KoiDial.History;
 using KoiDial.Live;
+using KoiDial.Platform.MacOS;
+using KoiDial.Platform.Windows;
 
 namespace KoiDial;
 

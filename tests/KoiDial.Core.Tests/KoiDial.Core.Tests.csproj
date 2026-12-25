@@ -21,11 +21,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="../../src/KoiDial.Desktop/WindowResizeHitTest.cs" Link="WindowResizeHitTest.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/Platform/Windows/WindowResizeHitTest.cs" Link="WindowResizeHitTest.cs" />
     <Compile Include="../../src/KoiDial.Desktop/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../../src/KoiDial.Desktop/UsageSyncViewState.cs" Link="UsageSyncViewState.cs" />
-    <Compile Include="../../src/KoiDial.Desktop/MacWidgetRegistration.cs" Link="MacWidgetRegistration.cs" />
-    <Compile Include="../../src/KoiDial.Desktop/MacWidgetSnapshotPublisher.cs" Link="MacWidgetSnapshotPublisher.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/WidgetSnapshotModels.cs" Link="WidgetSnapshotModels.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/Platform/MacOS/MacWidgetRegistration.cs" Link="MacWidgetRegistration.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/Platform/MacOS/MacWidgetSnapshotPublisher.cs" Link="MacWidgetSnapshotPublisher.cs" />
     <ProjectReference Include="..\..\src\KoiDial.Core\KoiDial.Core.csproj" />
   </ItemGroup>
 

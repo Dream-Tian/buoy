@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 
-namespace KoiDial;
+namespace KoiDial.Platform.MacOS;
 
 /// <summary>
 /// 让窗口跟着当前 Space 显示，并在唤起时把应用激活。

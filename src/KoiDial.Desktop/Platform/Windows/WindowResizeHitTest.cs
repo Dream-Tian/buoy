@@ -1,4 +1,4 @@
-namespace KoiDial;
+namespace KoiDial.Platform.Windows;
 
 /// <summary>
 /// 把屏幕坐标映射为 Win32 非客户区的缩放命中值。独立成纯计算，便于在不同 DPI 和

@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
-namespace KoiDial;
+namespace KoiDial.Platform.MacOS;
 
 /// <summary>
 /// Avalonia 11.3.4 的 macOS 后端只在 SystemDecorations.Full 时设置

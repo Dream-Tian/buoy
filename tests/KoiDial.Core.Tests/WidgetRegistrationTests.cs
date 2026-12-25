@@ -1,4 +1,5 @@
 using KoiDial;
+using KoiDial.Platform.MacOS;
 
 namespace KoiDial.Core.Tests;
 

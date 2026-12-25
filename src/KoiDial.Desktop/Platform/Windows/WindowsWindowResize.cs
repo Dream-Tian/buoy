@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 
-namespace KoiDial;
+namespace KoiDial.Platform.Windows;
 
 /// <summary>
 /// Avalonia 在 Windows 上会把无边框窗口的 WS_THICKFRAME 去掉，并且

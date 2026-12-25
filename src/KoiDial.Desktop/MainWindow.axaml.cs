@@ -11,6 +11,8 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using KoiDial.History;
 using KoiDial.Platform;
+using KoiDial.Platform.MacOS;
+using KoiDial.Platform.Windows;
 using KoiDial.Live;
 using KoiDial.QuotaEstimate;
 using KoiDial.Settings;

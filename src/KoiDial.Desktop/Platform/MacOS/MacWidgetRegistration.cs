@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 
-namespace KoiDial;
+namespace KoiDial.Platform.MacOS;
 
 /// <summary>
 /// macOS 桌面小组件靠 LaunchServices 把 WidgetKit 扩展和主程序绑在一起。应用被原地更新后，

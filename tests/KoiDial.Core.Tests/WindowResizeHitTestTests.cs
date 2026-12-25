@@ -1,3 +1,5 @@
+using KoiDial.Platform.Windows;
+
 namespace KoiDial.Core.Tests;
 
 public sealed class WindowResizeHitTestTests

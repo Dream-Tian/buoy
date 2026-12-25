@@ -6,7 +6,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 
-namespace KoiDial;
+namespace KoiDial.Platform.Windows;
 
 /// <summary>
 /// Windows 托盘：左键打开主窗口，右键弹出用量面板（与 CC Switch 的平台习惯一致）。
