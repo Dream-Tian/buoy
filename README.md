@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#系统要求)
-[![.NET](https://img.shields.io/badge/.NET-8.0-512bd4.svg)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-10.0-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8b44ac.svg)](https://avaloniaui.net/)
 [![Version](https://img.shields.io/badge/version-1.11.3-informational.svg)](https://github.com/Dream-Tian/koidial/releases)
 [![CI](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml/badge.svg)](https://github.com/Dream-Tian/koidial/actions/workflows/ci.yml)
