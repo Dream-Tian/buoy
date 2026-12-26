@@ -55,12 +55,13 @@ public partial class HistoryWindow : Window
     private DailyUsageReport? _report;
     private DailyUsageReport? _previousReport;
     private IReadOnlyList<DailyUsageDay> _days = [];
+    private IReadOnlyList<LiveResponse> _localPeakResponses = [];
     private IReadOnlyList<UsageBreakdownRow> _providerBreakdown = [];
     private IReadOnlyList<UsageBreakdownRow> _modelBreakdown = [];
     private UsageBreakdownDimension _breakdownDimension = UsageBreakdownDimension.Provider;
     private UsageBreakdownSortColumn _breakdownSortColumn = UsageBreakdownSortColumn.Requests;
     private bool _breakdownSortDescending = true;
-    private const string BreakdownColumnDefinitions = "2.5*,1*,1.1*,1*,1.15*,1.15*";
+    private const string BreakdownColumnDefinitions = "2.3*,1*,1.05*,1*,1.1*,1.1*,1.15*";
     private string? _loadError;
     private string? _refreshNote;
     private double _chartWidth;
@@ -398,7 +399,24 @@ public partial class HistoryWindow : Window
                     sourceWarning: $"日志更新失败，{exception.Message}");
                 App.RefreshWidgetSnapshot();
             }
-            if (version == _loadVersion && state is not null) ApplySnapshot(state);
+            if (version != _loadVersion) return;
+            IReadOnlyList<LiveResponse> peakResponses = [];
+            try
+            {
+                peakResponses = await App.HistoryReader.ReadHistoricalResponsesAsync();
+            }
+            catch (Exception)
+            {
+                // 峰值只是附加指标，读取失败时显示 —，不影响历史汇总本身。
+            }
+            if (version != _loadVersion) return;
+            _localPeakResponses = peakResponses;
+            if (state is not null)
+            {
+                ApplySnapshot(state);
+                // 打开窗口时 Opened 可能已用同步快照先画过一次；原始日志到达后即使快照没变也要补上峰值。
+                if (_report is not null) UpdateReport();
+            }
         }
         catch (Exception exception)
         {
@@ -469,7 +487,6 @@ public partial class HistoryWindow : Window
         if (_loadError is not null)
         {
             RangeText.Text = "读取失败";
-            ScopeNoteText.Text = string.Empty;
             ChartEmptyText.IsVisible = true;
             ChartEmptyText.Text = $"读取会话记录失败：{_loadError}";
             ChartLegend.Children.Clear();
@@ -484,13 +501,19 @@ public partial class HistoryWindow : Window
         UpdateRangeText();
         var report = _report ?? _index.Report(_rangeStartDate, _rangeEndDate, SourceFilter);
         _days = report.Days;
-        ScopeNoteText.Text = $"{ScopeNoteText.Text} · {report.Totals.Requests:N0} 条响应";
         var previous = _hasPrevious ? _previousReport?.Totals : null;
         UpdateSummary(report, previous);
-        _providerBreakdown = _index.Breakdown(_rangeStartDate, _rangeEndDate, SourceFilter,
+        var providerRows = _index.Breakdown(_rangeStartDate, _rangeEndDate, SourceFilter,
             UsageBreakdownDimension.Provider);
-        _modelBreakdown = _index.Breakdown(_rangeStartDate, _rangeEndDate, SourceFilter,
+        var modelRows = _index.Breakdown(_rangeStartDate, _rangeEndDate, SourceFilter,
             UsageBreakdownDimension.Model);
+        var peaks = PeaksForSelection(_rangeStartDate, _rangeEndDate);
+        _providerBreakdown = providerRows
+            .Select(row => row with { PeakSpeed = PeakFor(peaks.ProviderPeaks, row.Key) })
+            .ToArray();
+        _modelBreakdown = modelRows
+            .Select(row => row with { PeakSpeed = PeakFor(peaks.ModelPeaks, row.Key) })
+            .ToArray();
         RenderBreakdownTable();
         UpdateLegend();
         ToolTip.SetTip(RefreshHistoryButton, _refreshNote ?? RefreshButtonTip);
@@ -504,18 +527,39 @@ public partial class HistoryWindow : Window
         RangeText.Text = _rangeStartDate == _rangeEndDate
             ? $"{_rangeStartDate:yyyy/MM/dd} · 1 天"
             : $"{_rangeStartDate:yyyy/MM/dd} – {_rangeEndDate:yyyy/MM/dd} · {days} 天";
-        var sourceLabel = _sourceKey == "all" ? "全部来源" : LiveSources.DisplayName(_sourceKey);
-        ScopeNoteText.Text = $"{DeviceScopeLabel()} · {sourceLabel}";
     }
 
-    private string DeviceScopeLabel()
+    /// <summary>只有当前选择包含本机时，才有可读取的逐请求原始日志。</summary>
+    private bool IncludesLocalPeaks =>
+        !_usageSyncEnabled
+        || string.Equals(_deviceKey, UsageSyncRows.AllDevices, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(_deviceKey, App.LocalDeviceId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(_deviceKey, _state?.LocalDeviceId, StringComparison.OrdinalIgnoreCase);
+
+    private static double? PeakFor(IReadOnlyDictionary<string, double> peaks, string key) =>
+        peaks.TryGetValue(key, out var peak) ? peak : null;
+
+    /// <summary>
+    /// 本机用原始日志实时计算；其他设备读取其快照中随每日汇总传来的实测峰值。各设备取最高值，
+    /// 不跨设备相加。旧版设备的快照没有峰值时只少一份样本，不影响其余统计。
+    /// </summary>
+    private HistoryPeakSpeeds PeaksForSelection(DateOnly from, DateOnly toInclusive)
     {
-        if (!_usageSyncEnabled) return "本机会话";
-        if (_deviceKey == UsageSyncRows.AllDevices)
-            return _deviceSnapshots.Count > 1 ? "全部设备" : "仅本机";
-        var device = _deviceSnapshots.FirstOrDefault(item => item.DeviceId == _deviceKey);
-        if (device is null) return "全部设备";
-        return device.DeviceId == App.LocalDeviceId ? "本机" : device.DeviceName;
+        var peaks = IncludesLocalPeaks
+            ? HistoryPeakSpeedReader.Compute(_localPeakResponses, from, toInclusive, SourceFilter)
+            : HistoryPeakSpeeds.Empty;
+        IEnumerable<UsageSyncSnapshot> devices = _deviceKey == UsageSyncRows.AllDevices
+            ? _deviceSnapshots
+            : _deviceSnapshots.Where(device =>
+                string.Equals(device.DeviceId, _deviceKey, StringComparison.OrdinalIgnoreCase));
+        foreach (var device in devices)
+        {
+            if (device.Peaks is not { Count: > 0 } samples) continue;
+            peaks = HistoryPeakSpeeds.Combine(peaks,
+                HistoryPeakSpeedReader.Resolve(samples, from, toInclusive, SourceFilter));
+        }
+
+        return peaks;
     }
 
     // ------------------------------------------------------------------
@@ -702,6 +746,7 @@ public partial class HistoryWindow : Window
         SetSortHeader(SortTokensButton, SortTokensArrow, UsageBreakdownSortColumn.Tokens);
         SetSortHeader(SortCacheButton, SortCacheArrow, UsageBreakdownSortColumn.CacheHitRate);
         SetSortHeader(SortSpeedButton, SortSpeedArrow, UsageBreakdownSortColumn.Speed);
+        SetSortHeader(SortFastestSpeedButton, SortFastestSpeedArrow, UsageBreakdownSortColumn.FastestSpeed);
     }
 
     private void SetSortHeader(Button button, TextBlock arrow, UsageBreakdownSortColumn column)
@@ -761,6 +806,9 @@ public partial class HistoryWindow : Window
         AddBreakdownValue(grid, 4, FormatHitRate(row.CacheHitRate), muted: row.CacheHitRate is null);
         AddBreakdownValue(grid, 5, row.AverageSpeed is { } speed ? $"{FormatRate(speed)} tok/s" : "—",
             muted: row.AverageSpeed is null);
+        AddBreakdownValue(grid, 6,
+            row.PeakSpeed is { } fastest ? $"{FormatRate(fastest)} tok/s" : "—",
+            muted: row.PeakSpeed is null);
 
         return new Border
         {

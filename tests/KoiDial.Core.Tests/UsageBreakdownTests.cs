@@ -77,14 +77,15 @@ public sealed class UsageBreakdownTests
     [Fact]
     public void Sorting_is_stable_and_keeps_missing_numeric_samples_last()
     {
-        UsageBreakdownRow Make(string name, long requests, long cost, long cached, long measuredMs, long measuredOutput) =>
+        UsageBreakdownRow Make(string name, long requests, long cost, long cached, long measuredMs, long measuredOutput,
+            double? peak = null) =>
             new(name.ToLowerInvariant(), name, new DailyUsageTotals(requests, 100, cached, 0, 0, 0, cost, 0,
-                measuredOutput, measuredMs));
+                measuredOutput, measuredMs), peak);
         UsageBreakdownRow[] rows =
         [
-            Make("Alpha", 2, 500, 0, 0, 0),
-            Make("Beta", 5, 100, 50, 1000, 20_000),
-            Make("Gamma", 2, 300, 75, 1000, 10_000),
+            Make("Alpha", 2, 500, 0, 0, 0, peak: 50),
+            Make("Beta", 5, 100, 50, 1000, 20_000, peak: 25),
+            Make("Gamma", 2, 300, 75, 1000, 10_000, peak: 40),
             Make("Delta", 1, 50, 0, 0, 0)
         ];
 
@@ -100,5 +101,9 @@ public sealed class UsageBreakdownTests
             UsageBreakdowns.Sort(rows, UsageBreakdownSortColumn.Speed, descending: true).Select(item => item.Name));
         Assert.Equal(["Gamma", "Beta", "Alpha", "Delta"],
             UsageBreakdowns.Sort(rows, UsageBreakdownSortColumn.Speed, descending: false).Select(item => item.Name));
+        Assert.Equal(["Alpha", "Gamma", "Beta", "Delta"],
+            UsageBreakdowns.Sort(rows, UsageBreakdownSortColumn.FastestSpeed, descending: true).Select(item => item.Name));
+        Assert.Equal(["Beta", "Gamma", "Alpha", "Delta"],
+            UsageBreakdowns.Sort(rows, UsageBreakdownSortColumn.FastestSpeed, descending: false).Select(item => item.Name));
     }
 }

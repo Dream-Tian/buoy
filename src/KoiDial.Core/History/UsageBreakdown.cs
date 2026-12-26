@@ -16,11 +16,12 @@ public enum UsageBreakdownSortColumn
     Cost,
     Tokens,
     CacheHitRate,
-    Speed
+    Speed,
+    FastestSpeed
 }
 
 /// <summary>所选日期范围内的一行供应商或模型汇总。数值口径与日汇总及 CSV 相同。</summary>
-public sealed record UsageBreakdownRow(string Key, string Name, DailyUsageTotals Totals)
+public sealed record UsageBreakdownRow(string Key, string Name, DailyUsageTotals Totals, double? PeakSpeed = null)
 {
     public long TotalTokens => Totals.TotalTokens;
 
@@ -106,6 +107,7 @@ public static class UsageBreakdowns
             UsageBreakdownSortColumn.Tokens => Order(rows, row => row.TotalTokens, descending),
             UsageBreakdownSortColumn.CacheHitRate => OrderNullable(rows, row => row.CacheHitRate, descending),
             UsageBreakdownSortColumn.Speed => OrderNullable(rows, row => row.AverageSpeed, descending),
+            UsageBreakdownSortColumn.FastestSpeed => OrderNullable(rows, row => row.PeakSpeed, descending),
             _ => throw new ArgumentOutOfRangeException(nameof(column), column, null)
         };
         return ordered.ThenBy(row => row.Name, StringComparer.Ordinal).ToArray();

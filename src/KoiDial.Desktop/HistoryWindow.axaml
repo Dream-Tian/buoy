@@ -140,8 +140,6 @@
                      Foreground="{DynamicResource AppTextBrush}" />
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock x:Name="RangeText" Classes="muted" FontSize="10" Text="—" />
-            <TextBlock Text="·" Classes="muted" FontSize="10" />
-            <TextBlock x:Name="ScopeNoteText" Classes="muted" FontSize="10" />
           </StackPanel>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -297,7 +295,7 @@
           </Border>
 
           <Grid Grid.Row="1" Margin="16,0,10,0"
-                ColumnDefinitions="2.5*,1*,1.1*,1*,1.15*,1.15*">
+                ColumnDefinitions="2.3*,1*,1.05*,1*,1.1*,1.1*,1.15*">
             <TextBlock x:Name="BreakdownNameHeader" Text="供应商" FontSize="10"
                        Foreground="{DynamicResource AppMutedBrush}" VerticalAlignment="Center" />
             <Button x:Name="SortRequestsButton" Grid.Column="1" Classes="tableHeader sorted"
@@ -351,6 +349,20 @@
                              Foreground="{DynamicResource AppMutedBrush}" />
                 </Border>
                 <TextBlock x:Name="SortSpeedArrow" Text="↓" FontSize="9" IsVisible="False" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="SortFastestSpeedButton" Grid.Column="6" Classes="tableHeader"
+                    Tag="FastestSpeed" Click="BreakdownSort_Click"
+                    AutomationProperties.Name="按最快速度排序"
+                    ToolTip.Tip="与主界面同口径的 3 秒实测滑窗峰值。本机从逐条日志计算，其他设备同步各自的实测峰值后取最高值，不相加；没有逐请求样本时显示 —。">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="最快速度" FontSize="10" />
+                <Border Width="12" Height="12" CornerRadius="6" VerticalAlignment="Center"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="?" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Foreground="{DynamicResource AppMutedBrush}" />
+                </Border>
+                <TextBlock x:Name="SortFastestSpeedArrow" Text="↓" FontSize="9" IsVisible="False" />
               </StackPanel>
             </Button>
           </Grid>

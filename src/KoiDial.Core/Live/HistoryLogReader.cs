@@ -433,6 +433,12 @@ public sealed class HistoryLogReader : IDisposable
         Index.Read<LiveResponse>(0, from, to, batch.Files)
             .OrderBy(r => r.EndMs).ThenBy(r => r.Key, StringComparer.Ordinal).ToArray();
 
+    /// <summary>
+    /// 读取本机索引里仍保留的全部逐条响应，用于计算历史峰值。不触发磁盘扫描，使用最近一次刷新后的索引。
+    /// </summary>
+    public Task<IReadOnlyList<LiveResponse>> ReadHistoricalResponsesAsync(CancellationToken ct = default) =>
+        Run<IReadOnlyList<LiveResponse>>(() => Index.ReadHistoricalResponses(), ct);
+
     public Task<IReadOnlyList<TokenUsageEvent>> ReadWorkBuddyAsync(DateTime since, bool international,
         bool domestic, CancellationToken ct = default) => Run(() =>
     {

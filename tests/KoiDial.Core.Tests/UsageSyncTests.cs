@@ -579,6 +579,44 @@ public sealed class UsageSyncTests : IDisposable
     }
 
     [Fact]
+    public void Measured_peak_samples_sync_with_daily_rows_and_only_rewrite_when_their_values_change()
+    {
+        var folder = new UsageSyncFolder(_root);
+        var id = Guid.NewGuid().ToString("N");
+        var rows = new[] { Row("2026-12-20", "dsh", "model-a", requests: 2) };
+        HistoryPeakSpeedSample[] peaks =
+        [
+            new("2026-12-20", HistoryPeakScopes.Provider, "dsh", "", 226.5),
+            new("2026-12-20", HistoryPeakScopes.SourceModel, "dsh", "model-a", 180.25)
+        ];
+
+        var first = folder.PublishAndRead(id, "MacBook", rows, 480, 1000, peaks: peaks);
+        Assert.True(first.Wrote);
+        Assert.Equal(1, first.Local.Revision);
+        Assert.Equal(peaks, first.Local.Peaks);
+        var device = Assert.Single(folder.Read().Devices);
+        Assert.Equal(peaks, device.Peaks);
+        Assert.Equal(first.Local.Rows, device.Rows);
+
+        var unchanged = folder.PublishAndRead(id, "MacBook", rows, 480, 2000,
+            peaks: peaks.Reverse().ToArray());
+        Assert.False(unchanged.Wrote);
+        Assert.Equal(1, unchanged.Local.Revision);
+
+        var changed = folder.PublishAndRead(id, "MacBook", rows, 480, 3000,
+            peaks: [new("2026-12-20", HistoryPeakScopes.Provider, "dsh", "", 300)]);
+        Assert.True(changed.Wrote);
+        Assert.Equal(2, changed.Local.Revision);
+        Assert.Equal(300, Assert.Single(changed.Local.Peaks!).Speed);
+        Assert.Equal(rows, changed.Local.Rows);
+
+        var cleared = folder.PublishAndRead(id, "MacBook", rows, 480, 4000);
+        Assert.True(cleared.Wrote);
+        Assert.Equal(3, cleared.Local.Revision);
+        Assert.Null(cleared.Local.Peaks);
+    }
+
+    [Fact]
     public void Account_scoped_multi_device_spend_raises_the_same_official_percent_cap_estimate()
     {
         const long hour = 3_600_000;

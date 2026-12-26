@@ -8,7 +8,7 @@ namespace KoiDial.History;
 /// <summary>
 /// 多设备同步里一台设备的每日汇总快照。<see cref="Revision"/> 只在一台设备内部递增，
 /// 用来在单设备文件重复 / 冲突时选最新的一份；跨设备不做比较。
-/// 快照只带每日计数，不带原始日志、对话内容或本机文件游标。
+/// 快照只带每日计数和计算后的分组峰值，不带原始日志、对话内容或本机文件游标。
 /// </summary>
 public sealed record UsageSyncSnapshot(
     [property: JsonPropertyName("schema_version")] int SchemaVersion,
@@ -18,7 +18,10 @@ public sealed record UsageSyncSnapshot(
     [property: JsonPropertyName("updated_at_ms")] long UpdatedAtMs,
     [property: JsonPropertyName("timezone_offset_minutes")] int TimezoneOffsetMinutes,
     [property: JsonPropertyName("rows")] IReadOnlyList<DailyUsageRow> Rows,
-    [property: JsonPropertyName("quota")] UsageSyncQuota? Quota = null);
+    [property: JsonPropertyName("quota")] UsageSyncQuota? Quota = null,
+    [property: JsonPropertyName("peaks")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<HistoryPeakSpeedSample>? Peaks = null);
 
 /// <summary>
 /// 逐条 Codex 响应的最小花费信息，用来在账户级 5h / 7d 窗口里合并各设备用量。
@@ -459,6 +462,7 @@ public sealed class UsageSyncFolder
     /// <param name="timezoneOffsetMinutes">本机当前 UTC 偏移，用于未来跨时区展示。</param>
     /// <param name="nowMs">快照更新时刻，Unix 毫秒。</param>
     /// <param name="forceWrite">即使内容没变也递增 revision 写一份。</param>
+    /// <param name="peaks">本机按日、来源、模型计算的实测峰值；旧版调用不传时保持缺省。</param>
     public UsageSyncFolderWriteResult PublishAndRead(
         string deviceId,
         string deviceName,
@@ -466,7 +470,8 @@ public sealed class UsageSyncFolder
         int timezoneOffsetMinutes,
         long nowMs,
         bool forceWrite = false,
-        UsageSyncQuota? quota = null)
+        UsageSyncQuota? quota = null,
+        IReadOnlyList<HistoryPeakSpeedSample>? peaks = null)
     {
         var normalizedId = NormalizeDeviceId(deviceId);
         var normalizedName = UsageSyncIdentity.NormalizeDeviceName(deviceName);
@@ -502,11 +507,14 @@ public sealed class UsageSyncFolder
             var normalizedRows = own is not null && RowsEqual(own.Rows, rows) ? own.Rows : NormalizeRows(rows);
             var normalizedQuota = own is not null && QuotasEqual(own.Quota, quota)
                 ? own.Quota : UsageSyncQuotaData.Normalize(quota);
+            var normalizedPeaks = own is not null && PeaksEqual(own.Peaks, peaks)
+                ? own.Peaks : HistoryPeakSpeedData.Normalize(peaks);
             var same = !needsRecovery && own is not null
                        && own.DeviceName == normalizedName
                        && own.TimezoneOffsetMinutes == offset
                        && RowsEqual(own.Rows, normalizedRows)
-                       && QuotasEqual(own.Quota, normalizedQuota);
+                       && QuotasEqual(own.Quota, normalizedQuota)
+                       && PeaksEqual(own.Peaks, normalizedPeaks);
             if (same && !forceWrite)
             {
                 return new UsageSyncFolderWriteResult(own!, false, before);
@@ -522,7 +530,8 @@ public sealed class UsageSyncFolder
                 Math.Max(0, nowMs),
                 offset,
                 normalizedRows,
-                normalizedQuota);
+                normalizedQuota,
+                normalizedPeaks);
             if (!TryWriteSnapshot(local, path))
             {
                 var advice = normalizedQuota is null
@@ -720,7 +729,8 @@ public sealed class UsageSyncFolder
             Math.Max(0, snapshot.UpdatedAtMs),
             Math.Clamp(snapshot.TimezoneOffsetMinutes, -14 * 60, 14 * 60),
             NormalizeRows(snapshot.Rows),
-            UsageSyncQuotaData.Normalize(snapshot.Quota));
+            UsageSyncQuotaData.Normalize(snapshot.Quota),
+            HistoryPeakSpeedData.Normalize(snapshot.Peaks));
         if (FileStamp.Read(stream) != stamp)
         {
             problem = "文件正在更新，请稍后重试";
@@ -843,6 +853,10 @@ public sealed class UsageSyncFolder
 
     private static bool RowsEqual(IReadOnlyList<DailyUsageRow> left, IReadOnlyList<DailyUsageRow> right) =>
         ReferenceEquals(left, right) || left.Count == right.Count && left.SequenceEqual(right);
+
+    private static bool PeaksEqual(
+        IReadOnlyList<HistoryPeakSpeedSample>? left, IReadOnlyList<HistoryPeakSpeedSample>? right) =>
+        ReferenceEquals(left, right) || left is not null && right is not null && left.SequenceEqual(right);
 
     private static bool QuotasEqual(UsageSyncQuota? left, UsageSyncQuota? right)
     {

@@ -337,6 +337,16 @@ internal sealed partial class SessionIndex : IDisposable
             """, kind, from, to, paths).Select(data => JsonSerializer.Deserialize<T>(data)!).ToArray();
     }
 
+    /// <summary>本机历史上全部可用的原始响应，同一请求只保留首次入库的那条。</summary>
+    internal LiveResponse[] ReadHistoricalResponses() =>
+        Strings("""
+            SELECT e.data FROM events e
+            WHERE e.kind=0 AND NOT EXISTS (
+                SELECT 1 FROM events other
+                WHERE other.kind=e.kind AND other.id=e.id AND other.rowid<e.rowid)
+            ORDER BY e.ts, e.id
+            """).Select(data => JsonSerializer.Deserialize<LiveResponse>(data)!).ToArray();
+
     /// <summary>
     /// 用一个数据库来源的完整快照替换它上次留下的事件（OpenCode 这类不在磁盘逐行追加的来源）。
     /// 旧日期会标脏，让日报表按新快照重算。

@@ -38,6 +38,7 @@ public partial class App : Application
     // 仅在 UsageSyncGate 内使用，切换共享路径或关闭同步就释放旧目录的缓存。
     private static UsageSyncFolder? _syncFolder;
     private static (WeakReference<HistoryReadResult> History, UsageSyncQuota Quota)? _capturedQuota;
+    private static (long UpdatedAtMs, IReadOnlyList<HistoryPeakSpeedSample>? Peaks)? _capturedPeaks;
 
     public static string LocalDeviceId => LocalDeviceIdValue;
 
@@ -470,6 +471,7 @@ public partial class App : Application
             {
                 _syncFolder = null;
                 _capturedQuota = null;
+                _capturedPeaks = null;
                 var localOnly = new UsageSyncViewState(
                     false, folder, localId, localName, new[] { localView }, true, null,
                     Array.Empty<string>(), 0, 0) { SourceWarning = sourceWarning };
@@ -488,11 +490,13 @@ public partial class App : Application
                 if (settings.ChatGptQuotaEnabled && settings.CodexLiveEnabled)
                     quota = await CaptureUsageSyncQuotaAsync(nowMs).ConfigureAwait(false);
                 else _capturedQuota = null;
+                var peaks = await CaptureUsageSyncPeaksAsync(snapshot).ConfigureAwait(false);
+                if (peaks is not null) localView = localView with { Peaks = peaks };
 
                 var result = await Task.Run(() =>
                 {
                     if (recheck) syncFolder.InvalidateCache();
-                    return syncFolder.PublishAndRead(localId, localName, snapshot.Rows, offset, nowMs, forceWrite, quota);
+                    return syncFolder.PublishAndRead(localId, localName, snapshot.Rows, offset, nowMs, forceWrite, quota, peaks);
                 }).ConfigureAwait(false);
                 if (result.PublishError is { } error) throw new InvalidDataException(error);
                 var devices = result.Read.Devices.ToList();
@@ -554,7 +558,44 @@ public partial class App : Application
     {
         if (_syncFolder is not null && _syncFolder.RootPath == Path.GetFullPath(folder)) return _syncFolder;
         _capturedQuota = null;
+        _capturedPeaks = null;
         return _syncFolder = new UsageSyncFolder(folder);
+    }
+
+    /// <summary>
+    /// 从本机保留的逐请求日志计算每日峰值，供其他设备的历史表合并。没有逐请求日志的来源不会生成样本；
+    /// 只有原始响应发生更新后才重新计算，结果以每日分组速度写入同步快照，不传原始日志。
+    /// </summary>
+    private static async Task<IReadOnlyList<HistoryPeakSpeedSample>?> CaptureUsageSyncPeaksAsync(
+        DailyUsageSnapshot snapshot)
+    {
+        if (_capturedPeaks is { } cached && cached.UpdatedAtMs == snapshot.UpdatedAtMs) return cached.Peaks;
+        var days = new HashSet<string>(StringComparer.Ordinal);
+        DateOnly? first = null, last = null;
+        foreach (var row in snapshot.Rows)
+        {
+            if (!DailyUsageTime.TryParseDay(row.Day, out var day)) continue;
+            days.Add(row.Day);
+            if (first is null || day < first) first = day;
+            if (last is null || day > last) last = day;
+        }
+
+        if (first is null || last is null) return null;
+        try
+        {
+            var responses = await HistoryReader.ReadHistoricalResponsesAsync().ConfigureAwait(false);
+            var samples = HistoryPeakSpeedReader.ComputeDaily(responses, first.Value, last.Value)
+                .Where(sample => days.Contains(sample.Day))
+                .ToArray();
+            IReadOnlyList<HistoryPeakSpeedSample>? result = samples.Length > 0 ? samples : null;
+            _capturedPeaks = (snapshot.UpdatedAtMs, result);
+            return result;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Trace.WriteLine($"KoiDial usage sync peak capture failed: {exception.GetType().Name}: {exception.Message}");
+            return null;
+        }
     }
 
     /// <summary>
