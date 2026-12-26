@@ -69,10 +69,6 @@ public partial class SettingsWindow : Window
         var settings = App.Settings;
         ShellBorder.CornerRadius = new CornerRadius(settings.NormalizedCornerRadius);
         BuildLiveSourceRows();
-        LiveInputTpmBox.IsChecked = settings.ShowLiveInputTpm;
-        LiveOutputSpeedBox.IsChecked = settings.ShowLiveOutputSpeed;
-        LiveTodayOutputBox.IsChecked = settings.ShowLiveTodayOutput;
-        LiveCacheHitRateBox.IsChecked = settings.ShowLiveCacheHitRate;
         VisibleOnlyBox.IsChecked = settings.RefreshOnlyWhenVisible;
         KeepOnTopBox.IsChecked = settings.KeepWindowOnTop;
         MiniModeBox.IsChecked = settings.MiniMode;
@@ -469,19 +465,6 @@ public partial class SettingsWindow : Window
         }
 
         return path;
-    }
-
-    private void LiveColumnBox_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_loading) return;
-        Save(App.Settings with
-        {
-            ShowLiveInputTpm = LiveInputTpmBox.IsChecked == true,
-            ShowLiveOutputSpeed = LiveOutputSpeedBox.IsChecked == true,
-            ShowLiveTodayOutput = LiveTodayOutputBox.IsChecked == true,
-            ShowLiveCacheHitRate = LiveCacheHitRateBox.IsChecked == true
-        });
-        _mainWindow?.ApplyLiveColumns();
     }
 
     private void LiveSourceBox_Click(object? sender, RoutedEventArgs e)
@@ -1084,7 +1067,7 @@ public partial class SettingsWindow : Window
         if (state is not null && !state.Matches(settings)) state = null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var status = SyncStatus.Describe(settings, state, now);
-        SyncStatusText.Text = _syncBusy ? "正在检查共享文件夹…" : status.Title;
+          SyncStatusText.Text = _syncBusy ? "正在检查共享文件夹…" : status.TitleWithoutDeviceCount;
         SyncNowButton.IsEnabled = settings.HasUsageSync && !_syncBusy;
         SyncNowButton.Content = status.CanRetry ? "立即重试" : "立即同步";
         SyncDot.Classes.Set("sync-ok", !_syncBusy && status.Condition == SyncCondition.Complete);
@@ -1135,7 +1118,7 @@ public partial class SettingsWindow : Window
     {
         SyncDeviceList.Children.Clear();
         var devices = state.OrderedDevices.ToList();
-        SyncDeviceHintText.Text = $"共 {devices.Count} 台 · 发现 {state.ScannedFiles} 个文件。下方时间是快照最后写入时间。";
+        SyncDeviceHintText.Text = $"发现 {state.ScannedFiles} 个文件。下方时间是快照最后写入时间。";
 
         for (var index = 0; index < devices.Count; index++)
         {

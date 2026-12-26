@@ -171,17 +171,6 @@
 
           <StackPanel x:Name="AppearancePage" IsVisible="False" Spacing="8">
             <Border Classes="group" Padding="12,10">
-              <StackPanel Spacing="5">
-                <TextBlock Classes="section-title" Text="「现在」页显示列" />
-                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
-                  <CheckBox x:Name="LiveInputTpmBox" Content="输入 TPM" Click="LiveColumnBox_Click" />
-                  <CheckBox x:Name="LiveOutputSpeedBox" Grid.Column="1" Content="输出 tok/s" Click="LiveColumnBox_Click" />
-                  <CheckBox x:Name="LiveTodayOutputBox" Grid.Row="1" Content="今日输出" Click="LiveColumnBox_Click" />
-                  <CheckBox x:Name="LiveCacheHitRateBox" Grid.Row="1" Grid.Column="1" Content="缓存命中率" Click="LiveColumnBox_Click" />
-                </Grid>
-              </StackPanel>
-            </Border>
-            <Border Classes="group" Padding="12,10">
               <StackPanel Spacing="9">
                 <TextBlock Classes="section-title" Text="主题" />
                 <Grid ColumnDefinitions="*,Auto">

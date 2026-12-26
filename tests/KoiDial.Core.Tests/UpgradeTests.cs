@@ -12,30 +12,31 @@ namespace KoiDial.Core.Tests;
 public sealed class UpgradeTests
 {
     [Fact]
-    public void Live_columns_default_to_visible_and_persist_every_combination()
+    public void Legacy_live_column_settings_are_ignored_without_losing_other_options()
     {
         using var home = new LiveTestHome();
         var store = new CrossSettingsStore(home.Root, new LiveSourceDetector(home.Root, "", [], _ => null));
-        File.WriteAllText(Path.Combine(home.Root, "app-settings.json"), """{"UseDarkTheme":true}""");
-        var initial = store.Load();
-        Assert.True(initial.ShowLiveInputTpm && initial.ShowLiveOutputSpeed
-            && initial.ShowLiveTodayOutput && initial.ShowLiveCacheHitRate);
-        for (var mask = 0; mask < 16; mask++)
-        {
-            store.Save(initial with
+        var path = Path.Combine(home.Root, "app-settings.json");
+        File.WriteAllText(path, """
             {
-                ShowLiveInputTpm = (mask & 1) != 0,
-                ShowLiveOutputSpeed = (mask & 2) != 0,
-                ShowLiveTodayOutput = (mask & 4) != 0,
-                ShowLiveCacheHitRate = (mask & 8) != 0
-            });
-            var saved = store.Load();
-            Assert.Equal((mask & 1) != 0, saved.ShowLiveInputTpm);
-            Assert.Equal((mask & 2) != 0, saved.ShowLiveOutputSpeed);
-            Assert.Equal((mask & 4) != 0, saved.ShowLiveTodayOutput);
-            Assert.Equal((mask & 8) != 0, saved.ShowLiveCacheHitRate);
-            Assert.True(saved.UseDarkTheme);
-        }
+              "UseDarkTheme": true,
+              "ShowLiveInputTpm": false,
+              "ShowLiveOutputSpeed": false,
+              "ShowLiveTodayOutput": false,
+              "ShowLiveCacheHitRate": false
+            }
+            """);
+        var loaded = store.Load();
+        Assert.True(loaded.UseDarkTheme);
+
+        store.Save(loaded with { MiniMode = true });
+        var savedText = File.ReadAllText(path);
+        Assert.DoesNotContain("ShowLiveInputTpm", savedText);
+        Assert.DoesNotContain("ShowLiveOutputSpeed", savedText);
+        Assert.DoesNotContain("ShowLiveTodayOutput", savedText);
+        Assert.DoesNotContain("ShowLiveCacheHitRate", savedText);
+        var saved = store.Load();
+        Assert.True(saved.UseDarkTheme && saved.MiniMode);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -25,10 +26,12 @@ public partial class HistoryWindow : Window
 {
     private const double ChartLeft = 46;
     private const double ChartRight = 42;
-    private const double ChartTop = 16;
-    private const double ChartBottom = 24;
+    private const double ChartTop = 12;
+    private const double ChartBottom = 22;
     private const double ChartTooltipWidth = 260;
     private const double ChartTooltipContentWidth = ChartTooltipWidth - 22;
+    private const string RefreshButtonTip = "重新检查本机日志和共享文件夹";
+    private const string ExportButtonTip = "导出当前筛选范围的全部用量为 CSV";
 
     private string _rangeKey = DailyUsageRanges.DefaultKey;
     private string _sourceKey = "all";
@@ -57,7 +60,7 @@ public partial class HistoryWindow : Window
     private UsageBreakdownDimension _breakdownDimension = UsageBreakdownDimension.Provider;
     private UsageBreakdownSortColumn _breakdownSortColumn = UsageBreakdownSortColumn.Requests;
     private bool _breakdownSortDescending = true;
-    private const string BreakdownColumnDefinitions = "2.4*,1*,1.1*,1*,1.1*,1*,1*,0.8*";
+    private const string BreakdownColumnDefinitions = "2.5*,1*,1.1*,1*,1.15*,1.15*";
     private string? _loadError;
     private string? _refreshNote;
     private double _chartWidth;
@@ -98,10 +101,8 @@ public partial class HistoryWindow : Window
         App.ThemeApplied += ApplySourcePopupMaterial;
         PointerPressed += (_, eventArgs) =>
         {
-            if (eventArgs.Source is Visual source &&
-                source.FindAncestorOfType<Button>() is null &&
-                source.FindAncestorOfType<ScrollViewer>() is null &&
-                eventArgs.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            if (eventArgs.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
+                !IsInteractiveSource(eventArgs.Source))
             {
                 BeginMoveDrag(eventArgs);
             }
@@ -113,7 +114,10 @@ public partial class HistoryWindow : Window
             if (App.UsageSyncState is { } state && state.Matches(App.Settings)) RefreshSyncedUsage(state);
             await LoadAsync();
         };
-        SizeChanged += (_, _) => DrawChart();
+        // 图表画布尺寸由布局决定：明细表增删行、窗口缩放都会改变它的高度。
+        // 监听画布自身而不是窗口，才能保证重绘时用到的 Bounds 已经是最新值，
+        // 否则会按旧高度绘制，底部柱子和日期标签超出画布被裁掉。
+        HistoryChartCanvas.SizeChanged += (_, _) => DrawChart();
         HistoryChartCanvas.PointerMoved += HistoryChartCanvas_PointerMoved;
         HistoryChartCanvas.PointerExited += HistoryChartCanvas_PointerExited;
         Closed += (_, _) =>
@@ -124,6 +128,25 @@ public partial class HistoryWindow : Window
             App.ThemeApplied -= ApplySourcePopupMaterial;
             App.SyncActivationPolicySoon();
         };
+    }
+
+    /// <summary>
+    /// 指针落在按钮、下拉框、输入框、滚动区这类控件上时不当作窗口拖动，交给控件自己处理。
+    /// ComboBox 未展开时不会把 PointerPressed 标记为已处理，如果这里不排除，
+    /// 按下就会进入系统的窗口拖动循环并吞掉释放事件，导致下拉列表无法展开。
+    /// 判断从命中元素自身开始向上找，避免命中控件本身时漏判。
+    /// </summary>
+    private static bool IsInteractiveSource(object? source)
+    {
+        for (var node = source as Visual; node is not null; node = node.GetVisualParent())
+        {
+            if (node is Button or TextBox or CheckBox or Slider or ComboBox or ScrollBar or ScrollViewer)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal void ApplyShellStyle()
@@ -161,6 +184,9 @@ public partial class HistoryWindow : Window
         RefreshHistoryButton.Classes.Set("feedback-error", false);
         RefreshHistoryButton.Classes.Set("feedback-busy", false);
         RefreshHistoryButton.Content = "刷新";
+        ToolTip.SetTip(RefreshHistoryButton, _loadError is not null
+            ? $"刷新失败：{_loadError}"
+            : _refreshNote ?? RefreshButtonTip);
     }
 
     private void ResetExportButtonFeedback()
@@ -170,6 +196,7 @@ public partial class HistoryWindow : Window
         ExportButton.Classes.Set("feedback-error", false);
         ExportButton.Classes.Set("feedback-busy", false);
         ExportButton.Content = "导出 CSV";
+        ToolTip.SetTip(ExportButton, ExportButtonTip);
     }
 
     private void UpdateButtonStates()
@@ -447,7 +474,7 @@ public partial class HistoryWindow : Window
             ChartEmptyText.Text = $"读取会话记录失败：{_loadError}";
             ChartLegend.Children.Clear();
             HistoryChartCanvas.Children.Clear();
-            UnpricedNoteText.Text = string.Empty;
+            ToolTip.SetTip(RefreshHistoryButton, $"刷新失败：{_loadError}");
             _providerBreakdown = [];
             _modelBreakdown = [];
             RenderBreakdownTable();
@@ -466,13 +493,7 @@ public partial class HistoryWindow : Window
             UsageBreakdownDimension.Model);
         RenderBreakdownTable();
         UpdateLegend();
-        UpdateFooter(report);
-        if (_refreshNote is not null)
-        {
-            UnpricedNoteText.Text = string.IsNullOrEmpty(UnpricedNoteText.Text)
-                ? _refreshNote
-                : $"{UnpricedNoteText.Text} · {_refreshNote}";
-        }
+        ToolTip.SetTip(RefreshHistoryButton, _refreshNote ?? RefreshButtonTip);
 
         DrawChart();
     }
@@ -491,7 +512,7 @@ public partial class HistoryWindow : Window
     {
         if (!_usageSyncEnabled) return "本机会话";
         if (_deviceKey == UsageSyncRows.AllDevices)
-            return _deviceSnapshots.Count > 1 ? $"全部 {_deviceSnapshots.Count} 台" : "仅本机";
+            return _deviceSnapshots.Count > 1 ? "全部设备" : "仅本机";
         var device = _deviceSnapshots.FirstOrDefault(item => item.DeviceId == _deviceKey);
         if (device is null) return "全部设备";
         return device.DeviceId == App.LocalDeviceId ? "本机" : device.DeviceName;
@@ -659,7 +680,7 @@ public partial class HistoryWindow : Window
         var source = providers ? _providerBreakdown : _modelBreakdown;
         var rows = UsageBreakdowns.Sort(source, _breakdownSortColumn, _breakdownSortDescending);
         BreakdownEmptyText.IsVisible = rows.Count == 0;
-        BreakdownScroll.MinHeight = rows.Count == 0 ? 60 : 0;
+        BreakdownScroll.MinHeight = rows.Count == 0 ? 48 : 0;
         if (rows.Count == 0)
         {
             BreakdownEmptyText.Text = _loadError is not null
@@ -698,22 +719,22 @@ public partial class HistoryWindow : Window
     {
         var grid = new Grid
         {
-            Height = 38,
-            Margin = new Thickness(20, 0, 12, 0),
+            Height = 32,
+            Margin = new Thickness(16, 0, 10, 0),
             ColumnDefinitions = new ColumnDefinitions(BreakdownColumnDefinitions)
         };
         var label = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 7,
+            Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center
         };
         if (showSourceColor)
         {
             label.Children.Add(new Ellipse
             {
-                Width = 6,
-                Height = 6,
+                Width = 5,
+                Height = 5,
                 Fill = Brush(LiveSources.BrushKey(row.Key)),
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -722,7 +743,7 @@ public partial class HistoryWindow : Window
         var name = new TextBlock
         {
             Text = row.Name,
-            FontSize = 12,
+            FontSize = 11.5,
             Foreground = Brush("AppTextBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -738,10 +759,8 @@ public partial class HistoryWindow : Window
             muted: totals.Requests > 0 && totals.PricedRequests == 0 && totals.UnpricedRequests > 0);
         AddBreakdownValue(grid, 3, FormatCount(row.TotalTokens));
         AddBreakdownValue(grid, 4, FormatHitRate(row.CacheHitRate), muted: row.CacheHitRate is null);
-        AddBreakdownValue(grid, 5, "—", muted: true);
-        AddBreakdownValue(grid, 6, row.AverageSpeed is { } speed ? $"{FormatRate(speed)} tok/s" : "—",
+        AddBreakdownValue(grid, 5, row.AverageSpeed is { } speed ? $"{FormatRate(speed)} tok/s" : "—",
             muted: row.AverageSpeed is null);
-        AddBreakdownValue(grid, 7, "—", muted: true);
 
         return new Border
         {
@@ -756,7 +775,7 @@ public partial class HistoryWindow : Window
         var value = new TextBlock
         {
             Text = text,
-            FontSize = 12,
+            FontSize = 11.5,
             Foreground = Brush(muted ? "AppMutedBrush" : "AppTextBrush"),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
@@ -773,35 +792,6 @@ public partial class HistoryWindow : Window
         }
 
         return value >= 99.95 ? "100%" : $"{value:0.0}%";
-    }
-
-    private void UpdateFooter(DailyUsageReport report)
-    {
-        if (_loadError is not null)
-        {
-            UnpricedNoteText.Text = string.Empty;
-            return;
-        }
-
-        var summary = report.Totals;
-        if (summary.Requests == 0)
-        {
-            UnpricedNoteText.Text = string.Empty;
-            return;
-        }
-
-        var parts = new List<string>();
-        if (summary.UnpricedRequests > 0)
-        {
-            parts.Add($"{summary.UnpricedRequests:N0} 条请求的模型价格未知，未计入费用");
-        }
-
-        if (summary.PricedRequests > 0)
-        {
-            parts.Add("费用为官方 API 列表价的 API 等价估算");
-        }
-
-        UnpricedNoteText.Text = string.Join(" · ", parts);
     }
 
     private void UpdateLegend()
@@ -860,7 +850,7 @@ public partial class HistoryWindow : Window
         var height = HistoryChartCanvas.Bounds.Height;
         _chartWidth = width;
         _chartHeight = height;
-        if (width < 100 || height < 80)
+        if (width < 100 || height < 64)
         {
             return;
         }
@@ -1138,7 +1128,8 @@ public partial class HistoryWindow : Window
 
     private Border CreateChartTooltip(DailyUsageDay day)
     {
-        var content = new StackPanel { Spacing = _chartHeight < 225 ? 2 : 4, Width = ChartTooltipContentWidth };
+        var compact = _chartHeight < 180;
+        var content = new StackPanel { Spacing = compact ? 0 : 4, Width = ChartTooltipContentWidth };
         content.Children.Add(new TextBlock
         {
             Text = $"{day.Day:yyyy/MM/dd} · {WeekdayName(day.Day)}",
@@ -1167,7 +1158,8 @@ public partial class HistoryWindow : Window
             content.Children.Add(CreateTooltipRow("费用（API 等值）",
                 FormatCost(day.Totals.CostMicroUsd, day.Totals.PricedRequests, day.Totals.UnpricedRequests)));
 
-            if (_chartMetric == "output" && day.Totals.OutputTokens > 0)
+            // 小窗口只保留关键指标；放大后追加模型占比 / 各来源费用，避免提示被画布裁掉。
+            if (!compact && _chartMetric == "output" && day.Totals.OutputTokens > 0)
             {
                 var models = _index.TopOutputModels(day.Day, SourceFilter);
                 AddSection(models.Count == 3 ? "模型输出占比 · 前三" : "模型输出占比");
@@ -1176,7 +1168,7 @@ public partial class HistoryWindow : Window
                     content.Children.Add(CreateModelOutputRow(model, FormatCount(tokens), share));
                 }
             }
-            else if (_chartMetric == "cost" && _sourceKey == "all" && day.Sources.Count > 1)
+            else if (!compact && _chartMetric == "cost" && _sourceKey == "all" && day.Sources.Count > 1)
             {
                 var activeSources = _chartSourceIds.Where(id => SourceTotals(day, id).Requests > 0).ToList();
                 AddSection("各来源费用");
@@ -1203,7 +1195,7 @@ public partial class HistoryWindow : Window
         return new Border
         {
             Width = ChartTooltipWidth,
-            Padding = new Thickness(10, 8),
+            Padding = compact ? new Thickness(8, 4) : new Thickness(10, 8),
             Background = Brush("AppPanelBrush"),
             BorderBrush = Brush("AppBorderBrush"),
             BorderThickness = new Thickness(1),
@@ -1222,7 +1214,7 @@ public partial class HistoryWindow : Window
     {
         Height = 1,
         Background = Brush("AppBorderBrush"),
-        Margin = new Thickness(0, 2, 0, 2)
+        Margin = _chartHeight < 180 ? new Thickness(0, 1, 0, 1) : new Thickness(0, 2, 0, 2)
     };
 
     private Grid CreateModelOutputRow(string label, string value, double share)
@@ -1497,7 +1489,7 @@ public partial class HistoryWindow : Window
                 rowCount += day.Sources.Count(source => source.Totals.Requests > 0);
             }
 
-            UnpricedNoteText.Text = $"已导出 {rowCount} 行 CSV";
+            ToolTip.SetTip(ExportButton, $"已导出 {rowCount} 行 CSV");
             ExportButton.Classes.Set("feedback-busy", false);
             ExportButton.Classes.Set("feedback-success", true);
             ExportButton.Content = "已导出 ✓";
@@ -1506,7 +1498,7 @@ public partial class HistoryWindow : Window
         }
         catch (Exception exception)
         {
-            UnpricedNoteText.Text = $"导出失败：{exception.Message}";
+            ToolTip.SetTip(ExportButton, $"导出失败：{exception.Message}");
             ExportButton.Classes.Set("feedback-busy", false);
             ExportButton.Classes.Set("feedback-success", false);
             ExportButton.Classes.Set("feedback-error", true);

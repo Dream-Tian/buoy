@@ -56,6 +56,14 @@ internal sealed record SyncStatus(SyncCondition Condition, string Title, string 
     public bool HasWarning => Condition is SyncCondition.Older or SyncCondition.Partial or SyncCondition.Failed;
     public bool CanRetry => Condition is SyncCondition.Partial or SyncCondition.Failed;
     public string Description => Advice.Length == 0 ? Detail : Detail + "\n" + Advice;
+    /// <summary>不重复设备数量的状态名；只有同步入口的徽标展示具体台数。</summary>
+    public string TitleWithoutDeviceCount => Condition switch
+    {
+        SyncCondition.Complete => "已同步",
+        SyncCondition.Older => "快照待核对",
+        SyncCondition.Partial => "部分同步",
+        _ => Title
+    };
 
     public static string Time(long ms) => DailyUsageTime.TryLocalDay(ms, out _) && ms > 0
         ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime.ToString("MM-dd HH:mm:ss")
@@ -89,7 +97,7 @@ internal sealed record SyncStatus(SyncCondition Condition, string Title, string 
         var write = state.WroteLocal ? "已写入本机快照" : "本机快照未变";
         var detail = $"{check} · {write}";
         var older = state.Devices.Count(d => d.DeviceId != state.LocalDeviceId && AgeNote(d, now) is not null);
-        var ageNote = older == 0 ? "" : $"{older} 台设备的快照较早或时间异常，仍计入统计。";
+        var ageNote = older == 0 ? "" : "部分设备的快照较早或时间异常，仍计入统计。";
         if (state.Warnings.Count > 0)
             return new(SyncCondition.Partial, $"部分同步 · {scope}", scope, $"{check} · {last}",
                 $"{state.Warnings.Count} 个文件无法读取，已跳过。{ageNote}");

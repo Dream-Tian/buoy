@@ -30,6 +30,8 @@ public sealed class SyncStatusTests
         var ok = SyncStatus.Describe(Settings, State, Now);
         Assert.Equal(SyncCondition.Complete, ok.Condition);
         Assert.Equal("2 台", ok.Scope);
+        Assert.Equal("已同步 2 台", ok.Title);
+        Assert.Equal("已同步", ok.TitleWithoutDeviceCount);
         Assert.Contains("快照未变", ok.Detail);
         Assert.Contains("已写入", SyncStatus.Describe(Settings, State with { WroteLocal = true }, Now).Detail);
 
@@ -38,6 +40,8 @@ public sealed class SyncStatusTests
         var older = SyncStatus.Describe(Settings, State with { Devices = [Local, boundary] }, Now + 1);
         Assert.Equal(SyncCondition.Older, older.Condition);
         Assert.Contains("仍计入统计", older.Advice);
+        Assert.DoesNotContain("2 台", older.Advice);
+        Assert.Equal("快照待核对", older.TitleWithoutDeviceCount);
         Assert.Equal(ok.Scope, older.Scope);
         Assert.False(older.CanRetry);
         Assert.Equal("请核对设备时间", SyncStatus.AgeNote(Remote with { UpdatedAtMs = Now + 600_000 }, Now));
@@ -52,6 +56,7 @@ public sealed class SyncStatusTests
         var warning = SyncStatus.Describe(Settings, partial, Now);
         Assert.Equal(SyncCondition.Partial, warning.Condition);
         Assert.Equal("2 台", warning.Scope);
+        Assert.Equal("部分同步", warning.TitleWithoutDeviceCount);
         Assert.Contains(SyncStatus.Time(Now - 60_000), warning.Detail);
         Assert.Contains("1 个文件", warning.Advice);
         Assert.True(warning.CanRetry);

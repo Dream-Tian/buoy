@@ -56,7 +56,7 @@ public partial class MainWindow : Window
     private const int DoubleClickMilliseconds = 420;
     private const double DoubleClickSlop = 6;
     private const double FullWidth = 560;
-    private const double FullHeight = 470;
+    private const double FullHeight = 360;
     private const double MiniWidth = 180;
     private const double MiniHeight = 54;
     private double _fullWidth = FullWidth;
@@ -84,7 +84,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        ApplyLiveColumns();
         _refreshSpinTimer.Tick += (_, _) =>
         {
             _refreshSpinAngle = (_refreshSpinAngle + 15) % 360;
@@ -909,12 +908,12 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrEmpty(_chatGptQuotaStaleHint))
         {
-            return $"已合并同账号 {_chatGptQuotaDeviceCount} 台设备的 Codex 花费；{_chatGptQuotaStaleHint}";
+            return $"已合并同账号设备的 Codex 花费；{_chatGptQuotaStaleHint}";
         }
 
         if (_chatGptQuotaDeviceCount > 1)
         {
-            return $"已合并同账号 {_chatGptQuotaDeviceCount} 台设备的 Codex 花费；≈ 为上限估算，悬停可看范围与置信度";
+            return "已合并同账号设备的 Codex 花费；≈ 为上限估算，悬停可看范围与置信度";
         }
 
         return "金额按本机 Codex 花费与官方 API 价目表估算；≈ 为上限估算，悬停可看范围与置信度";
@@ -1415,7 +1414,7 @@ public partial class MainWindow : Window
             lines.Add("还没有足够的窗口证据估算上限。");
         }
 
-        var scope = estimate.DeviceCount > 1 ? $"同账号 {estimate.DeviceCount} 台设备已用" : "本机已用";
+        var scope = estimate.DeviceCount > 1 ? "同账号设备已用" : "本机已用";
         lines.Add($"{scope} US${FormatQuotaUsd(estimate.UsedUsd)}（API 等价）；估算参考 {estimate.Windows} 个历史窗口");
         if (estimate.UnpricedRequests > 0)
         {
@@ -1565,7 +1564,6 @@ public partial class MainWindow : Window
             // 读取期间用户可能关掉了某个来源，不能用旧范围的总数配新范围的列表。
             var current = sources.SequenceEqual(App.Settings.EnabledLiveSources);
             if (!current) _liveEngine.Reset();
-            if (_liveFrame?.TodayStartMs != todayStartMs) _expandedSessions.Clear();
             _liveRead = current ? result : null;
             _liveFrame = current ? frame : null;
             _liveError = null;
@@ -1690,15 +1688,14 @@ public partial class MainWindow : Window
         var (day, settings, sync, rows) = usage;
         var status = SyncStatus.Describe(settings, sync, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         DeviceStatusButton.ShowStatus(status);
-        var suffix = settings.HasUsageSync ? $" · {status.Scope}" : string.Empty;
-        NowTodayTitleText.Text = "今日用量" + suffix;
-        MiniTokensLabel.Text = "今日 Token" + suffix.Replace(" ", string.Empty);
+        NowTodayTitleText.Text = "今日用量";
+        MiniTokensLabel.Text = "今日 Token";
         MiniFilterIcon.IsVisible = settings.HasModelFilter;
         MiniSyncWarning.IsVisible = status.HasWarning;
-        var note = status.Visible ? $"\n{status.Title} · {status.Description}" : string.Empty;
-        ToolTip.SetTip(NowTodayPanel, $"今日用量 · {status.Scope} · 全部模型，不受来源或会话选择影响。" + note);
+        var note = status.Visible ? $"\n{status.TitleWithoutDeviceCount} · {status.Description}" : string.Empty;
+        ToolTip.SetTip(NowTodayPanel, "今日用量 · 全部模型。" + note);
         var filter = settings.HasModelFilter ? $"已筛选 {settings.SelectedModels.Count} 个模型" : "全部模型";
-        ToolTip.SetTip(MiniShell, $"今日用量 · {status.Scope} · {filter}" + note);
+        ToolTip.SetTip(MiniShell, $"今日用量 · {filter}" + note);
 
         if (sameNumbers) return;
         if (!_hasHistorySnapshot || (!settings.HasEnabledLiveSource && rows.Count == 0))

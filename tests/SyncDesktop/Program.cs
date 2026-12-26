@@ -63,7 +63,7 @@ internal static class Program
         a.IsChecked = false;
         a.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         Check(Text(main, "MiniTokensText") == "200" && Text(main, "NowTodayInputText") == "260", "仅远端模型");
-        Capture(main, "main", 560, 470);
+        Capture(main, "main", 560, 360);
         Capture(settings, "filter", 460, 480);
         Click(settings, "ClearModelsButton");
         Check(Text(main, "MiniTokensText") == "300", "清空");
@@ -97,7 +97,7 @@ internal static class Program
             "手动刷新重新检查离线目录，保留最新选择");
         main.RefreshSyncedUsage();
         Check(Text(main, "MiniTokensText") == "100" && Find<TextBlock>(main, "MiniSyncWarning").IsVisible, "离线回退");
-        Capture(main, "offline", 560, 470);
+        Capture(main, "offline", 560, 360);
         Find<Control>(main, "FullScale").IsVisible = false;
         Find<Border>(main, "MiniShell").IsVisible = true;
         Capture(main, "mini-offline", 180, 54);
@@ -137,14 +137,15 @@ internal static class Program
         Find<TextBox>(settings, "DeviceNameBox").Text = App.LocalDeviceName;
         Publish(now);
         Recheck();
-        Check(Text(settings, "SyncStatusText").Contains("已同步 2 台") && !Find<TextBlock>(main, "MiniSyncWarning").IsVisible,
+        Check(Text(settings, "SyncStatusText") == "已同步" && !Text(settings, "SyncStatusText").Contains("台")
+            && !Find<TextBlock>(main, "MiniSyncWarning").IsVisible,
             "恢复后清除旧警告");
         Capture(settings, "devices", 460, 480);
         App.ApplyTheme(true);
         other.PublishAndRead(remoteId, new string('测', 48), [remote], 0, now, forceWrite: true);
         Recheck();
         Capture(settings, "devices-dark", 460, 480);
-        Capture(main, "main-dark", 560, 470);
+        Capture(main, "main-dark", 560, 360);
         App.Settings = App.Settings with { UsageSyncFolder = Directory.CreateDirectory(Path.Combine(home, "other")).FullName };
         Recheck();
         Check(Text(main, "MiniTokensText") == "100" && Text(settings, "SyncStatusText") == "仅本机", "更换文件夹");

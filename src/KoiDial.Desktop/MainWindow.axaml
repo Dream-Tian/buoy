@@ -8,33 +8,11 @@
         Title="KoiDial"
         ShowInTaskbar="False"
         Width="560"
-        Height="470"
+        Height="360"
         MinWidth="560"
-        MinHeight="470"
+        MinHeight="360"
         CanResize="True"
         WindowStartupLocation="CenterScreen">
-  <Window.Styles>
-    <Style Selector="Button.liveRow">
-      <Setter Property="Theme" Value="{x:Null}" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="Template">
-        <ControlTemplate>
-          <Border Background="{TemplateBinding Background}" CornerRadius="4">
-            <ContentPresenter HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
-                              Content="{TemplateBinding Content}" />
-          </Border>
-        </ControlTemplate>
-      </Setter>
-    </Style>
-    <Style Selector="Button.liveRow:pointerover">
-      <Setter Property="Background" Value="{DynamicResource AppSegmentBrush}" />
-    </Style>
-    <Style Selector="Button.liveRow.active">
-      <Setter Property="Background" Value="{DynamicResource AppLiveSoftBrush}" />
-    </Style>
-  </Window.Styles>
   <Grid>
   <controls:WindowScaleHost x:Name="FullScale">
   <Border x:Name="FullShell" Classes="shell">
@@ -91,9 +69,9 @@
       </Grid>
 
       <Grid Grid.Row="1" Margin="0,8,0,0">
-        <!-- 现在：实时速度表盘、曲线、活跃来源。 -->
+        <!-- 现在：实时速度表盘与曲线，全部已启用来源的合计。 -->
         <Border x:Name="NowPage" Classes="card" Padding="0">
-          <Grid RowDefinitions="Auto,Auto,*">
+          <Grid RowDefinitions="Auto,*">
             <Grid Margin="14,8,14,0" ColumnDefinitions="Auto,*,122">
               <Grid Width="124" Height="124">
                 <controls:SpeedRing x:Name="NowRing" Width="124" Height="124"
@@ -115,7 +93,7 @@
                 </StackPanel>
               </Grid>
               <StackPanel Grid.Column="1" Margin="12,8,10,0" Spacing="5">
-                <Grid ColumnDefinitions="Auto,*,Auto">
+                <Grid ColumnDefinitions="Auto,*">
                   <Border x:Name="NowStatusPill" CornerRadius="10" Padding="8,3"
                           Background="{DynamicResource AppLiveSoftBrush}">
                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -128,9 +106,7 @@
                   <TextBlock Grid.Column="1" Text="怎么算的" FontSize="10" Margin="9,0,0,0"
                              VerticalAlignment="Center" HorizontalAlignment="Left"
                              Foreground="{DynamicResource AppBlueBrush}"
-                             ToolTip.Tip="表盘显示近 3 秒输出，所选范围内的并行会话相加。&#10;全程均速含首字等待，生成均速只统计首段输出到结束至少 0.5 秒的请求。&#10;≈ 表示含同会话同模型的近期估算。无新日志 10 秒后衰减，30 秒后停止。&#10;输入 TPM 是近 60 秒日志记录的输入总量，包含缓存。" />
-                  <Button x:Name="NowOverviewButton" Grid.Column="2" Classes="plain" IsVisible="False"
-                          Content="返回总览" Height="21" MinHeight="21" FontSize="10" Click="NowOverview_Click" />
+                             ToolTip.Tip="表盘显示近 3 秒全部已启用来源的并行会话输出合计。&#10;全程均速含首字等待，生成均速只统计首段输出到结束至少 0.5 秒的请求。&#10;≈ 表示含同会话同模型的近期估算。无新日志 10 秒后衰减，30 秒后停止。" />
                 </Grid>
                 <TextBlock x:Name="NowActiveTitleText" Text="全部来源" FontSize="16"
                            Foreground="{DynamicResource AppTextBrush}" TextTrimming="CharacterEllipsis" />
@@ -169,7 +145,7 @@
               </Border>
             </Grid>
 
-            <Grid Grid.Row="1" Margin="14,2,14,0" RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="1" Margin="14,2,14,8" RowDefinitions="Auto,*,Auto">
               <Grid ColumnDefinitions="Auto,*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="2">
                   <Button x:Name="NowChart1mButton" Classes="segment" Content="1 分钟"
@@ -186,7 +162,7 @@
                            Foreground="{DynamicResource AppMutedBrush}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
               </Grid>
-              <Grid Grid.Row="1" Height="76" Margin="0,3,0,0">
+              <Grid Grid.Row="1" MinHeight="64" Margin="0,3,0,0">
                 <controls:LiveSparkline x:Name="NowSparkline"
                                         LineBrush="{DynamicResource AppLiveStartBrush}"
                                         EstimatedBrush="{DynamicResource AppLiveEstimateBrush}"
@@ -202,21 +178,6 @@
               </Grid>
             </Grid>
 
-            <Grid Grid.Row="2" Margin="14,2,14,8" RowDefinitions="Auto,*">
-              <Grid x:Name="NowSourcesHeader" ColumnDefinitions="22,*,0,0,0,0">
-                <TextBlock Grid.Column="1" Classes="micro" Text="来源 / 会话" />
-                <TextBlock Grid.Column="2" Classes="micro" Text="输入 TPM" TextAlignment="Right" />
-                <TextBlock Grid.Column="3" Classes="micro" Text="输出 tok/s" TextAlignment="Right" />
-                <TextBlock Grid.Column="4" Classes="micro" Text="今日输出" TextAlignment="Right" />
-                <TextBlock Grid.Column="5" Classes="micro" Text="缓存命中率" TextAlignment="Right"
-                           ToolTip.Tip="今日缓存命中率 = 今日缓存读取输入 ÷ 今日全部输入（含缓存读写）&#10;今日尚无输入时显示 –。" />
-              </Grid>
-              <!-- 保留触控板、滚轮和键盘滚动，避免系统浮动滚动条盖住最右列。 -->
-              <ScrollViewer Grid.Row="1" Margin="0,4,0,0" HorizontalScrollBarVisibility="Disabled"
-                            VerticalScrollBarVisibility="Hidden">
-                <StackPanel x:Name="NowSourcesPanel" Spacing="0" />
-              </ScrollViewer>
-            </Grid>
           </Grid>
         </Border>
 
