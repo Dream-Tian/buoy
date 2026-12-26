@@ -1,5 +1,6 @@
 using System.Text.Json;
 using KoiDial;
+using KoiDial.Platform.MacOS;
 
 var now = new DateTimeOffset(DateTime.Today.AddHours(12));
 var quota = new WidgetChatGptQuotaSnapshot("", "Plus", new(40, 18_000, now.ToUnixTimeSeconds() + 300), null, 1);

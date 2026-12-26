@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/KoiDial.Core/Settings/AppDataPaths.cs" />
-    <Compile Include="../../src/KoiDial.Desktop/MacWidgetSnapshotPublisher.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/WidgetSnapshotModels.cs" />
+    <Compile Include="../../src/KoiDial.Desktop/Platform/MacOS/MacWidgetSnapshotPublisher.cs" />
   </ItemGroup>
 </Project>
